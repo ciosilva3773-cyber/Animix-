@@ -306,6 +306,9 @@ define(['./workbox-7b16fee0'], (function (workbox) { 'use strict';
     "url": "assets/aistudio/file_00000000f9d4920ebf0b1ba1de5dec3f_ced96e4f.png",
     "revision": null
   }, {
+    "url": "assets/aistudio/Screenshot_20261228-200655_d2692c6c.jpg",
+    "revision": null
+  }, {
     "url": "assets/aistudio/Screenshot_20261228-193334_764ff68b.jpg",
     "revision": null
   }, {
