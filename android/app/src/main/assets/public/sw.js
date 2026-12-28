@@ -1,0 +1,377 @@
+/**
+ * Copyright 2018 Google Inc. All Rights Reserved.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// If the loader is already loaded, just stop.
+if (!self.define) {
+  let registry = {};
+
+  // Used for `eval` and `importScripts` where we can't get script URL by other means.
+  // In both cases, it's safe to use a global var because those functions are synchronous.
+  let nextDefineUri;
+
+  const singleRequire = (uri, parentUri) => {
+    uri = new URL(uri + ".js", parentUri).href;
+    return registry[uri] || (
+      
+        new Promise(resolve => {
+          if ("document" in self) {
+            const script = document.createElement("script");
+            script.src = uri;
+            script.onload = resolve;
+            document.head.appendChild(script);
+          } else {
+            nextDefineUri = uri;
+            importScripts(uri);
+            resolve();
+          }
+        })
+      
+      .then(() => {
+        let promise = registry[uri];
+        if (!promise) {
+          throw new Error(`Module ${uri} didn’t register its module`);
+        }
+        return promise;
+      })
+    );
+  };
+
+  self.define = (depsNames, factory) => {
+    const uri = nextDefineUri || ("document" in self ? document.currentScript.src : "") || location.href;
+    if (registry[uri]) {
+      // Module is already loading or loaded.
+      return;
+    }
+    let exports = {};
+    const require = depUri => singleRequire(depUri, uri);
+    const specialDeps = {
+      module: { uri },
+      exports,
+      require
+    };
+    registry[uri] = Promise.all(depsNames.map(
+      depName => specialDeps[depName] || require(depName)
+    )).then(deps => {
+      factory(...deps);
+      return exports;
+    });
+  };
+}
+define(['./workbox-7b16fee0'], (function (workbox) { 'use strict';
+
+  self.addEventListener('message', event => {
+    if (event.data && event.data.type === 'SKIP_WAITING') {
+      self.skipWaiting();
+    }
+  });
+
+  /**
+   * The precacheAndRoute() method efficiently caches and responds to
+   * requests for URLs in the manifest.
+   * See https://goo.gl/S9QRab
+   */
+  workbox.precacheAndRoute([{
+    "url": "version.json",
+    "revision": "4ece7a7f7cfdefde7189c8852a9f3322"
+  }, {
+    "url": "pwa-maskable-512x512.png",
+    "revision": "94d38d10f3241a6a124dfd9fb5e1f9c3"
+  }, {
+    "url": "pwa-512x512.png",
+    "revision": "98eb4c046f0c3626f22bc53fc5d10051"
+  }, {
+    "url": "pwa-192x192.png",
+    "revision": "1134e3a14fb714150049ed85349a69c6"
+  }, {
+    "url": "index.html",
+    "revision": "b78b1da368194d5e1a8a80596c82573e"
+  }, {
+    "url": "apple-touch-icon.png",
+    "revision": "cbb7225bc9d29cbc3ae330781061fbaa"
+  }, {
+    "url": "assets/workbox-window.prod.es5-BBnX5xw4.js",
+    "revision": null
+  }, {
+    "url": "assets/sticker_anime_shock_1798452910039-BowYGfE7.jpg",
+    "revision": null
+  }, {
+    "url": "assets/sticker_anime_popcorn_1798452910134-BUIxAsdk.jpg",
+    "revision": null
+  }, {
+    "url": "assets/sticker_anime_laugh_1798452911465-BcghNH1r.jpg",
+    "revision": null
+  }, {
+    "url": "assets/sticker_anime_hype_1798452910049-DOYnmFCh.jpg",
+    "revision": null
+  }, {
+    "url": "assets/sticker_anime_cry_1798452910034-Dt6c1tJe.jpg",
+    "revision": null
+  }, {
+    "url": "assets/sticker_anime_cinema_1798452910848-DeWw36Sw.jpg",
+    "revision": null
+  }, {
+    "url": "assets/index-Obna7-nP.js",
+    "revision": null
+  }, {
+    "url": "assets/index-CfxA1uEq.css",
+    "revision": null
+  }, {
+    "url": "assets/avatar_shadow_shinobi_1798459485611-Anko2yc3.jpg",
+    "revision": null
+  }, {
+    "url": "assets/avatar_mecha_pilot_1798459484621-CKFPQaxe.jpg",
+    "revision": null
+  }, {
+    "url": "assets/avatar_kitsune_neon_1798459484596-BZrYy440.jpg",
+    "revision": null
+  }, {
+    "url": "assets/avatar_cyber_neko_1798459485028-CM95HAzl.jpg",
+    "revision": null
+  }, {
+    "url": "assets/avatar_crimson_ronin_1798459485044-D4CCjELY.jpg",
+    "revision": null
+  }, {
+    "url": "assets/avatar_arcane_mage_1798459484874-WEgP_lUt.jpg",
+    "revision": null
+  }, {
+    "url": "assets/ratings/rating_trakt.png",
+    "revision": null
+  }, {
+    "url": "assets/ratings/rating_tmdb.png",
+    "revision": null
+  }, {
+    "url": "assets/ratings/rating_rotten_tomatoes_rotten.svg",
+    "revision": null
+  }, {
+    "url": "assets/ratings/rating_rotten_tomatoes_rotten.png",
+    "revision": null
+  }, {
+    "url": "assets/ratings/rating_rotten_tomatoes_certified.svg",
+    "revision": null
+  }, {
+    "url": "assets/ratings/rating_rotten_tomatoes_certified.png",
+    "revision": null
+  }, {
+    "url": "assets/ratings/rating_rotten_tomatoes.svg",
+    "revision": null
+  }, {
+    "url": "assets/ratings/rating_rotten_tomatoes.png",
+    "revision": null
+  }, {
+    "url": "assets/ratings/rating_metacritic.png",
+    "revision": null
+  }, {
+    "url": "assets/ratings/rating_mal.png",
+    "revision": null
+  }, {
+    "url": "assets/ratings/rating_letterboxd.png",
+    "revision": null
+  }, {
+    "url": "assets/ratings/rating_imdb.png",
+    "revision": null
+  }, {
+    "url": "assets/ratings/rating_audience_verified_hot.svg",
+    "revision": null
+  }, {
+    "url": "assets/ratings/rating_audience_verified_hot.png",
+    "revision": null
+  }, {
+    "url": "assets/ratings/rating_audience_stale.svg",
+    "revision": null
+  }, {
+    "url": "assets/ratings/rating_audience_stale.png",
+    "revision": null
+  }, {
+    "url": "assets/ratings/rating_audience_score.svg",
+    "revision": null
+  }, {
+    "url": "assets/ratings/rating_audience_score.png",
+    "revision": null
+  }, {
+    "url": "assets/icons/trakt_tv_favicon.svg",
+    "revision": null
+  }, {
+    "url": "assets/icons/trakt_logo_wordmark.svg",
+    "revision": null
+  }, {
+    "url": "assets/icons/trailer_play_button.svg",
+    "revision": null
+  }, {
+    "url": "assets/icons/simkl_logo_wordmark.svg",
+    "revision": null
+  }, {
+    "url": "assets/icons/simkl_logo_glyph.svg",
+    "revision": null
+  }, {
+    "url": "assets/icons/mdblist_logo.svg",
+    "revision": null
+  }, {
+    "url": "assets/icons/library_add_plus.svg",
+    "revision": null
+  }, {
+    "url": "assets/icons/ic_player_subtitles.svg",
+    "revision": null
+  }, {
+    "url": "assets/icons/ic_player_source.svg",
+    "revision": null
+  }, {
+    "url": "assets/icons/ic_player_play.svg",
+    "revision": null
+  }, {
+    "url": "assets/icons/ic_player_pause.svg",
+    "revision": null
+  }, {
+    "url": "assets/icons/ic_player_episodes.svg",
+    "revision": null
+  }, {
+    "url": "assets/icons/ic_player_audio_filled.svg",
+    "revision": null
+  }, {
+    "url": "assets/icons/ic_player_aspect_ratio.svg",
+    "revision": null
+  }, {
+    "url": "assets/brand/launch_symbol.png",
+    "revision": null
+  }, {
+    "url": "assets/brand/jellyfin_logo.png",
+    "revision": null
+  }, {
+    "url": "assets/brand/introdb_favicon.png",
+    "revision": null
+  }, {
+    "url": "assets/brand/app_logo_wordmark_rose_gold.png",
+    "revision": null
+  }, {
+    "url": "assets/brand/app_logo_wordmark_original.png",
+    "revision": null
+  }, {
+    "url": "assets/brand/app_logo_wordmark_graphite.png",
+    "revision": null
+  }, {
+    "url": "assets/brand/app_logo_wordmark_gold.png",
+    "revision": null
+  }, {
+    "url": "assets/brand/app_logo_wordmark_emerald.png",
+    "revision": null
+  }, {
+    "url": "assets/brand/app_logo_wordmark_copper.png",
+    "revision": null
+  }, {
+    "url": "assets/brand/app_logo_wordmark_arctic_blue.png",
+    "revision": null
+  }, {
+    "url": "assets/brand/app_logo_wordmark.png",
+    "revision": null
+  }, {
+    "url": "assets/brand/app_icon_rose_gold.png",
+    "revision": null
+  }, {
+    "url": "assets/brand/app_icon_original.png",
+    "revision": null
+  }, {
+    "url": "assets/brand/app_icon_graphite.png",
+    "revision": null
+  }, {
+    "url": "assets/brand/app_icon_gold.png",
+    "revision": null
+  }, {
+    "url": "assets/brand/app_icon_emerald.png",
+    "revision": null
+  }, {
+    "url": "assets/brand/app_icon_copper.png",
+    "revision": null
+  }, {
+    "url": "assets/brand/app_icon_arctic_blue.png",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/xperience-layout-profile_d15332e5.json",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/nuvio_redesign_prototype_85eeb59d.html",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/file_00000000f9d4920ebf0b1ba1de5dec3f_ced96e4f.png",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/Screenshot_20261228-080603_bc1e1c1f.jpg",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/Screenshot_20261228-080557_04dcea20.jpg",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/Screenshot_20261228-080515_5e9299d2.jpg",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/Screenshot_20261228-075236_afff9466.jpg",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/Screenshot_20261228-072957_0adeb80e.jpg",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/Screenshot_20261228-065017_2b2fef6a.jpg",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/Screenshot_20261228-064959_b5dde52e.jpg",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/Screenshot_20261228-064304_256367fe.jpg",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/Screenshot_20261228-064259_2ee442fd.jpg",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/Screenshot_20261228-064253_00240b34.jpg",
+    "revision": null
+  }, {
+    "url": "apple-touch-icon.png",
+    "revision": "cbb7225bc9d29cbc3ae330781061fbaa"
+  }, {
+    "url": "pwa-192x192.png",
+    "revision": "1134e3a14fb714150049ed85349a69c6"
+  }, {
+    "url": "pwa-512x512.png",
+    "revision": "98eb4c046f0c3626f22bc53fc5d10051"
+  }, {
+    "url": "pwa-maskable-512x512.png",
+    "revision": "94d38d10f3241a6a124dfd9fb5e1f9c3"
+  }, {
+    "url": "version.json",
+    "revision": "4ece7a7f7cfdefde7189c8852a9f3322"
+  }, {
+    "url": "manifest.webmanifest",
+    "revision": "d3e2abf65afa67d0983d266bb91d9a8f"
+  }], {});
+  workbox.cleanupOutdatedCaches();
+  workbox.registerRoute(new workbox.NavigationRoute(workbox.createHandlerBoundToURL("index.html"), {
+    denylist: [/^\/api\//, /^\/auth\//]
+  }));
+  workbox.registerRoute(/^https:\/\/fonts\.googleapis\.com\/.*/i, new workbox.CacheFirst({
+    "cacheName": "google-fonts-cache",
+    plugins: [new workbox.ExpirationPlugin({
+      maxEntries: 10,
+      maxAgeSeconds: 31536000
+    }), new workbox.CacheableResponsePlugin({
+      statuses: [0, 200]
+    })]
+  }), 'GET');
+  workbox.registerRoute(/^https:\/\/fonts\.gstatic\.com\/.*/i, new workbox.CacheFirst({
+    "cacheName": "gstatic-fonts-cache",
+    plugins: [new workbox.ExpirationPlugin({
+      maxEntries: 10,
+      maxAgeSeconds: 31536000
+    }), new workbox.CacheableResponsePlugin({
+      statuses: [0, 200]
+    })]
+  }), 'GET');
+
+}));

@@ -1,0 +1,17 @@
+{
+  "appId": "app.animix.mobile",
+  "appName": "Animix",
+  "version": "1.0.0",
+  "versionCode": 1,
+  "channel": "stable",
+  "releaseDate": "2026-12-28",
+  "apkUrl": null,
+  "notes": [
+    "Primeira versão empacotável para Android (APK v1.0.0) e PWA instalável",
+    "Sistema de verificação de atualizações para web e releases APK",
+    "Logo oficial Animix e seleção de imagens/avatares para perfis",
+    "Feed organizado com recomendações personalizadas pelo seu perfil",
+    "Calendário de próximos episódios baseado na sua lista e histórico",
+    "Pulo real de abertura, recap e encerramento via AniSkip"
+  ]
+}

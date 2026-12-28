@@ -1,0 +1,494 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --nuvio-bg: #090909;
+  --nuvio-surface: #171717;
+  --nuvio-surface-elevated: #202020;
+  --nuvio-surface-glass: rgba(20, 20, 22, 0.72);
+  --nuvio-border: rgba(255, 255, 255, 0.08);
+  --nuvio-border-strong: rgba(255, 255, 255, 0.16);
+  --nuvio-text: #f5f5f7;
+  --nuvio-text-muted: #a3a3a8;
+  --nuvio-text-subtle: #6e6e73;
+  --nuvio-accent: #e52338;
+  --nuvio-accent-hover: #ff4d5a;
+  --nuvio-accent-ink: #ffffff;
+  --nuvio-accent-soft: rgba(229, 35, 56, 0.16);
+  --nuvio-accent-glow: rgba(229, 35, 56, 0.35);
+  --nuvio-danger: #ff4d5a;
+  --nuvio-success: #22c55e;
+  --nuvio-warning: #e8b552;
+  --nuvio-radius-card: 16px;
+  --nuvio-radius-sheet: 24px;
+  --nuvio-font-display: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --nuvio-font-body: "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --nuvio-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--nuvio-bg);
+    color: var(--nuvio-text);
+    font-family: var(--nuvio-font-body);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overflow-x: hidden;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--nuvio-font-display);
+    letter-spacing: -0.02em;
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea {
+    outline-color: var(--nuvio-accent);
+  }
+}
+
+.font-display {
+  font-family: var(--nuvio-font-display);
+}
+
+.font-mono-num {
+  font-family: var(--nuvio-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.nuvio-glass {
+  background: var(--nuvio-surface-glass);
+  backdrop-filter: blur(26px) saturate(160%);
+  -webkit-backdrop-filter: blur(26px) saturate(160%);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.glass-chip {
+  background: rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.nv-card {
+  background: var(--nuvio-surface);
+  border: 1px solid var(--nuvio-border);
+  transition: transform 0.2s cubic-bezier(0.2, 0, 0, 1), border-color 0.2s ease;
+}
+
+.nv-card:hover {
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+.nv-card:active {
+  transform: scale(0.985);
+}
+
+.nv-btn-primary {
+  background: var(--nuvio-text);
+  color: #090909;
+  transition: transform 0.16s ease, opacity 0.16s ease;
+}
+
+.nv-btn-primary:hover {
+  opacity: 0.92;
+}
+
+.nv-btn-primary:active {
+  transform: scale(0.975);
+}
+
+.rank-num {
+  font-family: var(--nuvio-font-display);
+  font-size: 92px;
+  line-height: 0.78;
+  font-weight: 800;
+  color: var(--nuvio-bg);
+  -webkit-text-stroke: 2px rgba(255, 255, 255, 0.28);
+  letter-spacing: -0.06em;
+  user-select: none;
+}
+
+.nuvio-grain::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.04;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.8) 0.5px, transparent 0.5px);
+  background-size: 3px 3px;
+}
+
+.preview-zoom {
+  animation: nuvioKenBurns 16s ease-in-out infinite alternate;
+  transform-origin: center center;
+}
+
+@keyframes nuvioKenBurns {
+  0% {
+    transform: scale(1) translate(0, 0);
+  }
+  100% {
+    transform: scale(1.07) translate(-1%, -0.8%);
+  }
+}
+
+.pulse-dot {
+  animation: nuvioPulseDot 1.8s ease-in-out infinite;
+}
+
+@keyframes nuvioPulseDot {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.85);
+  }
+}
+
+.nuvio-scrollbar-hide {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.nuvio-scrollbar-hide::-webkit-scrollbar {
+  display: none;
+}
+
+.nuvio-poster-aspect {
+  aspect-ratio: 2 / 3;
+}
+
+.nuvio-wide-aspect {
+  aspect-ratio: 16 / 9;
+}
+
+@keyframes nuvioFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes nuvioSheetUp {
+  from {
+    opacity: 0;
+    transform: translateY(22px) scale(0.986);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes animixPageEnter {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.99);
+    filter: blur(4px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0);
+  }
+}
+
+@keyframes animixShimmerSweep {
+  0% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(120%);
+  }
+}
+
+@keyframes animixBreathe {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+}
+
+@keyframes animixOrbit {
+  0% {
+    transform: rotate(0deg) scale(1);
+  }
+  50% {
+    transform: rotate(180deg) scale(1.04);
+  }
+  100% {
+    transform: rotate(360deg) scale(1);
+  }
+}
+
+@keyframes animixWaveBar {
+  0%,
+  100% {
+    transform: scaleY(0.38);
+    opacity: 0.42;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+@keyframes animixTopSweep {
+  0% {
+    transform: translateX(-75%) scaleX(0.5);
+  }
+  50% {
+    transform: translateX(25%) scaleX(0.95);
+  }
+  100% {
+    transform: translateX(130%) scaleX(0.45);
+  }
+}
+
+.animate-nuvio-fade {
+  animation: nuvioFadeIn 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-nuvio-sheet {
+  animation: nuvioSheetUp 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-animix-page {
+  animation: animixPageEnter 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.animix-shimmer {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(160deg, rgba(28, 28, 32, 0.95) 0%, rgba(20, 20, 23, 0.98) 100%);
+}
+
+.animix-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    105deg,
+    transparent 18%,
+    rgba(255, 255, 255, 0.045) 42%,
+    rgba(229, 35, 56, 0.085) 50%,
+    rgba(255, 255, 255, 0.045) 58%,
+    transparent 82%
+  );
+  animation: animixShimmerSweep 1.85s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+  will-change: transform;
+}
+
+.animix-breathe {
+  animation: animixBreathe 2.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.animix-orbit {
+  animation: animixOrbit 3.2s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+}
+
+.animix-orbit-reverse {
+  animation: animixOrbit 4.4s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite reverse;
+}
+
+.animix-wave-bar {
+  transform-origin: center bottom;
+  animation: animixWaveBar 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.animix-top-progress {
+  animation: animixTopSweep 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: transform;
+}
+
+@keyframes stickerPop {
+  0% {
+    opacity: 0;
+    transform: scale(0.72) rotate(-3deg);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.06) rotate(1.5deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+@keyframes stickerShake {
+  0% {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+  25% {
+    opacity: 1;
+    transform: scale(1.04) rotate(-4deg);
+  }
+  50% {
+    transform: scale(1.02) rotate(4deg);
+  }
+  75% {
+    transform: scale(1) rotate(-2deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+@keyframes stickerBounce {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.86);
+  }
+  60% {
+    opacity: 1;
+    transform: translateY(-4px) scale(1.03);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes floatReactionUp {
+  0% {
+    opacity: 0;
+    transform: translateY(16px) scale(0.65);
+  }
+  18% {
+    opacity: 1;
+    transform: translateY(-8px) scale(1.12);
+  }
+  85% {
+    opacity: 0.9;
+    transform: translateY(-135px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-180px) scale(0.85);
+  }
+}
+
+@keyframes partyMsgIn {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.sticker-pop {
+  animation: stickerPop 360ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.sticker-shake {
+  animation: stickerShake 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.sticker-bounce {
+  animation: stickerBounce 380ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-party-msg {
+  animation: partyMsgIn 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-float-reaction {
+  animation: floatReactionUp 2.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-nuvio-fade,
+  .animate-nuvio-sheet,
+  .animate-animix-page,
+  .preview-zoom,
+  .pulse-dot,
+  .animix-breathe,
+  .animix-orbit,
+  .animix-orbit-reverse,
+  .animix-wave-bar,
+  .animix-top-progress,
+  .sticker-pop,
+  .sticker-shake,
+  .sticker-bounce,
+  .animate-party-msg,
+  .animate-float-reaction {
+    animation: none;
+  }
+
+  .animix-shimmer::after {
+    animation: none;
+  }
+}
+
+input[type="range"].nuvio-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type="range"].nuvio-slider::-webkit-slider-runnable-track {
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.2);
+}
+
+input[type="range"].nuvio-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--nuvio-accent);
+  margin-top: -4.5px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+input[type="range"].nuvio-slider:hover::-webkit-slider-thumb {
+  transform: scale(1.18);
+}
+
+input[type="range"].nuvio-slider::-moz-range-track {
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.2);
+}
+
+input[type="range"].nuvio-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border: none;
+  border-radius: 999px;
+  background: var(--nuvio-accent);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+}

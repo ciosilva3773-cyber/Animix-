@@ -1,0 +1,1777 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Nuvio Redesign v2 — Protótipo Interativo Android</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    :root {
+      --nv-bg: #090909;
+      --nv-surface: #171717;
+      --nv-surface-2: #202020;
+      --nv-accent: #E52338;
+      --nv-accent-soft: rgba(229, 35, 56, 0.16);
+      --nv-accent-glow: rgba(229, 35, 56, 0.35);
+      --nv-text: #F5F5F7;
+      --nv-text-2: #A3A3A8;
+      --nv-text-3: #6E6E73;
+      --nv-hairline: rgba(255, 255, 255, 0.08);
+    }
+
+    * { box-sizing: border-box; }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+    .phone-frame {
+      width: 390px;
+      max-width: 100%;
+      height: 820px;
+      background: var(--nv-bg);
+      color: var(--nv-text);
+      border-radius: 46px;
+      box-shadow:
+        0 0 0 10px #141416,
+        0 0 0 11px rgba(255,255,255,0.12),
+        0 32px 80px rgba(0, 0, 0, 0.55);
+      overflow: hidden;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "SF Pro Display", "Segoe UI", Roboto, sans-serif;
+    }
+
+    @media (max-width: 460px) {
+      .phone-frame {
+        width: 100%;
+        height: 760px;
+        border-radius: 34px;
+        box-shadow:
+          0 0 0 5px #141416,
+          0 0 0 6px rgba(255,255,255,0.12),
+          0 20px 50px rgba(0, 0, 0, 0.5);
+      }
+    }
+
+    .glass-pill {
+      background: rgba(20, 20, 22, 0.68);
+      backdrop-filter: blur(26px) saturate(160%);
+      -webkit-backdrop-filter: blur(26px) saturate(160%);
+      border: 1px solid rgba(255, 255, 255, 0.11);
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255,255,255,0.08);
+    }
+
+    .glass-chip {
+      background: rgba(255, 255, 255, 0.08);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+    }
+
+    .nv-btn-primary {
+      background: var(--nv-text);
+      color: #090909;
+      transition: transform 0.16s ease, opacity 0.16s ease;
+    }
+    .nv-btn-primary:active { transform: scale(0.97); }
+
+    .nv-card {
+      background: var(--nv-surface);
+      border: 1px solid var(--nv-hairline);
+      transition: transform 0.2s cubic-bezier(0.2, 0, 0, 1), border-color 0.2s ease;
+    }
+    .nv-card:hover { border-color: rgba(255,255,255,0.18); }
+    .nv-card:active { transform: scale(0.975); }
+
+    .rank-num {
+      font-size: 86px;
+      line-height: 0.78;
+      font-weight: 900;
+      color: #090909;
+      -webkit-text-stroke: 2px rgba(255,255,255,0.28);
+      letter-spacing: -0.06em;
+      user-select: none;
+    }
+
+    .fade-in { animation: fadeUp 0.24s cubic-bezier(0.2, 0, 0, 1); }
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .sheet-up { animation: sheetUp 0.28s cubic-bezier(0.18, 0.9, 0.22, 1); }
+    @keyframes sheetUp {
+      from { opacity: 0; transform: translateY(28px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* Ambient Ken Burns preview animation for Hero & Player */
+    .preview-zoom {
+      animation: kenBurns 14s ease-in-out infinite alternate;
+      transform-origin: center center;
+    }
+    @keyframes kenBurns {
+      0% { transform: scale(1) translate(0, 0); }
+      100% { transform: scale(1.09) translate(-1.5%, -1%); }
+    }
+
+    .grain::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      opacity: 0.045;
+      background-image: radial-gradient(rgba(255,255,255,0.8) 0.5px, transparent 0.5px);
+      background-size: 3px 3px;
+    }
+
+    .pulse-dot {
+      animation: pulseDot 1.8s ease-in-out infinite;
+    }
+    @keyframes pulseDot {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.85); }
+    }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased p-0 m-0">
+  <div class="max-w-[1340px] mx-auto px-4 py-5 lg:py-7">
+    <!-- Top workbench bar -->
+    <header class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pb-5 mb-6 border-b border-[var(--border)]">
+      <div>
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-[var(--card)] border border-[var(--border)] text-[var(--muted-foreground)]">
+            <span class="w-2 h-2 rounded-full" id="workbenchDot" style="background:#E52338"></span>
+            Protótipo v2 • NuvioMobile
+          </span>
+          <span class="text-xs text-[var(--muted-foreground)]">5 novidades adicionadas</span>
+        </div>
+        <h1 class="text-xl lg:text-2xl font-semibold tracking-tight mt-2">
+          Nuvio — Redesign Dark Cinematográfico
+        </h1>
+        <p class="text-xs lg:text-sm text-[var(--muted-foreground)] mt-1 max-w-2xl">
+          Agora com <strong>Tela de Perfis estilo Netflix</strong>, <strong>Watch Party</strong>, <strong>Pré-visualização</strong>, <strong>Página do Ator/Diretor</strong> e a nova função trazida do Nuvio TV: <strong>Termina às HH:MM</strong>.
+        </p>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <button id="toggleNavCompact" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--card)] border border-[var(--border)] hover:opacity-90 transition cursor-pointer">
+          Barra: Expandida
+        </button>
+        <button id="toggleEndsAtBtn" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--card)] border border-[var(--border)] hover:opacity-90 transition cursor-pointer">
+          Termina às: Ativo
+        </button>
+        <div class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--card)] border border-[var(--border)]">
+          <span class="text-xs text-[var(--muted-foreground)] mr-1">Destaque:</span>
+          <button data-accent="#E52338" data-soft="rgba(229,35,56,0.16)" data-glow="rgba(229,35,56,0.35)" data-name="Crimson" title="Crimson #E52338" class="accent-swatch w-4 h-4 rounded-full cursor-pointer ring-2 ring-offset-2 ring-offset-[var(--card)] ring-[var(--foreground)]" style="background:#E52338"></button>
+          <button data-accent="#FF4D5A" data-soft="rgba(255,77,90,0.16)" data-glow="rgba(255,77,90,0.35)" data-name="Coral Cinema" title="Coral Cinema #FF4D5A" class="accent-swatch w-4 h-4 rounded-full cursor-pointer opacity-75 hover:opacity-100" style="background:#FF4D5A"></button>
+          <button data-accent="#C81E32" data-soft="rgba(200,30,50,0.18)" data-glow="rgba(200,30,50,0.35)" data-name="Ruby Dark" title="Ruby Dark #C81E32" class="accent-swatch w-4 h-4 rounded-full cursor-pointer opacity-75 hover:opacity-100" style="background:#C81E32"></button>
+        </div>
+      </div>
+    </header>
+
+    <div class="grid grid-cols-1 xl:grid-cols-[auto_1fr] gap-8 items-start">
+      <!-- Left: Interactive Android Phone Preview -->
+      <div class="flex flex-col items-center">
+        <div class="phone-frame" id="phoneFrame">
+          <!-- Status bar -->
+          <div id="statusBar" class="relative z-40 flex items-center justify-between px-7 pt-3.5 pb-1.5 text-[11px] font-semibold select-none shrink-0" style="color:rgba(255,255,255,0.92)">
+            <span id="liveClock">21:42</span>
+            <div class="w-24 h-5 rounded-full bg-black/80 border border-white/10"></div>
+            <div class="flex items-center gap-1.5">
+              <svg width="14" height="10" viewBox="0 0 14 10" fill="currentColor"><rect x="0" y="6" width="2.2" height="4" rx="0.6"/><rect x="3.4" y="4" width="2.2" height="6" rx="0.6"/><rect x="6.8" y="2" width="2.2" height="8" rx="0.6"/><rect x="10.2" y="0" width="2.2" height="10" rx="0.6"/></svg>
+              <svg width="13" height="10" viewBox="0 0 16 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1 4.2C4.9 0.9 11.1 0.9 15 4.2"/><path d="M3.8 7.1C6.2 5 9.8 5 12.2 7.1"/><circle cx="8" cy="10" r="1.2" fill="currentColor" stroke="none"/></svg>
+              <div class="w-5 h-2.5 rounded-[3px] border border-white/70 p-[1.5px] flex items-center"><div class="h-full w-4/5 bg-white rounded-[1px]"></div></div>
+            </div>
+          </div>
+
+          <!-- Main screen -->
+          <div id="screenRoot" class="relative flex-1 min-h-0 overflow-hidden"></div>
+
+          <!-- Floating Glass Pill Navigation Bar -->
+          <div id="navBarWrapper" class="absolute left-0 right-0 bottom-4 z-30 flex justify-center px-4 pointer-events-none transition-all duration-300">
+            <nav id="floatingNav" class="glass-pill pointer-events-auto rounded-full flex items-center justify-between gap-0.5 transition-all duration-300 px-2 py-1.5 w-full max-w-[358px]"></nav>
+          </div>
+
+          <!-- Gesture handle -->
+          <div class="absolute bottom-1.5 left-1/2 -translate-x-1/2 w-28 h-1 rounded-full bg-white/25 z-40 pointer-events-none"></div>
+
+          <!-- Detail Overlay -->
+          <div id="detailOverlay" class="hidden absolute inset-0 z-50 bg-[#090909] overflow-y-auto no-scrollbar"></div>
+
+          <!-- Person (Actor/Director) Overlay -->
+          <div id="personOverlay" class="hidden absolute inset-0 z-[55] bg-[#090909] overflow-y-auto no-scrollbar"></div>
+
+          <!-- Watch Party Overlay -->
+          <div id="partyOverlay" class="hidden absolute inset-0 z-[58] bg-[#090909] overflow-y-auto no-scrollbar"></div>
+
+          <!-- Fullscreen Netflix-style Profile Gate Overlay -->
+          <div id="profileGateOverlay" class="hidden absolute inset-0 z-[62] bg-[#090909] overflow-y-auto no-scrollbar"></div>
+
+          <!-- Video Player Overlay -->
+          <div id="playerOverlay" class="hidden absolute inset-0 z-[65] bg-black overflow-hidden"></div>
+
+          <!-- Toast -->
+          <div id="toast" class="hidden absolute top-14 left-1/2 -translate-x-1/2 z-[80] px-3.5 py-1.5 rounded-full glass-pill text-xs font-medium text-white whitespace-nowrap shadow-lg"></div>
+        </div>
+
+        <p class="text-xs text-[var(--muted-foreground)] mt-3 text-center max-w-[360px]">
+          Títulos e perfis são ilustrativos para validação visual. No app real, os dados vêm dos addons, catálogos, TMDB, Trakt e salas do Nuvio.
+        </p>
+      </div>
+
+      <!-- Right: Workbench Controls & Real Mapping -->
+      <aside class="space-y-4 min-w-0">
+        <!-- Quick Jump -->
+        <section class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-5">
+          <h2 class="text-sm font-semibold mb-3">Testar novas telas e funções</h2>
+          <div class="flex flex-wrap gap-2">
+            <button data-jump="profileGate" class="jump-btn px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border)] hover:opacity-90 transition cursor-pointer" style="border-color:var(--nv-accent); color:var(--foreground)">Tela de Perfis (Netflix)</button>
+            <button data-jump="player" class="jump-btn px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border)] hover:opacity-90 transition cursor-pointer" style="border-color:var(--nv-accent); color:var(--foreground)">Player + Termina às</button>
+            <button data-jump="party" class="jump-btn px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border)] hover:opacity-90 transition cursor-pointer" style="border-color:var(--nv-accent); color:var(--foreground)">Watch Party</button>
+            <button data-jump="person" class="jump-btn px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border)] hover:opacity-90 transition cursor-pointer" style="border-color:var(--nv-accent); color:var(--foreground)">Página do Ator</button>
+            <button data-jump="detail" class="jump-btn px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border)] hover:opacity-90 transition cursor-pointer">Detalhes + Prévia</button>
+            <button data-jump="home" class="jump-btn px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border)] hover:opacity-90 transition cursor-pointer">Início</button>
+            <button data-jump="search" class="jump-btn px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border)] hover:opacity-90 transition cursor-pointer">Buscar</button>
+            <button data-jump="discover" class="jump-btn px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border)] hover:opacity-90 transition cursor-pointer">Descobrir</button>
+            <button data-jump="library" class="jump-btn px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border)] hover:opacity-90 transition cursor-pointer">Minha lista</button>
+          </div>
+          <p class="text-xs text-[var(--muted-foreground)] mt-3">
+            Dica: abra o <strong>Player + Termina às</strong> e troque a velocidade (<code class="font-mono">1.0x</code>, <code class="font-mono">1.25x</code>, <code class="font-mono">1.5x</code>, <code class="font-mono">2.0x</code>) ou pause para ver o horário de término recalculando ao vivo. Na <strong>Tela de Perfis</strong>, o perfil <strong>Principal</strong> simula PIN (<code class="font-mono">1234</code>).
+          </p>
+        </section>
+
+        <!-- New Feature Highlight: Ends At Clock -->
+        <section class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-5">
+          <div class="flex items-center justify-between gap-2 mb-2">
+            <h2 class="text-sm font-semibold">Nova Função: “Termina às HH:MM” (do Nuvio TV)</h2>
+            <span class="text-xs px-2 py-0.5 rounded-full font-medium" style="background:rgba(229,35,56,0.16); color:#FF5A6B">Novo no Mobile</span>
+          </div>
+          <p class="text-xs text-[var(--muted-foreground)] leading-relaxed">
+            Ainda não existe no código atual do <code class="font-mono">NuvioMobile</code>. Vamos implementá-la de forma limpa e opcional em <code class="font-mono">features/player/</code>:
+          </p>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 mt-3 text-xs">
+            <div class="rounded-xl p-3 border border-[var(--border)] bg-[var(--background)]">
+              <div class="font-medium mb-1">Cálculo real</div>
+              <div class="text-[var(--muted-foreground)]">Usa relógio local + tempo restante ÷ velocidade de reprodução.</div>
+            </div>
+            <div class="rounded-xl p-3 border border-[var(--border)] bg-[var(--background)]">
+              <div class="font-medium mb-1">Na pausa &amp; scrub</div>
+              <div class="text-[var(--muted-foreground)]">Atualiza ao arrastar a barra e marca <code class="font-mono">pausado</code> quando parado.</div>
+            </div>
+            <div class="rounded-xl p-3 border border-[var(--border)] bg-[var(--background)]">
+              <div class="font-medium mb-1">Configurável</div>
+              <div class="text-[var(--muted-foreground)]">Ativar/desativar nas Configurações do Player (Detalhes + Player).</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Real NuvioMobile Mapping -->
+        <section class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-5">
+          <div class="flex items-center justify-between gap-2 mb-3">
+            <h2 class="text-sm font-semibold">Mapeamento Real no NuvioMobile</h2>
+            <span class="text-xs text-[var(--muted-foreground)]" id="accentLabel">Crimson #E52338</span>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs text-left border-collapse">
+              <thead>
+                <tr class="border-b border-[var(--border)] text-[var(--muted-foreground)]">
+                  <th class="py-2 pr-3 font-medium">Função</th>
+                  <th class="py-2 pr-3 font-medium">Arquivos reais</th>
+                  <th class="py-2 font-medium">Status</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-[var(--border)]">
+                <tr>
+                  <td class="py-2 pr-3 font-medium whitespace-nowrap">Tema OLED + Vermelho</td>
+                  <td class="py-2 pr-3 font-mono text-[var(--muted-foreground)]">core/ui/Tokens.kt, ThemeColors.kt</td>
+                  <td class="py-2 text-[var(--muted-foreground)]">Redesign padrão</td>
+                </tr>
+                <tr>
+                  <td class="py-2 pr-3 font-medium whitespace-nowrap">Barra Flutuante (5 abas)</td>
+                  <td class="py-2 pr-3 font-mono text-[var(--muted-foreground)]">AppScreenTab.kt, MainTabsDestination.kt, NavigationBar.kt</td>
+                  <td class="py-2 text-[var(--muted-foreground)]">+ aba Descobrir</td>
+                </tr>
+                <tr>
+                  <td class="py-2 pr-3 font-medium whitespace-nowrap">Tela de Perfis (Netflix)</td>
+                  <td class="py-2 pr-3 font-mono text-[var(--muted-foreground)]">features/profiles/ProfileSelectionScreen.kt, PinEntryDialog.kt</td>
+                  <td class="py-2 text-[var(--muted-foreground)]">Já existe • Redesign</td>
+                </tr>
+                <tr>
+                  <td class="py-2 pr-3 font-medium whitespace-nowrap">Watch Party (Juntos)</td>
+                  <td class="py-2 pr-3 font-mono text-[var(--muted-foreground)]">features/party/PartyScreen.kt, PartyPanel.kt, PartyChatContent.kt</td>
+                  <td class="py-2 text-[var(--muted-foreground)]">Já existe • Destaque</td>
+                </tr>
+                <tr>
+                  <td class="py-2 pr-3 font-medium whitespace-nowrap">Pré-visualização / Trailer</td>
+                  <td class="py-2 pr-3 font-mono text-[var(--muted-foreground)]">features/details/components/HeroTrailerPlayerSurface.kt, TrailerPlayerPopup.kt</td>
+                  <td class="py-2 text-[var(--muted-foreground)]">Já existe • Hero + Detalhes</td>
+                </tr>
+                <tr>
+                  <td class="py-2 pr-3 font-medium whitespace-nowrap">Página Ator / Diretor</td>
+                  <td class="py-2 pr-3 font-mono text-[var(--muted-foreground)]">features/details/PersonDetailScreen.kt, TmdbEntityBrowseScreen.kt</td>
+                  <td class="py-2 text-[var(--muted-foreground)]">Já existe • Redesign</td>
+                </tr>
+                <tr>
+                  <td class="py-2 pr-3 font-medium whitespace-nowrap">Termina às HH:MM</td>
+                  <td class="py-2 pr-3 font-mono text-[var(--muted-foreground)]">features/player/PlayerTimeline.kt, PlayerControls.kt, PlayerSettingsRepository.kt</td>
+                  <td class="py-2" style="color:#FF5A6B">Função nova</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- Color tokens mini strip -->
+        <section class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-4">
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+            <div class="flex items-center gap-2.5">
+              <div class="w-8 h-8 rounded-lg border border-[var(--border)] shrink-0" style="background:#090909"></div>
+              <div><div class="font-medium">Fundo</div><div class="font-mono text-[var(--muted-foreground)]">#090909</div></div>
+            </div>
+            <div class="flex items-center gap-2.5">
+              <div class="w-8 h-8 rounded-lg border border-[var(--border)] shrink-0" style="background:#171717"></div>
+              <div><div class="font-medium">Grafite</div><div class="font-mono text-[var(--muted-foreground)]">#171717</div></div>
+            </div>
+            <div class="flex items-center gap-2.5">
+              <div class="w-8 h-8 rounded-lg border border-[var(--border)] shrink-0" id="swatchPreviewAccent" style="background:#E52338"></div>
+              <div><div class="font-medium">Destaque</div><div class="font-mono text-[var(--muted-foreground)]" id="swatchPreviewHex">#E52338</div></div>
+            </div>
+            <div class="flex items-center gap-2.5">
+              <div class="w-8 h-8 rounded-lg border border-[var(--border)] shrink-0" style="background:linear-gradient(135deg,#2a2a2e,#141416)"></div>
+              <div><div class="font-medium">Glass Blur</div><div class="font-mono text-[var(--muted-foreground)]">24dp</div></div>
+            </div>
+          </div>
+        </section>
+      </aside>
+    </div>
+  </div>
+
+  <script>
+    const PEOPLE = {
+      'elena-vance': {
+        id: 'elena-vance',
+        name: 'Elena Vance',
+        role: 'Atriz',
+        born: '14 de maio de 1991 • Lisboa, Portugal',
+        bio: 'Conhecida por atuações contidas em ficção científica e thrillers psicológicos. Venceu o prêmio de Melhor Atriz Europeia por seu papel em Eclipse Zero.',
+        tone: '#3a2226',
+        credits: ['eclipse-zero', 'noite-de-veludo', 'mar-de-cinzas']
+      },
+      'mateo-silva': {
+        id: 'mateo-silva',
+        name: 'Mateo Silva',
+        role: 'Ator',
+        born: '03 de novembro de 1988 • São Paulo, Brasil',
+        bio: 'Ator e produtor com trajetória entre o cinema independente brasileiro e séries internacionais de grande escala.',
+        tone: '#222834',
+        credits: ['eclipse-zero', 'protocolo-norte', 'neon-distrito']
+      },
+      'rafael-corte': {
+        id: 'rafael-corte',
+        name: 'Rafael Corte',
+        role: 'Diretor',
+        born: '22 de agosto de 1982 • Porto Alegre, Brasil',
+        bio: 'Diretor reconhecido pela fotografia de alto contraste, uso minimalista de som e narrativas espaciais imersivas.',
+        tone: '#2b1e24',
+        credits: ['eclipse-zero', 'mar-de-cinzas', 'areias-vermelhas']
+      },
+      'nadia-costa': {
+        id: 'nadia-costa',
+        name: 'Nadia Costa',
+        role: 'Atriz',
+        born: '09 de fevereiro de 1994 • Rio de Janeiro, Brasil',
+        bio: 'Destacou-se em dramas musicais e suspenses futuristas, combinando presença de palco com trabalho vocal premiado.',
+        tone: '#2f2030',
+        credits: ['eclipse-zero', 'acorde-final']
+      },
+      'livia-prado': {
+        id: 'livia-prado',
+        name: 'Lívia Prado',
+        role: 'Atriz',
+        born: '18 de julho de 1990 • Belo Horizonte, Brasil',
+        bio: 'Protagonista de Distrito Noturno, transitando com naturalidade entre produções policiais e cinema de autor.',
+        tone: '#2e1f3a',
+        credits: ['neon-distrito', 'protocolo-norte']
+      }
+    };
+
+    const CATALOG = [
+      {
+        id: 'eclipse-zero',
+        title: 'Eclipse Zero',
+        type: 'Série',
+        year: '2026',
+        rating: '8.9',
+        age: '16',
+        duration: '2 Temp • 16 Ep',
+        runtimeMinutes: 58,
+        badges: ['4K', 'Dolby Vision', 'Atmos'],
+        genres: ['Ficção Científica', 'Suspense'],
+        directorId: 'rafael-corte',
+        synopsis: 'Quando sinais impossíveis emergem da órbita escura de Júpiter, uma equipe de cartógrafos espaciais descobre que o silêncio do universo sempre foi um aviso.',
+        progress: 0.34,
+        episode: 'T2 E4 • Horizonte Partido',
+        artHero: 'radial-gradient(110% 85% at 72% 20%, rgba(229,35,56,0.52) 0%, rgba(45,12,24,0.68) 38%, #090909 82%), linear-gradient(135deg, #1b1116 0%, #090909 100%)',
+        artPoster: 'radial-gradient(90% 60% at 50% 24%, rgba(229,35,56,0.68) 0%, rgba(30,10,16,0.85) 55%, #090909 100%)',
+        artWide: 'radial-gradient(80% 90% at 75% 30%, rgba(229,35,56,0.48) 0%, #1c1014 55%, #0d0d0d 100%)',
+        motif: 'eclipse',
+        cast: [
+          { personId: 'elena-vance', role: 'Cmdt. Vera' },
+          { personId: 'mateo-silva', role: 'Dr. Kenji' },
+          { personId: 'nadia-costa', role: 'Oráculo AI' },
+          { personId: 'rafael-corte', role: 'Direção' },
+        ],
+        seasons: {
+          1: [
+            { n: 1, title: 'Sinal de Fundo', dur: 52, desc: 'A estação Europa intercepta uma transmissão periódica de origem desconhecida.' },
+            { n: 2, title: 'Zona de Sombra', dur: 49, desc: 'Uma anomalia gravitacional isola o módulo externo por seis horas.' },
+            { n: 3, title: 'Eco em Órbita', dur: 54, desc: 'Os registros de telemetria mostram uma nave idêntica à da tripulação.' },
+          ],
+          2: [
+            { n: 1, title: 'Retorno ao Vazio', dur: 56, desc: 'De volta à base, o relatório oficial omite metade do que aconteceu.' },
+            { n: 2, title: 'Órbita Vermelha', dur: 51, desc: 'Novos satélites revelam estruturas geométricas abaixo do gelo.' },
+            { n: 3, title: 'Protocolo Silêncio', dur: 55, desc: 'A tripulação precisa escolher entre revelar os dados ou manter a quarentena.' },
+            { n: 4, title: 'Horizonte Partido', dur: 58, desc: 'Uma contagem regressiva inicia dentro do núcleo central de navegação.' },
+          ]
+        }
+      },
+      {
+        id: 'mar-de-cinzas',
+        title: 'Mar de Cinzas',
+        type: 'Filme',
+        year: '2026',
+        rating: '8.5',
+        age: '14',
+        duration: '2h 14min',
+        runtimeMinutes: 134,
+        badges: ['4K', 'HDR10+'],
+        genres: ['Drama', 'Mistério'],
+        directorId: 'rafael-corte',
+        synopsis: 'Após uma nevasca histórica isolar uma cidade portuária no sul, um faroleiro aposentado investiga um naufrágio que não aparece em nenhum mapa.',
+        progress: 0.36,
+        episode: 'Filme',
+        artHero: 'radial-gradient(95% 80% at 62% 28%, rgba(74,108,138,0.58) 0%, rgba(16,24,32,0.8) 50%, #090909 90%)',
+        artPoster: 'radial-gradient(90% 60% at 50% 25%, rgba(96,138,176,0.55) 0%, rgba(16,24,32,0.92) 60%, #0b0e12 100%)',
+        artWide: 'radial-gradient(85% 90% at 72% 25%, rgba(78,118,150,0.5) 0%, #101820 55%, #0c0d0f 100%)',
+        motif: 'waves',
+        cast: [
+          { personId: 'elena-vance', role: 'Sofia' },
+          { personId: 'rafael-corte', role: 'Direção' },
+        ]
+      },
+      {
+        id: 'neon-distrito',
+        title: 'Distrito Noturno',
+        type: 'Série',
+        year: '2025',
+        rating: '8.7',
+        age: '18',
+        duration: '1 Temp • 8 Ep',
+        runtimeMinutes: 52,
+        badges: ['4K', 'Dolby Vision'],
+        genres: ['Thriller', 'Policial'],
+        directorId: 'rafael-corte',
+        synopsis: 'Sob as luzes frias de uma metrópole chuvosa, uma detetive de crimes digitais segue um rastro de apagões coordenados que ameaçam o país.',
+        progress: 0.84,
+        episode: 'T1 E7 • Linha Cruzada',
+        artHero: 'radial-gradient(95% 80% at 68% 18%, rgba(140,62,190,0.48) 0%, rgba(229,35,56,0.22) 38%, rgba(12,12,18,0.92) 78%)',
+        artPoster: 'radial-gradient(90% 60% at 50% 22%, rgba(168,78,220,0.58) 0%, rgba(18,12,26,0.94) 58%, #090909 100%)',
+        artWide: 'radial-gradient(80% 90% at 70% 25%, rgba(140,62,190,0.46) 0%, #191122 55%, #0c0c0e 100%)',
+        motif: 'grid',
+        cast: [
+          { personId: 'livia-prado', role: 'Insp. Maya' },
+          { personId: 'mateo-silva', role: 'Caio' },
+        ],
+        seasons: {
+          1: [
+            { n: 1, title: 'Blackout Zero', dur: 48, desc: 'Um apagão de doze minutos expõe um servidor oculto sob o metrô.' },
+            { n: 2, title: 'Linha Cruzada', dur: 52, desc: 'Maya descobre que a invasão partiu do próprio departamento.' },
+          ]
+        }
+      },
+      {
+        id: 'areias-vermelhas',
+        title: 'Areias de Cobre',
+        type: 'Filme',
+        year: '2026',
+        rating: '8.4',
+        age: '14',
+        duration: '2h 06min',
+        runtimeMinutes: 126,
+        badges: ['4K', 'Atmos'],
+        genres: ['Aventura', 'Ficção Científica'],
+        directorId: 'rafael-corte',
+        synopsis: 'Num planalto árido onde a água vale mais que ouro, duas irmãs cruzam o desfiladeiro esquecido para restaurar um antigo observatório solar.',
+        artHero: 'radial-gradient(100% 80% at 65% 24%, rgba(214,116,58,0.58) 0%, rgba(44,20,12,0.86) 52%, #090909 92%)',
+        artPoster: 'radial-gradient(95% 65% at 50% 24%, rgba(224,124,62,0.6) 0%, rgba(46,20,12,0.92) 58%, #0c0908 100%)',
+        artWide: 'radial-gradient(85% 90% at 72% 28%, rgba(214,116,58,0.5) 0%, #24130b 55%, #0c0a09 100%)',
+        motif: 'sun',
+        cast: [{ personId: 'rafael-corte', role: 'Direção' }]
+      },
+      {
+        id: 'acorde-final',
+        title: 'Último Acorde',
+        type: 'Filme',
+        year: '2025',
+        rating: '8.2',
+        age: '12',
+        duration: '1h 54min',
+        runtimeMinutes: 114,
+        badges: ['4K', 'Atmos'],
+        genres: ['Drama', 'Música'],
+        directorId: 'rafael-corte',
+        synopsis: 'Uma maestrina precisa montar a sinfonia mais ousada de sua carreira enquanto lida com a perda gradual da audição.',
+        artPoster: 'radial-gradient(90% 60% at 50% 26%, rgba(212,174,82,0.52) 0%, rgba(30,24,12,0.92) 58%, #0a0908 100%)',
+        artHero: 'radial-gradient(95% 80% at 68% 24%, rgba(212,174,82,0.48) 0%, rgba(28,22,10,0.88) 54%, #090909 92%)',
+        artWide: 'radial-gradient(85% 90% at 72% 28%, rgba(212,174,82,0.44) 0%, #1c170d 55%, #0b0a08 100%)',
+        motif: 'rings',
+        cast: [{ personId: 'nadia-costa', role: 'Helena' }]
+      },
+      {
+        id: 'protocolo-norte',
+        title: 'Protocolo Norte',
+        type: 'Série',
+        year: '2026',
+        rating: '8.6',
+        age: '16',
+        duration: '1 Temp • 10 Ep',
+        runtimeMinutes: 50,
+        badges: ['4K', 'HDR'],
+        genres: ['Ação', 'Suspense'],
+        directorId: 'rafael-corte',
+        synopsis: 'Em uma estação ártica de monitoramento climático, cientistas percebem que os satélites estão sendo redirecionados manualmente.',
+        artPoster: 'radial-gradient(90% 60% at 50% 25%, rgba(72,188,162,0.48) 0%, rgba(10,28,26,0.92) 58%, #090b0b 100%)',
+        artHero: 'radial-gradient(95% 80% at 66% 24%, rgba(72,188,162,0.45) 0%, rgba(10,26,24,0.86) 54%, #090909 92%)',
+        artWide: 'radial-gradient(85% 90% at 72% 28%, rgba(72,188,162,0.42) 0%, #0d1d1b 55%, #0a0b0b 100%)',
+        motif: 'aurora',
+        cast: [{ personId: 'mateo-silva', role: 'Jonas' }, { personId: 'livia-prado', role: 'Dra. Freya' }],
+        seasons: {
+          1: [
+            { n: 1, title: 'Latitude 79', dur: 50, desc: 'A equipe nota uma divergência térmica inexplicável no gelo.' },
+            { n: 2, title: 'Sinal de Rádio', dur: 47, desc: 'O contato com o continente cai em meio a uma tempestade solar.' },
+          ]
+        }
+      },
+      {
+        id: 'atlas-selvagem',
+        title: 'Atlas Selvagem',
+        type: 'Série',
+        year: '2026',
+        rating: '9.1',
+        age: 'L',
+        duration: '1 Temp • 6 Ep',
+        runtimeMinutes: 46,
+        badges: ['4K', 'Dolby Vision', 'Atmos'],
+        genres: ['Documentário', 'Natureza'],
+        directorId: 'rafael-corte',
+        synopsis: 'Uma jornada visual em alta definição pelas cordilheiras, recifes e florestas mais preservadas do planeta.',
+        artPoster: 'radial-gradient(90% 60% at 50% 24%, rgba(62,158,104,0.5) 0%, rgba(12,26,18,0.92) 58%, #090b0a 100%)',
+        artHero: 'radial-gradient(95% 80% at 68% 24%, rgba(62,158,104,0.46) 0%, rgba(12,26,18,0.88) 54%, #090909 92%)',
+        artWide: 'radial-gradient(85% 90% at 72% 28%, rgba(62,158,104,0.44) 0%, #101f17 55%, #0a0b0a 100%)',
+        motif: 'peaks',
+        cast: [{ personId: 'mateo-silva', role: 'Narração' }],
+        seasons: { 1: [{ n: 1, title: 'Florestas de Neblina', dur: 44, desc: 'A vida rara que prospera acima das nuvens tropicais.' }] }
+      },
+      {
+        id: 'noite-de-veludo',
+        title: 'Noite de Veludo',
+        type: 'Filme',
+        year: '2025',
+        rating: '8.0',
+        age: '16',
+        duration: '1h 48min',
+        runtimeMinutes: 108,
+        badges: ['4K', 'HDR'],
+        genres: ['Romance', 'Drama'],
+        directorId: 'rafael-corte',
+        synopsis: 'Dois desconhecidos cruzam seus caminhos em uma livraria aberta de madrugada em Lisboa.',
+        artPoster: 'radial-gradient(90% 60% at 50% 24%, rgba(196,62,92,0.56) 0%, rgba(30,10,16,0.92) 58%, #0a0909 100%)',
+        artHero: 'radial-gradient(95% 80% at 68% 24%, rgba(196,62,92,0.48) 0%, rgba(30,10,16,0.88) 54%, #090909 92%)',
+        artWide: 'radial-gradient(85% 90% at 72% 28%, rgba(196,62,92,0.45) 0%, #1f0e14 55%, #0a0909 100%)',
+        motif: 'eclipse',
+        cast: [{ personId: 'elena-vance', role: 'Inês' }]
+      }
+    ];
+
+    const COLLECTIONS = [
+      { title: 'Sci-Fi', sub: 'Mundos & Futuro', grad: 'linear-gradient(135deg,#2a1019 0%,#141418 100%)', dot: '#E52338' },
+      { title: 'Originais', sub: 'Curadoria 4K', grad: 'linear-gradient(135deg,#1d1e24 0%,#0f0f12 100%)', dot: '#F5F5F7' },
+      { title: 'Suspense', sub: 'Alta Tensão', grad: 'linear-gradient(135deg,#1d1428 0%,#111114 100%)', dot: '#A78BFA' },
+      { title: 'Natureza', sub: 'Docs HDR', grad: 'linear-gradient(135deg,#11241b 0%,#0f1210 100%)', dot: '#34D399' },
+    ];
+
+    const GENRES = [
+      { name: 'Ficção Científica', count: '184', grad: 'linear-gradient(135deg,#3b1119,#151517)' },
+      { name: 'Suspense', count: '246', grad: 'linear-gradient(135deg,#231730,#141417)' },
+      { name: 'Drama', count: '412', grad: 'linear-gradient(135deg,#2a2117,#141417)' },
+      { name: 'Documentário', count: '138', grad: 'linear-gradient(135deg,#122921,#141417)' },
+      { name: 'Ação', count: '295', grad: 'linear-gradient(135deg,#331e14,#141417)' },
+      { name: 'Mistério', count: '169', grad: 'linear-gradient(135deg,#162332,#141417)' },
+    ];
+
+    const PROFILES = [
+      { id: 'main', name: 'Principal', initials: 'P', color: '#E52338', tag: 'Trakt conectado • 4K', pin: '1234' },
+      { id: 'cinema', name: 'Família', initials: 'F', color: '#3B82F6', tag: 'Classificação 12 anos', pin: null },
+      { id: 'kids', name: 'Kids', initials: 'K', color: '#10B981', tag: 'Perfil infantil', pin: null },
+      { id: 'guest', name: 'Convidado', initials: 'C', color: '#8B5CF6', tag: 'Sessão temporária', pin: null },
+    ];
+
+    const HERO_IDS = ['eclipse-zero', 'mar-de-cinzas', 'areias-vermelhas'];
+
+    const state = {
+      tab: 'home',
+      heroIndex: 0,
+      heroPreviewOn: true,
+      heroPreviewMuted: true,
+      navCompact: false,
+      endsAtEnabled: true,
+      savedIds: {
+        main: new Set(['eclipse-zero', 'areias-vermelhas', 'atlas-selvagem']),
+        cinema: new Set(['mar-de-cinzas', 'atlas-selvagem']),
+        kids: new Set(['atlas-selvagem']),
+        guest: new Set(['eclipse-zero']),
+      },
+      watchedIds: new Set(['acorde-final']),
+      libraryTab: 'saved',
+      searchQuery: '',
+      searchFilter: 'Todos',
+      searchHistory: ['Eclipse Zero', 'Ficção Científica', 'Documentário 4K'],
+      discoverFilter: 'Populares',
+      profileId: 'main',
+      profileManageMode: false,
+      pinPromptProfileId: null,
+      pinInput: '',
+      selectedSeason: 2,
+      playerPlaying: true,
+      playerProgress: 34,
+      playerSpeed: 1.0,
+      playerPanel: null,
+      playerMuted: false,
+      currentDetailId: null,
+      currentPersonId: null,
+      personFilter: 'Todos',
+      currentPlayerId: 'eclipse-zero',
+      partyCode: 'NV-4829',
+      partyActive: true,
+      partyItemId: 'eclipse-zero',
+      partyMessages: [
+        { user: 'Ana', text: 'Essa abertura em 4K ficou absurda!', time: '21:40', color: '#3B82F6' },
+        { user: 'Lucas', text: 'Já sincronizou aqui, pode dar play.', time: '21:41', color: '#10B981' },
+      ],
+    };
+
+    function currentProfile() { return PROFILES.find(p => p.id === state.profileId) || PROFILES[0]; }
+    function savedSet() { return state.savedIds[state.profileId]; }
+    function getItem(id) { return CATALOG.find(x => x.id === id) || CATALOG[0]; }
+
+    function formatTime(date) {
+      return date.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    }
+    function formatMmSs(totalSeconds) {
+      const m = Math.floor(totalSeconds / 60);
+      const s = Math.floor(totalSeconds % 60);
+      return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    }
+    function calcEndsAt(item, progressPct, speed) {
+      const totalSec = (item.runtimeMinutes || 58) * 60;
+      const elapsedSec = totalSec * (progressPct / 100);
+      const remainingRealSec = Math.max(0, (totalSec - elapsedSec) / (speed || 1));
+      const endDate = new Date(Date.now() + remainingRealSec * 1000);
+      return {
+        endTime: formatTime(endDate),
+        elapsedLabel: formatMmSs(elapsedSec),
+        totalLabel: formatMmSs(totalSec),
+        remainingMin: Math.ceil(remainingRealSec / 60),
+      };
+    }
+
+    function updateStatusClock() {
+      const el = document.getElementById('liveClock');
+      if (el) el.textContent = formatTime(new Date());
+    }
+    updateStatusClock();
+    setInterval(updateStatusClock, 15000);
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      clearTimeout(window.__toastTimer);
+      window.__toastTimer = setTimeout(() => el.classList.add('hidden'), 1900);
+    }
+
+    function artworkMotifSvg(motif, opacity = 0.22) {
+      if (motif === 'eclipse') {
+        return `<svg viewBox="0 0 240 160" class="absolute inset-0 w-full h-full pointer-events-none" preserveAspectRatio="xMidYMid slice" style="opacity:${opacity}">
+          <circle cx="164" cy="64" r="46" fill="none" stroke="white" stroke-width="1.2"/>
+          <circle cx="164" cy="64" r="34" fill="rgba(0,0,0,0.85)" stroke="rgba(255,255,255,0.35)" stroke-width="0.8"/>
+          <ellipse cx="164" cy="64" rx="74" ry="14" fill="none" stroke="white" stroke-width="0.8" transform="rotate(-14 164 64)"/>
+        </svg>`;
+      }
+      if (motif === 'waves') {
+        return `<svg viewBox="0 0 240 160" class="absolute inset-0 w-full h-full pointer-events-none" preserveAspectRatio="xMidYMid slice" style="opacity:${opacity}">
+          <path d="M0 98 Q 45 72 92 98 T 184 96 T 260 92" fill="none" stroke="white" stroke-width="1.1"/>
+          <path d="M0 116 Q 55 88 110 116 T 220 112 T 270 110" fill="none" stroke="white" stroke-width="0.9"/>
+          <path d="M0 132 Q 60 112 125 134 T 250 128" fill="none" stroke="white" stroke-width="0.7"/>
+        </svg>`;
+      }
+      if (motif === 'sun') {
+        return `<svg viewBox="0 0 240 160" class="absolute inset-0 w-full h-full pointer-events-none" preserveAspectRatio="xMidYMid slice" style="opacity:${opacity}">
+          <circle cx="152" cy="56" r="28" fill="rgba(255,220,180,0.35)"/>
+          <path d="M0 128 L66 86 L128 116 L186 78 L240 114 L240 160 L0 160 Z" fill="rgba(0,0,0,0.45)"/>
+        </svg>`;
+      }
+      if (motif === 'grid') {
+        return `<svg viewBox="0 0 240 160" class="absolute inset-0 w-full h-full pointer-events-none" preserveAspectRatio="xMidYMid slice" style="opacity:${opacity}">
+          <path d="M120 0 V160 M155 0 V160 M190 0 V160 M0 82 H240 M0 112 H240" stroke="white" stroke-width="0.6"/>
+        </svg>`;
+      }
+      if (motif === 'peaks') {
+        return `<svg viewBox="0 0 240 160" class="absolute inset-0 w-full h-full pointer-events-none" preserveAspectRatio="xMidYMid slice" style="opacity:${opacity}">
+          <path d="M0 140 L52 72 L104 126 L156 54 L208 118 L240 94 L240 160 L0 160 Z" fill="rgba(255,255,255,0.08)" stroke="rgba(255,255,255,0.4)" stroke-width="0.8"/>
+        </svg>`;
+      }
+      return `<svg viewBox="0 0 240 160" class="absolute inset-0 w-full h-full pointer-events-none" preserveAspectRatio="xMidYMid slice" style="opacity:${opacity}">
+        <circle cx="145" cy="70" r="32" fill="none" stroke="white" stroke-width="0.9"/>
+        <circle cx="145" cy="70" r="52" fill="none" stroke="white" stroke-width="0.6"/>
+      </svg>`;
+    }
+
+    function iconSvg(name, active = false) {
+      const sw = active ? '2.1' : '1.7';
+      switch (name) {
+        case 'home': return `<svg width="19" height="19" viewBox="0 0 24 24" fill="${active ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="${sw}" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 01-1 1h-5v-6.5h-6V21H4a1 1 0 01-1-1v-9.5z"/></svg>`;
+        case 'search': return `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/></svg>`;
+        case 'discover': return `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M16.2 7.8l-2.4 5.9-5.9 2.4 2.4-5.9 5.9-2.4z" fill="${active ? 'currentColor' : 'none'}"/></svg>`;
+        case 'library': return `<svg width="19" height="19" viewBox="0 0 24 24" fill="${active ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="${sw}" stroke-linejoin="round"><path d="M6 4h12a1 1 0 011 1v16l-7-4-7 4V5a1 1 0 011-1z"/></svg>`;
+        case 'profile': {
+          const p = currentProfile();
+          return `<span class="w-5 h-5 rounded-full inline-flex items-center justify-center text-[10px] font-bold text-white ring-1 ${active ? 'ring-[var(--nv-accent)]' : 'ring-white/30'}" style="background:${p.color}">${p.initials}</span>`;
+        }
+      }
+    }
+
+    function renderNav() {
+      const nav = document.getElementById('floatingNav');
+      const items = [
+        { id: 'home', label: 'Início' },
+        { id: 'search', label: 'Buscar' },
+        { id: 'discover', label: 'Descobrir' },
+        { id: 'library', label: 'Minha lista' },
+        { id: 'profile', label: 'Perfil' },
+      ];
+      nav.style.maxWidth = state.navCompact ? '276px' : '358px';
+      nav.innerHTML = items.map(it => {
+        const active = state.tab === it.id;
+        return `<button data-tab="${it.id}" class="nav-tab-btn relative flex-1 flex flex-col items-center justify-center gap-0.5 rounded-full transition-all duration-200 cursor-pointer ${state.navCompact ? 'py-2.5' : 'py-1.5'} ${active ? 'text-white' : 'text-[#A3A3A8] hover:text-white'}" style="${active ? 'background:var(--nv-accent-soft); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.08);' : ''}">
+          <span style="${active && it.id !== 'profile' ? 'color:var(--nv-accent)' : ''}">${iconSvg(it.id, active)}</span>
+          ${state.navCompact ? '' : `<span class="text-[9.5px] font-medium tracking-tight leading-none whitespace-nowrap">${it.label}</span>`}
+        </button>`;
+      }).join('');
+      nav.querySelectorAll('.nav-tab-btn').forEach(btn => {
+        btn.addEventListener('click', () => { state.tab = btn.dataset.tab; renderScreen(); renderNav(); });
+      });
+    }
+
+    function toggleSave(id) {
+      const set = savedSet();
+      if (set.has(id)) { set.delete(id); showToast('Removido de Minha lista'); }
+      else { set.add(id); showToast('Adicionado à Minha lista'); }
+      renderScreen();
+      if (state.currentDetailId && !document.getElementById('detailOverlay').classList.contains('hidden')) renderDetail(state.currentDetailId);
+    }
+
+    function renderHome() {
+      const hero = getItem(HERO_IDS[state.heroIndex]);
+      const isSaved = savedSet().has(hero.id);
+      const continueItems = CATALOG.filter(i => i.progress);
+      const topTen = CATALOG.slice(0, 5);
+      const spotlight = CATALOG[3];
+      const sidePicks = [CATALOG[4], CATALOG[5]];
+      const ends = calcEndsAt(hero, (hero.progress || 0) * 100, 1.0);
+
+      return `
+        <div class="h-full overflow-y-auto no-scrollbar pb-28 fade-in bg-[#090909]">
+          <!-- Hero with ambient preview -->
+          <div class="relative overflow-hidden" style="min-height:444px;">
+            <div class="absolute inset-0 grain ${state.heroPreviewOn ? 'preview-zoom' : ''}" style="background:${hero.artHero}">
+              ${artworkMotifSvg(hero.motif, 0.28)}
+            </div>
+            <div class="absolute inset-0" style="background:linear-gradient(180deg, rgba(9,9,9,0.55) 0%, rgba(9,9,9,0.08) 38%, rgba(9,9,9,0.85) 78%, #090909 100%)"></div>
+
+            <!-- Minimal Top Bar with Watch Party shortcut & Profile Gate trigger -->
+            <div class="relative z-10 flex items-center justify-between px-5 pt-2.5">
+              <div class="flex items-center gap-2">
+                <div class="w-6 h-6 rounded-lg flex items-center justify-center font-black text-xs text-white" style="background:var(--nv-accent)">N</div>
+                <span class="font-semibold tracking-tight text-sm text-white">Nuvio</span>
+              </div>
+              <div class="flex items-center gap-1.5">
+                <button id="openPartyTopBtn" class="h-8 px-2.5 rounded-full glass-chip flex items-center gap-1.5 text-[10.5px] font-medium text-white cursor-pointer" title="Assistir juntos">
+                  <span class="w-1.5 h-1.5 rounded-full pulse-dot" style="background:#22c55e"></span>
+                  Juntos
+                </button>
+                <button id="openProfileGateBtn" class="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold text-white ring-1 ring-white/25 cursor-pointer" style="background:${currentProfile().color}" title="Trocar perfil">
+                  ${currentProfile().initials}
+                </button>
+              </div>
+            </div>
+
+            <!-- Preview status pill -->
+            <div class="relative z-10 flex items-center justify-between px-5 mt-3">
+              <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full glass-chip text-[10px] text-white/85">
+                <span class="w-1.5 h-1.5 rounded-full ${state.heroPreviewOn ? 'pulse-dot' : ''}" style="background:${state.heroPreviewOn ? 'var(--nv-accent)' : '#6E6E73'}"></span>
+                ${state.heroPreviewOn ? 'Pré-visualização ativa' : 'Prévia pausada'}
+              </span>
+              <div class="flex items-center gap-1.5">
+                <button id="toggleHeroPreviewBtn" class="w-7 h-7 rounded-full glass-chip text-white flex items-center justify-center text-[10px] cursor-pointer" title="Ligar/pausar prévia">
+                  ${state.heroPreviewOn ? '❚❚' : '▶'}
+                </button>
+                <button id="toggleHeroMuteBtn" class="w-7 h-7 rounded-full glass-chip text-white flex items-center justify-center cursor-pointer" title="Áudio da prévia">
+                  ${state.heroPreviewMuted
+                    ? `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M23 9l-6 6M17 9l6 6"/></svg>`
+                    : `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 010 7"/></svg>`}
+                </button>
+              </div>
+            </div>
+
+            <!-- Hero content -->
+            <div class="relative z-10 px-5 pt-32 pb-5">
+              <div class="flex items-center gap-2 mb-1.5">
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold tracking-wide uppercase text-white" style="background:var(--nv-accent)">Em Destaque</span>
+                <span class="text-[11px] text-white/80 font-medium">${hero.type} • ${hero.genres.join(' · ')}</span>
+              </div>
+              <h2 class="text-[30px] leading-[1.03] font-bold tracking-tight text-white">${hero.title}</h2>
+              <div class="flex flex-wrap items-center gap-2 text-[11px] text-white/75 mt-2 font-medium">
+                <span class="text-white font-semibold">★ ${hero.rating}</span>
+                <span>•</span><span>${hero.year}</span>
+                <span>•</span><span>${hero.duration}</span>
+                <span class="px-1.5 py-0.2 rounded border border-white/25 text-[10px]">${hero.badges[0]}</span>
+                ${state.endsAtEnabled ? `<span class="text-[10.5px] text-white/80">• Termina ~${ends.endTime}</span>` : ''}
+              </div>
+              <p class="text-[12px] leading-relaxed text-white/75 mt-2 line-clamp-2 max-w-[330px]">${hero.synopsis}</p>
+
+              <div class="flex items-center gap-2 mt-4">
+                <button data-play="${hero.id}" class="nv-btn-primary flex-1 h-11 rounded-xl font-semibold text-[13px] flex items-center justify-center gap-2 cursor-pointer">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4v16l13-8z"/></svg>
+                  Assistir
+                </button>
+                <button data-detail="${hero.id}" class="h-11 px-3.5 rounded-xl glass-chip text-white text-[12.5px] font-medium flex items-center justify-center cursor-pointer">
+                  Detalhes
+                </button>
+                <button data-save="${hero.id}" class="w-11 h-11 rounded-xl glass-chip text-white flex items-center justify-center cursor-pointer" title="Minha lista">
+                  ${isSaved
+                    ? `<svg width="17" height="17" viewBox="0 0 24 24" fill="var(--nv-accent)" stroke="var(--nv-accent)" stroke-width="2"><path d="M6 4h12a1 1 0 011 1v16l-7-4-7 4V5a1 1 0 011-1z"/></svg>`
+                    : `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14" stroke-linecap="round"/></svg>`}
+                </button>
+              </div>
+
+              <div class="flex items-center justify-between mt-4">
+                <div class="flex items-center gap-1.5">
+                  ${HERO_IDS.map((_, idx) => `
+                    <button data-hero="${idx}" class="h-1 rounded-full transition-all duration-300 cursor-pointer" style="width:${idx === state.heroIndex ? '24px' : '7px'}; background:${idx === state.heroIndex ? 'var(--nv-accent)' : 'rgba(255,255,255,0.28)'}"></button>
+                  `).join('')}
+                </div>
+                <span class="text-[10px] text-white/50">HeroTrailerPlayerSurface</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- 1. Continuar assistindo (com Termina às HH:MM!) -->
+          <section class="mt-2 px-5">
+            <div class="flex items-center justify-between mb-3">
+              <h3 class="text-[15px] font-semibold tracking-tight text-white">Continuar assistindo</h3>
+              <button data-open-tab="library" class="text-[11.5px] text-[#A3A3A8] cursor-pointer">Ver tudo</button>
+            </div>
+            <div class="flex gap-3 overflow-x-auto no-scrollbar -mx-5 px-5">
+              ${continueItems.map(item => {
+                const ce = calcEndsAt(item, (item.progress || 0) * 100, 1.0);
+                return `
+                  <div data-play="${item.id}" class="nv-card shrink-0 w-[244px] rounded-2xl overflow-hidden cursor-pointer">
+                    <div class="relative h-[128px] grain" style="background:${item.artWide}">
+                      ${artworkMotifSvg(item.motif, 0.25)}
+                      <div class="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent"></div>
+                      ${state.endsAtEnabled ? `<div class="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-full bg-black/60 backdrop-blur border border-white/10 text-[9.5px] font-medium text-white/90">Termina às ${ce.endTime}</div>` : ''}
+                      <div class="absolute top-2.5 right-2.5 w-7 h-7 rounded-full bg-black/55 backdrop-blur flex items-center justify-center border border-white/15">
+                        <svg width="10" height="10" viewBox="0 0 24 24" fill="white"><path d="M7 4v16l13-8z"/></svg>
+                      </div>
+                      <div class="absolute left-3 right-3 bottom-3">
+                        <div class="text-[12.5px] font-semibold text-white leading-tight">${item.title}</div>
+                        <div class="text-[10.5px] text-white/70 mt-0.5">${item.episode} • ${ce.remainingMin} min</div>
+                      </div>
+                    </div>
+                    <div class="h-[3px] w-full bg-white/10">
+                      <div class="h-full" style="width:${Math.round(item.progress*100)}%; background:var(--nv-accent)"></div>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </section>
+
+          <!-- 2. Coleções -->
+          <section class="mt-7 px-5">
+            <h3 class="text-[15px] font-semibold tracking-tight text-white mb-3">Coleções selecionadas</h3>
+            <div class="grid grid-cols-2 gap-2.5">
+              ${COLLECTIONS.map(c => `
+                <button data-open-tab="discover" class="relative overflow-hidden rounded-2xl px-4 py-3.5 text-left border border-white/10 cursor-pointer transition hover:border-white/25" style="background:${c.grad}">
+                  <div class="flex items-center justify-between">
+                    <span class="text-[14px] font-semibold text-white tracking-tight">${c.title}</span>
+                    <span class="w-2 h-2 rounded-full" style="background:${c.dot}"></span>
+                  </div>
+                  <div class="text-[11px] text-white/60 mt-0.5">${c.sub}</div>
+                </button>
+              `).join('')}
+            </div>
+          </section>
+
+          <!-- 3. Curadoria da semana -->
+          <section class="mt-7 px-5">
+            <div class="flex items-center justify-between mb-3">
+              <h3 class="text-[15px] font-semibold tracking-tight text-white">Curadoria da semana</h3>
+              <span class="text-[10.5px] uppercase tracking-wider font-semibold" style="color:var(--nv-accent)">Escolha editorial</span>
+            </div>
+            <div class="grid grid-cols-[1.25fr_1fr] gap-2.5">
+              <div data-detail="${spotlight.id}" class="relative rounded-2xl overflow-hidden border border-white/10 p-3.5 flex flex-col justify-end min-h-[208px] cursor-pointer grain" style="background:${spotlight.artPoster}">
+                ${artworkMotifSvg(spotlight.motif, 0.25)}
+                <div class="absolute inset-0 bg-gradient-to-t from-black/90 via-black/25 to-transparent"></div>
+                <div class="relative z-10">
+                  <span class="text-[10px] font-semibold uppercase tracking-wide text-white/75">${spotlight.genres[0]}</span>
+                  <div class="text-[16px] font-bold text-white leading-tight mt-0.5">${spotlight.title}</div>
+                  <div class="text-[10.5px] text-white/70 mt-1">★ ${spotlight.rating} • ${spotlight.year}</div>
+                </div>
+              </div>
+              <div class="flex flex-col gap-2.5">
+                ${sidePicks.map(p => `
+                  <div data-detail="${p.id}" class="relative flex-1 rounded-2xl overflow-hidden border border-white/10 p-3 flex flex-col justify-end cursor-pointer grain" style="background:${p.artWide}">
+                    <div class="absolute inset-0 bg-gradient-to-t from-black/85 via-black/20 to-transparent"></div>
+                    <div class="relative z-10">
+                      <div class="text-[12.5px] font-semibold text-white leading-tight">${p.title}</div>
+                      <div class="text-[10px] text-white/65 mt-0.5">${p.type} • ★ ${p.rating}</div>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          </section>
+
+          <!-- 4. Top 10 -->
+          <section class="mt-7 px-5">
+            <h3 class="text-[15px] font-semibold tracking-tight text-white mb-3">Em alta no catálogo</h3>
+            <div class="flex gap-4 overflow-x-auto no-scrollbar -mx-5 px-5 pt-1">
+              ${topTen.map((item, idx) => `
+                <div data-detail="${item.id}" class="relative shrink-0 flex items-end cursor-pointer group">
+                  <span class="rank-num -mr-4 pb-1">${idx + 1}</span>
+                  <div class="relative w-[108px] h-[160px] rounded-xl overflow-hidden border border-white/10 grain transition group-hover:scale-[1.03]" style="background:${item.artPoster}">
+                    ${artworkMotifSvg(item.motif, 0.22)}
+                    <div class="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent"></div>
+                    <div class="absolute bottom-2.5 left-2.5 right-2.5">
+                      <div class="text-[11.5px] font-semibold text-white leading-tight">${item.title}</div>
+                    </div>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </section>
+
+          <!-- 5. Vertical 2:3 Row -->
+          <section class="mt-7 px-5">
+            <h3 class="text-[15px] font-semibold tracking-tight text-white mb-3">Recomendados para você</h3>
+            <div class="flex gap-3 overflow-x-auto no-scrollbar -mx-5 px-5">
+              ${CATALOG.slice(2).concat(CATALOG.slice(0,2)).map(item => `
+                <div data-detail="${item.id}" class="shrink-0 w-[118px] cursor-pointer">
+                  <div class="relative h-[174px] rounded-xl overflow-hidden border border-white/10 grain" style="background:${item.artPoster}">
+                    ${artworkMotifSvg(item.motif, 0.22)}
+                    <div class="absolute top-2 right-2 px-1.5 py-0.5 rounded-md bg-black/60 backdrop-blur text-[9.5px] font-semibold text-white">★ ${item.rating}</div>
+                    <div class="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent"></div>
+                    <div class="absolute bottom-2.5 left-2.5 right-2.5">
+                      <div class="text-[11.5px] font-semibold text-white leading-tight">${item.title}</div>
+                    </div>
+                  </div>
+                  <div class="text-[10.5px] text-[#A3A3A8] mt-1.5 truncate">${item.type} • ${item.year}</div>
+                </div>
+              `).join('')}
+            </div>
+          </section>
+        </div>
+      `;
+    }
+
+    function renderSearch() {
+      const q = state.searchQuery.trim().toLowerCase();
+      const filtered = CATALOG.filter(item => {
+        const matchType = state.searchFilter === 'Todos'
+          || (state.searchFilter === 'Filmes' && item.type === 'Filme')
+          || (state.searchFilter === 'Séries' && item.type === 'Série');
+        const matchQuery = !q
+          || item.title.toLowerCase().includes(q)
+          || item.genres.some(g => g.toLowerCase().includes(q));
+        return matchType && matchQuery;
+      });
+      const matchedPeople = q ? Object.values(PEOPLE).filter(p => p.name.toLowerCase().includes(q)) : [];
+
+      return `
+        <div class="h-full overflow-y-auto no-scrollbar pb-28 px-5 pt-3 fade-in bg-[#090909]">
+          <h2 class="text-[24px] font-bold tracking-tight text-white mb-3">Buscar</h2>
+          <div class="flex items-center gap-2.5 h-11 px-3.5 rounded-2xl bg-[#171717] border border-white/10">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#A3A3A8" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/></svg>
+            <input id="searchInput" type="text" value="${state.searchQuery}" placeholder="Filmes, séries, atores..." class="flex-1 bg-transparent text-[13px] text-white placeholder-[#6E6E73] outline-none min-w-0" />
+            ${state.searchQuery ? `<button id="clearSearchBtn" class="text-xs text-[#A3A3A8] cursor-pointer">Limpar</button>` : ''}
+          </div>
+          <div class="flex gap-2 mt-3.5 overflow-x-auto no-scrollbar">
+            ${['Todos', 'Filmes', 'Séries', 'Coleções'].map(f => {
+              const active = state.searchFilter === f;
+              return `<button data-sfilter="${f}" class="px-3.5 py-1.5 rounded-full text-[12px] font-medium cursor-pointer whitespace-nowrap" style="${active ? 'background:var(--nv-accent); color:#fff' : 'background:#171717; color:#A3A3A8; border:1px solid rgba(255,255,255,0.08)'}">${f}</button>`;
+            }).join('')}
+          </div>
+          ${!q ? `
+            <div class="mt-5">
+              <div class="text-[12px] font-semibold text-white/90 mb-2">Buscas recentes</div>
+              <div class="flex flex-wrap gap-2">
+                ${state.searchHistory.map(h => `<button data-chip-query="${h}" class="px-3 py-1.5 rounded-full text-[11.5px] bg-[#171717] border border-white/10 text-white/85 cursor-pointer">↺ ${h}</button>`).join('')}
+              </div>
+              <div class="text-[12px] font-semibold text-white/90 mt-5 mb-2.5">Atores e diretores</div>
+              <div class="flex gap-3 overflow-x-auto no-scrollbar -mx-5 px-5">
+                ${Object.values(PEOPLE).map(p => `
+                  <button data-person="${p.id}" class="shrink-0 w-[68px] text-center cursor-pointer">
+                    <div class="w-12 h-12 mx-auto rounded-full border border-white/15 flex items-center justify-center text-xs font-bold text-white" style="background:${p.tone}">${p.name.split(' ').map(w=>w[0]).slice(0,2).join('')}</div>
+                    <div class="text-[10px] text-white/85 mt-1 truncate">${p.name.split(' ')[0]}</div>
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+          ` : ''}
+          ${matchedPeople.length ? `
+            <div class="mt-5 space-y-2">
+              <div class="text-[12px] font-semibold text-[#A3A3A8]">Pessoas</div>
+              ${matchedPeople.map(p => `
+                <button data-person="${p.id}" class="w-full nv-card rounded-2xl p-2.5 flex items-center gap-3 text-left cursor-pointer">
+                  <div class="w-10 h-10 rounded-full flex items-center justify-center text-xs font-bold text-white" style="background:${p.tone}">${p.name.split(' ').map(w=>w[0]).slice(0,2).join('')}</div>
+                  <div><div class="text-[13px] font-semibold text-white">${p.name}</div><div class="text-[11px] text-[#A3A3A8]">${p.role}</div></div>
+                </button>
+              `).join('')}
+            </div>
+          ` : ''}
+          <div class="mt-5">
+            <div class="text-[12px] font-semibold text-[#A3A3A8] mb-3">${q ? `Resultados (${filtered.length})` : 'Sugestões'}</div>
+            <div class="space-y-2.5">
+              ${filtered.map(item => `
+                <div data-detail="${item.id}" class="nv-card rounded-2xl p-2 flex items-center gap-3 cursor-pointer">
+                  <div class="w-[92px] h-[58px] rounded-xl shrink-0 relative overflow-hidden grain" style="background:${item.artWide}">${artworkMotifSvg(item.motif, 0.24)}</div>
+                  <div class="flex-1 min-w-0">
+                    <div class="text-[13.5px] font-semibold text-white truncate">${item.title}</div>
+                    <div class="text-[11px] text-[#A3A3A8] mt-0.5">${item.type} • ${item.year} • ★ ${item.rating}</div>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderDiscover() {
+      const list = CATALOG.filter(i => state.discoverFilter === 'Filmes' ? i.type === 'Filme' : state.discoverFilter === 'Séries' ? i.type === 'Série' : state.discoverFilter === 'Novidades' ? i.year === '2026' : true);
+      return `
+        <div class="h-full overflow-y-auto no-scrollbar pb-28 px-5 pt-3 fade-in bg-[#090909]">
+          <h2 class="text-[24px] font-bold tracking-tight text-white mb-0.5">Descobrir</h2>
+          <p class="text-[11.5px] text-[#A3A3A8] mb-4">Catálogos reais e coleções por gênero</p>
+          <div class="flex gap-2 overflow-x-auto no-scrollbar mb-5">
+            ${['Populares', 'Filmes', 'Séries', 'Novidades'].map(f => {
+              const active = state.discoverFilter === f;
+              return `<button data-dfilter="${f}" class="px-3.5 py-1.5 rounded-full text-[12px] font-medium cursor-pointer whitespace-nowrap" style="${active ? 'background:#F5F5F7; color:#090909' : 'background:#171717; color:#A3A3A8; border:1px solid rgba(255,255,255,0.08)'}">${f}</button>`;
+            }).join('')}
+          </div>
+          <div class="grid grid-cols-2 gap-2.5 mb-6">
+            ${GENRES.map(g => `
+              <button data-genre-search="${g.name}" class="h-[80px] rounded-2xl p-3.5 text-left border border-white/10 cursor-pointer flex flex-col justify-between" style="background:${g.grad}">
+                <div class="text-[13.5px] font-semibold text-white">${g.name}</div>
+                <div class="text-[10.5px] text-white/60">${g.count} títulos</div>
+              </button>
+            `).join('')}
+          </div>
+          <div class="grid grid-cols-3 gap-2.5">
+            ${list.map(item => `
+              <div data-detail="${item.id}" class="cursor-pointer">
+                <div class="relative h-[146px] rounded-xl overflow-hidden border border-white/10 grain" style="background:${item.artPoster}">
+                  <div class="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent"></div>
+                  <div class="absolute bottom-2 left-2 right-2 text-[10.5px] font-semibold text-white leading-tight">${item.title}</div>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    function renderLibrary() {
+      const saved = Array.from(savedSet()).map(getItem);
+      const watching = CATALOG.filter(i => i.progress);
+      const watched = Array.from(state.watchedIds).map(getItem);
+      const items = state.libraryTab === 'saved' ? saved : state.libraryTab === 'watching' ? watching : watched;
+      const p = currentProfile();
+      return `
+        <div class="h-full overflow-y-auto no-scrollbar pb-28 px-5 pt-3 fade-in bg-[#090909]">
+          <div class="flex items-center justify-between mb-3">
+            <div>
+              <h2 class="text-[24px] font-bold tracking-tight text-white">Minha lista</h2>
+              <p class="text-[11.5px] text-[#A3A3A8]">Perfil: <span class="text-white font-medium">${p.name}</span></p>
+            </div>
+            <div class="flex gap-1.5">
+              <button class="h-8 px-2.5 rounded-full bg-[#171717] border border-white/10 text-[10.5px] text-white/85 cursor-pointer" data-toast="Abre DownloadsRoute real">Downloads</button>
+              <button class="h-8 px-2.5 rounded-full bg-[#171717] border border-white/10 text-[10.5px] text-white/85 cursor-pointer" data-toast="Abre CalendarRoute real">Calendário</button>
+            </div>
+          </div>
+          <div class="flex p-1 rounded-2xl bg-[#171717] border border-white/10 mb-5">
+            ${[{id:'saved',label:`Salvos (${saved.length})`},{id:'watching',label:`Assistindo (${watching.length})`},{id:'watched',label:`Assistidos (${watched.length})`}].map(t => `
+              <button data-ltab="${t.id}" class="flex-1 py-1.5 rounded-xl text-[11px] font-medium cursor-pointer" style="${state.libraryTab===t.id ? 'background:#28282B; color:#fff' : 'color:#A3A3A8'}">${t.label}</button>
+            `).join('')}
+          </div>
+          <div class="grid grid-cols-2 gap-3">
+            ${items.map(item => `
+              <div data-detail="${item.id}" class="nv-card rounded-2xl overflow-hidden cursor-pointer">
+                <div class="relative h-[108px] grain" style="background:${item.artWide}">
+                  <div class="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent"></div>
+                  <div class="absolute bottom-2 left-2.5 right-2.5 text-[12px] font-semibold text-white truncate">${item.title}</div>
+                </div>
+                ${item.progress ? `<div class="h-[2.5px] bg-white/10"><div class="h-full" style="width:${Math.round(item.progress*100)}%; background:var(--nv-accent)"></div></div>` : ''}
+                <div class="px-2.5 py-2 flex items-center justify-between text-[10.5px] text-[#A3A3A8]"><span>${item.type}</span><span>★ ${item.rating}</span></div>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    function renderProfile() {
+      const p = currentProfile();
+      return `
+        <div class="h-full overflow-y-auto no-scrollbar pb-28 px-5 pt-3 fade-in bg-[#090909]">
+          <h2 class="text-[24px] font-bold tracking-tight text-white mb-4">Perfil</h2>
+          <div class="rounded-2xl bg-[#171717] border border-white/10 p-4 mb-4">
+            <div class="flex items-center justify-between">
+              <div class="flex items-center gap-3">
+                <div class="w-11 h-11 rounded-full flex items-center justify-center font-bold text-base text-white" style="background:${p.color}">${p.initials}</div>
+                <div><div class="text-[14.5px] font-semibold text-white">${p.name}</div><div class="text-[11px] text-[#A3A3A8]">${p.tag}</div></div>
+              </div>
+              <button id="openGateFromProfile" class="px-3 py-1.5 rounded-full text-[11px] font-medium bg-white/10 text-white cursor-pointer">Trocar</button>
+            </div>
+          </div>
+
+          <!-- New Ends-At Setting Preview -->
+          <div class="rounded-2xl bg-[#171717] border border-white/10 p-3.5 mb-3 flex items-center justify-between gap-3">
+            <div>
+              <div class="text-[13px] font-medium text-white flex items-center gap-1.5">
+                Mostrar “Termina às HH:MM”
+                <span class="text-[9px] px-1.5 py-0.5 rounded-full font-semibold" style="background:var(--nv-accent-soft); color:var(--nv-accent)">NOVO</span>
+              </div>
+              <div class="text-[10.5px] text-[#A3A3A8] mt-0.5">Exibe a hora de término do episódio no player</div>
+            </div>
+            <button id="toggleEndsAtProfile" class="w-11 h-6 rounded-full p-0.5 transition cursor-pointer flex items-center ${state.endsAtEnabled ? 'justify-end' : 'justify-start'}" style="background:${state.endsAtEnabled ? 'var(--nv-accent)' : '#323236'}">
+              <span class="w-5 h-5 rounded-full bg-white shadow"></span>
+            </button>
+          </div>
+
+          <div class="space-y-2">
+            ${[
+              { title: 'Assistir juntos (Watch Party)', sub: `Sala ativa • ${state.partyCode}`, action: 'party' },
+              { title: 'Addons e fontes', sub: 'Gerenciar fontes instaladas', toast: 'Abre AddonsSettingsRoute' },
+              { title: 'Plugins JavaScript', sub: 'Providers e catálogos extras', toast: 'Abre PluginsSettingsRoute' },
+              { title: 'Sincronização', sub: 'Trakt, Simkl e progresso em nuvem', toast: 'Abre Tracking Settings' },
+              { title: 'Player e legendas', sub: 'Media3, libass, AutoSync, velocidade', toast: 'Abre Player Settings' },
+            ].map(r => `
+              <button ${r.action === 'party' ? 'data-open-party="1"' : `data-toast="${r.toast}"`} class="w-full nv-card rounded-2xl px-4 py-3 flex items-center justify-between text-left cursor-pointer">
+                <div><div class="text-[13px] font-medium text-white">${r.title}</div><div class="text-[11px] text-[#A3A3A8] mt-0.5">${r.sub}</div></div>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#6E6E73" stroke-width="2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg>
+              </button>
+            `).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    function renderDetail(id) {
+      state.currentDetailId = id;
+      const item = getItem(id);
+      const isSaved = savedSet().has(id);
+      const ends = calcEndsAt(item, (item.progress || 0) * 100, 1.0);
+      const director = PEOPLE[item.directorId] || PEOPLE['rafael-corte'];
+      const overlay = document.getElementById('detailOverlay');
+      const seasonKeys = item.seasons ? Object.keys(item.seasons).map(Number) : [];
+      if (seasonKeys.length && !seasonKeys.includes(state.selectedSeason)) state.selectedSeason = seasonKeys[0];
+
+      overlay.classList.remove('hidden');
+      overlay.innerHTML = `
+        <div class="pb-10 sheet-up bg-[#090909] min-h-full">
+          <div class="relative overflow-hidden" style="min-height:350px;">
+            <div class="absolute inset-0 grain preview-zoom" style="background:${item.artHero}">${artworkMotifSvg(item.motif, 0.28)}</div>
+            <div class="absolute inset-0" style="background:linear-gradient(180deg, rgba(9,9,9,0.5) 0%, rgba(9,9,9,0.12) 40%, #090909 98%)"></div>
+            <div class="relative z-10 flex items-center justify-between px-5 pt-4">
+              <button id="closeDetailBtn" class="w-9 h-9 rounded-full glass-chip text-white flex items-center justify-center cursor-pointer">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M15 18l-6-6 6-6"/></svg>
+              </button>
+              <button data-toast="Prévia / trailer reproduzindo no topo" class="px-3 h-8 rounded-full glass-chip text-[10.5px] font-medium text-white flex items-center gap-1.5 cursor-pointer">
+                <span class="w-1.5 h-1.5 rounded-full pulse-dot" style="background:var(--nv-accent)"></span> Prévia HD
+              </button>
+            </div>
+            <div class="relative z-10 px-5 pt-32 pb-2">
+              <div class="flex flex-wrap items-center gap-1.5 mb-2">
+                <span class="px-2 py-0.5 rounded bg-white/15 text-[10px] font-semibold text-white">${item.age}</span>
+                ${item.badges.map(b => `<span class="px-2 py-0.5 rounded border border-white/20 text-[10px] text-white/85">${b}</span>`).join('')}
+              </div>
+              <h2 class="text-[28px] leading-[1.06] font-bold tracking-tight text-white">${item.title}</h2>
+              <div class="flex items-center gap-2 text-[11.5px] text-white/75 mt-1.5">
+                <span class="text-white font-semibold">★ ${item.rating}</span><span>•</span><span>${item.year}</span><span>•</span><span>${item.duration}</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="px-5 mt-2">
+            <button data-play="${item.id}" class="nv-btn-primary w-full h-12 rounded-2xl font-semibold text-[14px] flex items-center justify-center gap-2 cursor-pointer">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4v16l13-8z"/></svg>
+              ${item.progress ? 'Continuar assistindo' : 'Assistir'}
+            </button>
+            ${state.endsAtEnabled ? `
+              <div class="flex items-center justify-between text-[11px] text-[#A3A3A8] mt-2 px-1">
+                <span>Se começar agora</span>
+                <span class="text-white font-medium">Termina às ${ends.endTime} (${ends.remainingMin} min)</span>
+              </div>
+            ` : ''}
+
+            <div class="grid grid-cols-3 gap-2 mt-3">
+              <button data-save="${item.id}" class="py-2.5 rounded-xl bg-[#171717] border border-white/10 text-[11px] font-medium flex flex-col items-center gap-1 cursor-pointer text-white">
+                <span style="${isSaved ? 'color:var(--nv-accent)' : ''}">${isSaved ? '✓' : '+'}</span>
+                <span>${isSaved ? 'Na lista' : 'Lista'}</span>
+              </button>
+              <button data-open-party="${item.id}" class="py-2.5 rounded-xl bg-[#171717] border border-white/10 text-[11px] font-medium flex flex-col items-center gap-1 cursor-pointer text-white">
+                <span style="color:#22c55e">●</span>
+                <span>Juntos</span>
+              </button>
+              <button data-toast="Abre TrailerPlayerPopup" class="py-2.5 rounded-xl bg-[#171717] border border-white/10 text-[11px] font-medium flex flex-col items-center gap-1 cursor-pointer text-white">
+                <span>▶</span>
+                <span>Trailer</span>
+              </button>
+            </div>
+
+            <p class="text-[12.5px] leading-relaxed text-[#D1D1D6] mt-4">${item.synopsis}</p>
+            <div class="flex flex-wrap items-center gap-2 mt-3">
+              <button data-person="${director.id}" class="px-2.5 py-1 rounded-full bg-[#171717] border border-white/15 text-[11px] text-white cursor-pointer">
+                Direção: <span class="underline decoration-white/30">${director.name}</span>
+              </button>
+              ${item.genres.map(g => `<span class="px-2.5 py-1 rounded-full bg-[#171717] border border-white/10 text-[11px] text-[#A3A3A8]">${g}</span>`).join('')}
+            </div>
+
+            ${item.seasons ? `
+              <div class="mt-5">
+                <div class="flex items-center justify-between mb-2.5">
+                  <h3 class="text-[14.5px] font-semibold text-white">Episódios</h3>
+                  <div class="flex gap-1.5">
+                    ${seasonKeys.map(sn => `<button data-season="${sn}" class="px-2.5 py-1 rounded-full text-[11px] font-medium cursor-pointer" style="${state.selectedSeason === sn ? 'background:var(--nv-accent); color:#fff' : 'background:#171717; color:#A3A3A8; border:1px solid rgba(255,255,255,0.08)'}">T${sn}</button>`).join('')}
+                  </div>
+                </div>
+                <div class="space-y-2">
+                  ${(item.seasons[state.selectedSeason] || []).map(ep => {
+                    const epEnd = formatTime(new Date(Date.now() + ep.dur * 60000));
+                    return `
+                      <div data-play="${item.id}" class="nv-card rounded-2xl p-2.5 flex items-center gap-3 cursor-pointer">
+                        <div class="w-[74px] h-[50px] rounded-xl shrink-0 flex items-center justify-center font-semibold text-xs text-white" style="background:${item.artWide}">E${ep.n}</div>
+                        <div class="flex-1 min-w-0">
+                          <div class="flex items-center justify-between gap-2">
+                            <span class="text-[12.5px] font-semibold text-white truncate">${ep.n}. ${ep.title}</span>
+                            <span class="text-[10px] text-[#A3A3A8] shrink-0">${ep.dur}m</span>
+                          </div>
+                          <div class="text-[10px] text-[#A3A3A8] mt-0.5 truncate">${ep.desc}</div>
+                          ${state.endsAtEnabled ? `<div class="text-[9.5px] mt-0.5" style="color:var(--nv-accent)">Termina às ${epEnd}</div>` : ''}
+                        </div>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              </div>
+            ` : ''}
+
+            <!-- Clickable Cast -> Person Detail Page -->
+            <div class="mt-6">
+              <div class="flex items-center justify-between mb-3">
+                <h3 class="text-[14.5px] font-semibold text-white">Elenco e equipe</h3>
+                <span class="text-[10px] text-[#A3A3A8]">Toque para ver perfil</span>
+              </div>
+              <div class="flex gap-3 overflow-x-auto no-scrollbar -mx-5 px-5">
+                ${item.cast.map(c => {
+                  const person = PEOPLE[c.personId];
+                  return `
+                    <button data-person="${person.id}" class="shrink-0 w-[72px] text-center cursor-pointer">
+                      <div class="w-14 h-14 mx-auto rounded-full border border-white/15 flex items-center justify-center text-sm font-semibold text-white hover:border-[var(--nv-accent)] transition" style="background:${person.tone}">${person.name.split(' ').map(w=>w[0]).slice(0,2).join('')}</div>
+                      <div class="text-[10.5px] font-medium text-white mt-1.5 leading-tight">${person.name}</div>
+                      <div class="text-[9.5px] text-[#6E6E73] truncate">${c.role}</div>
+                    </button>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+      overlay.querySelector('#closeDetailBtn').addEventListener('click', () => { state.currentDetailId = null; overlay.classList.add('hidden'); });
+      overlay.querySelectorAll('[data-season]').forEach(b => b.addEventListener('click', () => { state.selectedSeason = Number(b.dataset.season); renderDetail(id); }));
+      bindCommonActions(overlay);
+    }
+
+    function renderPerson(personId) {
+      state.currentPersonId = personId;
+      const p = PEOPLE[personId] || PEOPLE['elena-vance'];
+      const credits = p.credits.map(getItem).filter(i => state.personFilter === 'Todos' || (state.personFilter === 'Filmes' ? i.type === 'Filme' : i.type === 'Série'));
+      const overlay = document.getElementById('personOverlay');
+      overlay.classList.remove('hidden');
+      overlay.innerHTML = `
+        <div class="min-h-full bg-[#090909] pb-10 sheet-up">
+          <div class="relative px-5 pt-4 pb-6" style="background:radial-gradient(90% 80% at 50% 0%, ${p.tone} 0%, #090909 85%)">
+            <button id="closePersonBtn" class="w-9 h-9 rounded-full glass-chip text-white flex items-center justify-center cursor-pointer">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M15 18l-6-6 6-6"/></svg>
+            </button>
+            <div class="flex flex-col items-center text-center mt-4">
+              <div class="w-24 h-24 rounded-full border-2 border-white/20 flex items-center justify-center text-3xl font-bold text-white shadow-2xl" style="background:${p.tone}">${p.name.split(' ').map(w=>w[0]).slice(0,2).join('')}</div>
+              <h2 class="text-[24px] font-bold text-white mt-3 tracking-tight">${p.name}</h2>
+              <span class="px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold mt-1" style="background:var(--nv-accent-soft); color:var(--nv-accent)">${p.role}</span>
+              <div class="text-[11px] text-[#A3A3A8] mt-2">${p.born}</div>
+            </div>
+          </div>
+
+          <div class="px-5">
+            <h3 class="text-[14px] font-semibold text-white mb-1.5">Biografia</h3>
+            <p class="text-[12px] leading-relaxed text-[#D1D1D6]">${p.bio}</p>
+
+            <div class="flex items-center justify-between mt-6 mb-3">
+              <h3 class="text-[14.5px] font-semibold text-white">Filmografia</h3>
+              <div class="flex gap-1.5">
+                ${['Todos', 'Filmes', 'Séries'].map(f => `<button data-pfilter="${f}" class="px-2.5 py-1 rounded-full text-[10.5px] font-medium cursor-pointer" style="${state.personFilter===f ? 'background:#F5F5F7; color:#090909' : 'background:#171717; color:#A3A3A8; border:1px solid rgba(255,255,255,0.08)'}">${f}</button>`).join('')}
+              </div>
+            </div>
+
+            <div class="grid grid-cols-3 gap-2.5">
+              ${credits.map(item => `
+                <div data-detail="${item.id}" class="cursor-pointer">
+                  <div class="relative h-[142px] rounded-xl overflow-hidden border border-white/10 grain" style="background:${item.artPoster}">
+                    <div class="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent"></div>
+                    <div class="absolute bottom-2 left-2 right-2 text-[10.5px] font-semibold text-white leading-tight">${item.title}</div>
+                  </div>
+                  <div class="text-[10px] text-[#A3A3A8] mt-1">${item.year} • ★ ${item.rating}</div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        </div>
+      `;
+      overlay.querySelector('#closePersonBtn').addEventListener('click', () => { overlay.classList.add('hidden'); state.currentPersonId = null; });
+      overlay.querySelectorAll('[data-pfilter]').forEach(b => b.addEventListener('click', () => { state.personFilter = b.dataset.pfilter; renderPerson(personId); }));
+      overlay.querySelectorAll('[data-detail]').forEach(el => el.addEventListener('click', () => { overlay.classList.add('hidden'); renderDetail(el.dataset.detail); }));
+    }
+
+    function renderParty(itemId) {
+      if (itemId) state.partyItemId = itemId;
+      const item = getItem(state.partyItemId);
+      const overlay = document.getElementById('partyOverlay');
+      overlay.classList.remove('hidden');
+      overlay.innerHTML = `
+        <div class="min-h-full bg-[#090909] flex flex-col sheet-up pb-8">
+          <div class="px-5 pt-4 pb-4 flex items-center justify-between border-b border-white/10">
+            <button id="closePartyBtn" class="w-9 h-9 rounded-full glass-chip text-white flex items-center justify-center cursor-pointer">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M15 18l-6-6 6-6"/></svg>
+            </button>
+            <div class="text-center">
+              <div class="text-[14px] font-semibold text-white">Assistir juntos</div>
+              <div class="text-[10px] text-[#22c55e] flex items-center justify-center gap-1"><span class="w-1.5 h-1.5 rounded-full bg-[#22c55e] pulse-dot"></span> Sala sincronizada</div>
+            </div>
+            <button id="copyPartyBtn" class="px-2.5 h-8 rounded-full glass-chip text-[10.5px] font-mono text-white cursor-pointer">${state.partyCode}</button>
+          </div>
+
+          <div class="px-5 pt-4">
+            <div class="rounded-2xl overflow-hidden border border-white/10 mb-4">
+              <div class="relative h-[126px] grain" style="background:${item.artWide}">
+                ${artworkMotifSvg(item.motif, 0.25)}
+                <div class="absolute inset-0 bg-gradient-to-t from-black/90 via-black/25 to-transparent"></div>
+                <div class="absolute left-3.5 right-3.5 bottom-3 flex items-end justify-between">
+                  <div>
+                    <div class="text-[10px] uppercase tracking-wider text-white/70">Na sala agora</div>
+                    <div class="text-[16px] font-bold text-white">${item.title}</div>
+                  </div>
+                  <button data-play="${item.id}" class="nv-btn-primary px-3.5 h-8 rounded-xl text-[11.5px] font-semibold cursor-pointer">Entrar</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Participants -->
+            <div class="flex items-center justify-between mb-3">
+              <span class="text-[12px] font-semibold text-white">Participantes (3)</span>
+              <span class="text-[10.5px] text-[#A3A3A8]">PartySync • PartyApi</span>
+            </div>
+            <div class="flex gap-2.5 mb-5">
+              ${[
+                { name: 'Você', col: currentProfile().color, status: 'Anfitrião' },
+                { name: 'Ana', col: '#3B82F6', status: 'Pronta' },
+                { name: 'Lucas', col: '#10B981', status: 'Pronto' },
+              ].map(m => `
+                <div class="flex-1 rounded-xl bg-[#171717] border border-white/10 p-2.5 text-center">
+                  <div class="w-9 h-9 mx-auto rounded-full flex items-center justify-center font-bold text-xs text-white" style="background:${m.col}">${m.name[0]}</div>
+                  <div class="text-[11px] font-medium text-white mt-1.5">${m.name}</div>
+                  <div class="text-[9.5px] text-[#22c55e]">${m.status}</div>
+                </div>
+              `).join('')}
+            </div>
+
+            <!-- Chat -->
+            <div class="rounded-2xl bg-[#171717] border border-white/10 p-3.5">
+              <div class="text-[12px] font-semibold text-white mb-2.5">Chat da sala</div>
+              <div id="partyChatList" class="space-y-2.5 max-h-[210px] overflow-y-auto no-scrollbar mb-3">
+                ${state.partyMessages.map(msg => `
+                  <div class="flex items-start gap-2">
+                    <div class="w-6 h-6 rounded-full shrink-0 flex items-center justify-center text-[9.5px] font-bold text-white" style="background:${msg.color}">${msg.user[0]}</div>
+                    <div class="flex-1 bg-white/5 rounded-xl px-2.5 py-1.5">
+                      <div class="flex justify-between text-[10px]"><span class="font-semibold text-white">${msg.user}</span><span class="text-[#6E6E73]">${msg.time}</span></div>
+                      <div class="text-[11.5px] text-[#D1D1D6] mt-0.5">${msg.text}</div>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+              <form id="partyChatForm" class="flex gap-2">
+                <input id="partyChatInput" type="text" placeholder="Enviar mensagem..." class="flex-1 h-9 px-3 rounded-xl bg-black/50 border border-white/10 text-[12px] text-white outline-none min-w-0" />
+                <button type="submit" class="px-3.5 h-9 rounded-xl text-[11.5px] font-semibold text-white cursor-pointer" style="background:var(--nv-accent)">Enviar</button>
+              </form>
+            </div>
+          </div>
+        </div>
+      `;
+      overlay.querySelector('#closePartyBtn').addEventListener('click', () => overlay.classList.add('hidden'));
+      overlay.querySelector('#copyPartyBtn').addEventListener('click', () => showToast(`Código ${state.partyCode} copiado!`));
+      overlay.querySelector('#partyChatForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const inp = overlay.querySelector('#partyChatInput');
+        const txt = inp.value.trim();
+        if (!txt) return;
+        state.partyMessages.push({ user: 'Você', text: txt, time: formatTime(new Date()), color: currentProfile().color });
+        renderParty(state.partyItemId);
+      });
+      bindCommonActions(overlay);
+    }
+
+    function renderProfileGate() {
+      const overlay = document.getElementById('profileGateOverlay');
+      overlay.classList.remove('hidden');
+      const pinProf = state.pinPromptProfileId ? PROFILES.find(p => p.id === state.pinPromptProfileId) : null;
+
+      overlay.innerHTML = `
+        <div class="min-h-full bg-[#090909] flex flex-col justify-between px-6 py-8 fade-in" style="background:radial-gradient(80% 50% at 50% 0%, rgba(229,35,56,0.16) 0%, #090909 70%)">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-2">
+              <div class="w-6 h-6 rounded-lg flex items-center justify-center font-black text-xs text-white" style="background:var(--nv-accent)">N</div>
+              <span class="font-semibold text-sm text-white">Nuvio</span>
+            </div>
+            <button id="toggleManageProfiles" class="text-[12px] font-medium text-[#A3A3A8] cursor-pointer">${state.profileManageMode ? 'Concluir' : 'Gerenciar'}</button>
+          </div>
+
+          <div class="my-auto py-8">
+            <h2 class="text-[24px] font-bold text-white text-center tracking-tight mb-2">Quem está assistindo?</h2>
+            <p class="text-[12px] text-[#A3A3A8] text-center mb-8">Listas, progresso e recomendações separados por perfil.</p>
+
+            <div class="grid grid-cols-2 gap-5 max-w-[280px] mx-auto">
+              ${PROFILES.map(pr => {
+                const active = pr.id === state.profileId;
+                return `
+                  <button data-select-gate="${pr.id}" class="flex flex-col items-center gap-2.5 cursor-pointer group">
+                    <div class="relative w-[104px] h-[104px] rounded-2xl flex items-center justify-center text-4xl font-bold text-white transition group-hover:scale-105 shadow-xl" style="background:linear-gradient(135deg, ${pr.color} 0%, #171717 140%); box-shadow: ${active ? '0 0 0 2.5px #fff' : 'inset 0 0 0 1px rgba(255,255,255,0.12)'}">
+                      ${pr.initials}
+                      ${pr.pin ? `<span class="absolute top-2 right-2 w-5 h-5 rounded-full bg-black/60 flex items-center justify-center text-[10px]">🔒</span>` : ''}
+                      ${state.profileManageMode ? `<span class="absolute inset-0 rounded-2xl bg-black/55 flex items-center justify-center text-xs font-medium">Editar</span>` : ''}
+                    </div>
+                    <span class="text-[13px] font-medium ${active ? 'text-white' : 'text-[#A3A3A8]'}">${pr.name}</span>
+                  </button>
+                `;
+              }).join('')}
+            </div>
+
+            <div class="flex justify-center mt-8">
+              <button data-toast="Abre ProfileEditScreen para novo perfil" class="px-4 py-2 rounded-full bg-[#171717] border border-white/10 text-[12px] text-white/85 cursor-pointer">+ Adicionar perfil</button>
+            </div>
+          </div>
+
+          <button id="closeGateBtn" class="w-full h-11 rounded-xl bg-[#171717] border border-white/10 text-[12.5px] font-medium text-white cursor-pointer">Voltar ao app</button>
+
+          ${pinProf ? `
+            <div class="absolute inset-0 z-20 bg-black/80 backdrop-blur-md flex items-center justify-center px-6">
+              <div class="w-full max-w-[300px] rounded-3xl bg-[#171717] border border-white/15 p-5 text-center sheet-up">
+                <div class="w-12 h-12 mx-auto rounded-xl flex items-center justify-center text-xl font-bold text-white mb-3" style="background:${pinProf.color}">${pinProf.initials}</div>
+                <div class="text-[15px] font-semibold text-white">PIN de ${pinProf.name}</div>
+                <div class="text-[11px] text-[#A3A3A8] mt-1">Digite <code class="font-mono text-white">1234</code> para testar</div>
+                <input id="pinField" type="password" maxlength="4" value="${state.pinInput}" placeholder="••••" class="w-full h-11 mt-4 rounded-xl bg-black/60 border border-white/15 text-center text-lg tracking-[0.6em] text-white outline-none" />
+                <div class="flex gap-2 mt-4">
+                  <button id="cancelPinBtn" class="flex-1 h-10 rounded-xl bg-white/10 text-[12px] text-white cursor-pointer">Cancelar</button>
+                  <button id="confirmPinBtn" class="flex-1 h-10 rounded-xl text-[12px] font-semibold text-white cursor-pointer" style="background:var(--nv-accent)">Entrar</button>
+                </div>
+              </div>
+            </div>
+          ` : ''}
+        </div>
+      `;
+
+      overlay.querySelector('#closeGateBtn').addEventListener('click', () => { state.pinPromptProfileId = null; overlay.classList.add('hidden'); });
+      overlay.querySelector('#toggleManageProfiles').addEventListener('click', () => { state.profileManageMode = !state.profileManageMode; renderProfileGate(); });
+      overlay.querySelectorAll('[data-select-gate]').forEach(b => b.addEventListener('click', () => {
+        const pr = PROFILES.find(x => x.id === b.dataset.selectGate);
+        if (state.profileManageMode) { showToast(`Editar perfil ${pr.name}`); return; }
+        if (pr.pin && pr.id !== state.profileId) { state.pinPromptProfileId = pr.id; state.pinInput = ''; renderProfileGate(); return; }
+        state.profileId = pr.id;
+        overlay.classList.add('hidden');
+        renderNav(); renderScreen();
+        showToast(`Bem-vindo, ${pr.name}`);
+      }));
+      const cancelPin = overlay.querySelector('#cancelPinBtn');
+      if (cancelPin) cancelPin.addEventListener('click', () => { state.pinPromptProfileId = null; renderProfileGate(); });
+      const confirmPin = overlay.querySelector('#confirmPinBtn');
+      if (confirmPin) confirmPin.addEventListener('click', () => {
+        const v = overlay.querySelector('#pinField').value;
+        if (v === pinProf.pin) {
+          state.profileId = pinProf.id; state.pinPromptProfileId = null; overlay.classList.add('hidden');
+          renderNav(); renderScreen(); showToast(`Perfil desbloqueado: ${pinProf.name}`);
+        } else showToast('PIN incorreto (use 1234)');
+      });
+      bindCommonActions(overlay);
+    }
+
+    function renderPlayer(id) {
+      state.currentPlayerId = id;
+      const item = getItem(id);
+      const calc = calcEndsAt(item, state.playerProgress, state.playerSpeed);
+      const overlay = document.getElementById('playerOverlay');
+      overlay.classList.remove('hidden');
+      overlay.innerHTML = `
+        <div class="relative w-full h-full flex flex-col justify-between overflow-hidden">
+          <div class="absolute inset-0 grain ${state.playerPlaying ? 'preview-zoom' : ''}" style="background:${item.artHero}">${artworkMotifSvg(item.motif, 0.35)}</div>
+          <div class="absolute inset-0" style="background:linear-gradient(180deg, rgba(0,0,0,0.75) 0%, rgba(0,0,0,0.16) 42%, rgba(0,0,0,0.9) 100%)"></div>
+
+          <!-- Top chrome + Watch Party -->
+          <div class="relative z-10 flex items-center justify-between px-5 pt-5">
+            <button id="closePlayerBtn" class="w-9 h-9 rounded-full glass-chip text-white flex items-center justify-center cursor-pointer">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M15 18l-6-6 6-6"/></svg>
+            </button>
+            <div class="text-center min-w-0 px-2">
+              <div class="text-[13px] font-semibold text-white truncate">${item.title}</div>
+              <div class="text-[10px] text-white/65 truncate">${item.episode || item.type} • 4K HDR</div>
+            </div>
+            <button data-ppanel="party" class="h-8 px-2.5 rounded-full glass-chip text-[10px] font-medium text-white flex items-center gap-1 cursor-pointer">
+              <span class="w-1.5 h-1.5 rounded-full bg-[#22c55e] pulse-dot"></span> Sala
+            </button>
+          </div>
+
+          <!-- Center controls -->
+          <div class="relative z-10 flex flex-col items-center gap-4">
+            <div class="flex items-center justify-center gap-7">
+              <button id="rewindBtn" class="w-11 h-11 rounded-full glass-chip text-white text-xs font-semibold cursor-pointer">-10</button>
+              <button id="playPauseBtn" class="w-16 h-16 rounded-full bg-white text-[#090909] flex items-center justify-center shadow-2xl cursor-pointer transition active:scale-95">
+                ${state.playerPlaying
+                  ? `<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4.2" height="16" rx="1"/><rect x="13.8" y="4" width="4.2" height="16" rx="1"/></svg>`
+                  : `<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4v16l13-8z"/></svg>`}
+              </button>
+              <button id="forwardBtn" class="w-11 h-11 rounded-full glass-chip text-white text-xs font-semibold cursor-pointer">+10</button>
+            </div>
+            <button id="skipIntroBtn" class="px-3.5 py-1.5 rounded-full bg-white/95 text-[#090909] text-[11.5px] font-semibold cursor-pointer shadow-lg">Pular abertura</button>
+          </div>
+
+          <!-- Bottom timeline + NEW "Termina às HH:MM" + Speed switcher -->
+          <div class="relative z-10 px-5 pb-9">
+            <div class="flex items-center justify-between text-[11px] font-mono text-white/85 mb-2 gap-2">
+              <span id="playerElapsed">${calc.elapsedLabel}</span>
+              ${state.endsAtEnabled ? `
+                <span id="endsAtBadge" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-black/65 border border-white/15 font-sans text-[10.5px] font-medium text-white">
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="var(--nv-accent)" stroke-width="2.2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+                  Termina às <strong>${calc.endTime}</strong>${state.playerPlaying ? '' : ' · pausado'}
+                </span>
+              ` : '<span></span>'}
+              <span>${calc.totalLabel}</span>
+            </div>
+
+            <input id="playerRange" type="range" min="0" max="100" value="${state.playerProgress}" class="w-full h-1.5 rounded-full cursor-pointer" style="accent-color:var(--nv-accent)" />
+
+            <div class="flex items-center justify-between gap-2 mt-3.5">
+              <div class="flex gap-1">
+                ${[1.0, 1.25, 1.5, 2.0].map(sp => `
+                  <button data-speed="${sp}" class="px-2 py-1 rounded-lg text-[10px] font-semibold cursor-pointer transition" style="${state.playerSpeed===sp ? 'background:var(--nv-accent); color:#fff' : 'background:rgba(255,255,255,0.08); color:#D1D1D6'}">${sp}x</button>
+                `).join('')}
+              </div>
+              <span class="text-[10px] text-white/60">Faltam ${calc.remainingMin} min</span>
+            </div>
+
+            <div class="grid grid-cols-4 gap-2 mt-3">
+              <button data-ppanel="audio" class="py-2 rounded-xl glass-chip text-[10.5px] font-medium text-white cursor-pointer">Áudio/Leg</button>
+              <button data-ppanel="source" class="py-2 rounded-xl glass-chip text-[10.5px] font-medium text-white cursor-pointer">Fonte</button>
+              <button data-ppanel="episodes" class="py-2 rounded-xl glass-chip text-[10.5px] font-medium text-white cursor-pointer">Episódios</button>
+              <button id="muteBtn" class="py-2 rounded-xl glass-chip text-[10.5px] font-medium text-white cursor-pointer">${state.playerMuted ? 'Mudo' : 'Som'}</button>
+            </div>
+          </div>
+
+          ${state.playerPanel ? `
+            <div class="absolute inset-x-0 bottom-0 z-20 rounded-t-3xl bg-[#141416]/95 backdrop-blur-xl border-t border-white/15 p-5 sheet-up">
+              <div class="flex items-center justify-between mb-3">
+                <span class="text-[13.5px] font-semibold text-white">
+                  ${state.playerPanel === 'party' ? `Watch Party • ${state.partyCode}` : state.playerPanel === 'audio' ? 'Áudio e Legendas' : state.playerPanel === 'source' ? 'Fontes & Qualidade' : 'Episódios'}
+                </span>
+                <button id="closePanelBtn" class="text-xs text-[#A3A3A8] cursor-pointer">Fechar</button>
+              </div>
+              <div class="space-y-2 text-[12px]">
+                ${state.playerPanel === 'party' ? `
+                  <div class="flex items-center justify-between p-2.5 rounded-xl bg-white/10 text-white"><span>Você, Ana e Lucas</span><span class="text-[#22c55e]">Sincronizado</span></div>
+                  <div class="p-2.5 rounded-xl bg-white/5 text-[#D1D1D6]">Ana: "${state.partyMessages[0].text}"</div>
+                  <button data-open-party="${item.id}" class="w-full py-2 rounded-xl text-[12px] font-semibold text-white cursor-pointer" style="background:var(--nv-accent)">Abrir sala completa</button>
+                ` : state.playerPanel === 'audio' ? `
+                  <div class="p-2.5 rounded-xl bg-white/10 text-white flex justify-between"><span>Português (BR) • 5.1</span><span style="color:var(--nv-accent)">Ativo</span></div>
+                  <div class="p-2.5 rounded-xl bg-white/5 text-[#A3A3A8]">Inglês (Original) • Dolby Atmos</div>
+                ` : state.playerPanel === 'source' ? `
+                  <div class="p-2.5 rounded-xl bg-white/10 text-white flex justify-between"><span>4K HDR10 • REMUX</span><span style="color:var(--nv-accent)">Em uso</span></div>
+                  <div class="p-2.5 rounded-xl bg-white/5 text-[#A3A3A8]">1080p BluRay • Stream direto</div>
+                ` : `
+                  <div class="p-2.5 rounded-xl bg-white/10 text-white">T2 E4 • Horizonte Partido (58m)</div>
+                  <div class="p-2.5 rounded-xl bg-white/5 text-[#A3A3A8]">T2 E3 • Protocolo Silêncio (55m)</div>
+                `}
+              </div>
+            </div>
+          ` : ''}
+        </div>
+      `;
+
+      overlay.querySelector('#closePlayerBtn').addEventListener('click', () => { state.playerPanel = null; overlay.classList.add('hidden'); });
+      overlay.querySelector('#playPauseBtn').addEventListener('click', () => { state.playerPlaying = !state.playerPlaying; renderPlayer(id); });
+      overlay.querySelector('#rewindBtn').addEventListener('click', () => { state.playerProgress = Math.max(0, state.playerProgress - 8); renderPlayer(id); });
+      overlay.querySelector('#forwardBtn').addEventListener('click', () => { state.playerProgress = Math.min(100, state.playerProgress + 8); renderPlayer(id); });
+      overlay.querySelector('#skipIntroBtn').addEventListener('click', () => { state.playerProgress = Math.min(100, state.playerProgress + 12); renderPlayer(id); showToast('Abertura pulada'); });
+      overlay.querySelector('#muteBtn').addEventListener('click', () => { state.playerMuted = !state.playerMuted; renderPlayer(id); });
+      overlay.querySelector('#playerRange').addEventListener('input', (e) => {
+        state.playerProgress = Number(e.target.value);
+        const c = calcEndsAt(item, state.playerProgress, state.playerSpeed);
+        const elap = overlay.querySelector('#playerElapsed');
+        if (elap) elap.textContent = c.elapsedLabel;
+        const badge = overlay.querySelector('#endsAtBadge');
+        if (badge) badge.innerHTML = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="var(--nv-accent)" stroke-width="2.2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg> Termina às <strong>${c.endTime}</strong>${state.playerPlaying ? '' : ' · pausado'}`;
+      });
+      overlay.querySelectorAll('[data-speed]').forEach(b => b.addEventListener('click', () => { state.playerSpeed = Number(b.dataset.speed); renderPlayer(id); }));
+      overlay.querySelectorAll('[data-ppanel]').forEach(b => b.addEventListener('click', () => { state.playerPanel = b.dataset.ppanel; renderPlayer(id); }));
+      const closeP = overlay.querySelector('#closePanelBtn');
+      if (closeP) closeP.addEventListener('click', () => { state.playerPanel = null; renderPlayer(id); });
+      bindCommonActions(overlay);
+    }
+
+    function bindCommonActions(root) {
+      root.querySelectorAll('[data-detail]').forEach(el => el.addEventListener('click', (e) => { e.stopPropagation(); renderDetail(el.dataset.detail); }));
+      root.querySelectorAll('[data-person]').forEach(el => el.addEventListener('click', (e) => { e.stopPropagation(); renderPerson(el.dataset.person); }));
+      root.querySelectorAll('[data-play]').forEach(el => el.addEventListener('click', (e) => { e.stopPropagation(); renderPlayer(el.dataset.play); }));
+      root.querySelectorAll('[data-save]').forEach(el => el.addEventListener('click', (e) => { e.stopPropagation(); toggleSave(el.dataset.save); }));
+      root.querySelectorAll('[data-toast]').forEach(el => el.addEventListener('click', (e) => { e.stopPropagation(); showToast(el.dataset.toast); }));
+      root.querySelectorAll('[data-open-party]').forEach(el => el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        renderParty(el.dataset.openParty !== '1' ? el.dataset.openParty : state.partyItemId);
+      }));
+      root.querySelectorAll('[data-open-tab]').forEach(el => el.addEventListener('click', (e) => { e.stopPropagation(); state.tab = el.dataset.openTab; renderScreen(); renderNav(); }));
+      root.querySelectorAll('[data-genre-search]').forEach(el => el.addEventListener('click', (e) => { e.stopPropagation(); state.searchQuery = el.dataset.genreSearch; state.tab = 'search'; renderScreen(); renderNav(); }));
+    }
+
+    function renderScreen() {
+      const root = document.getElementById('screenRoot');
+      if (state.tab === 'home') root.innerHTML = renderHome();
+      else if (state.tab === 'search') root.innerHTML = renderSearch();
+      else if (state.tab === 'discover') root.innerHTML = renderDiscover();
+      else if (state.tab === 'library') root.innerHTML = renderLibrary();
+      else root.innerHTML = renderProfile();
+
+      bindCommonActions(root);
+
+      const gBtn = root.querySelector('#openProfileGateBtn');
+      if (gBtn) gBtn.addEventListener('click', renderProfileGate);
+      const gBtn2 = root.querySelector('#openGateFromProfile');
+      if (gBtn2) gBtn2.addEventListener('click', renderProfileGate);
+      const partyTop = root.querySelector('#openPartyTopBtn');
+      if (partyTop) partyTop.addEventListener('click', () => renderParty(HERO_IDS[state.heroIndex]));
+      const hpBtn = root.querySelector('#toggleHeroPreviewBtn');
+      if (hpBtn) hpBtn.addEventListener('click', () => { state.heroPreviewOn = !state.heroPreviewOn; renderScreen(); });
+      const hmBtn = root.querySelector('#toggleHeroMuteBtn');
+      if (hmBtn) hmBtn.addEventListener('click', () => { state.heroPreviewMuted = !state.heroPreviewMuted; renderScreen(); });
+      const endsProfile = root.querySelector('#toggleEndsAtProfile');
+      if (endsProfile) endsProfile.addEventListener('click', () => {
+        state.endsAtEnabled = !state.endsAtEnabled;
+        document.getElementById('toggleEndsAtBtn').textContent = state.endsAtEnabled ? 'Termina às: Ativo' : 'Termina às: Oculto';
+        renderScreen();
+      });
+
+      root.querySelectorAll('[data-hero]').forEach(b => b.addEventListener('click', () => { state.heroIndex = Number(b.dataset.hero); renderScreen(); }));
+      root.querySelectorAll('[data-sfilter]').forEach(b => b.addEventListener('click', () => { state.searchFilter = b.dataset.sfilter; renderScreen(); }));
+      root.querySelectorAll('[data-dfilter]').forEach(b => b.addEventListener('click', () => { state.discoverFilter = b.dataset.dfilter; renderScreen(); }));
+      root.querySelectorAll('[data-ltab]').forEach(b => b.addEventListener('click', () => { state.libraryTab = b.dataset.ltab; renderScreen(); }));
+      root.querySelectorAll('[data-chip-query]').forEach(b => b.addEventListener('click', () => { state.searchQuery = b.dataset.chipQuery; renderScreen(); }));
+      const input = root.querySelector('#searchInput');
+      if (input) input.addEventListener('input', (e) => {
+        state.searchQuery = e.target.value;
+        const pos = e.target.selectionStart;
+        renderScreen();
+        const ni = document.getElementById('searchInput');
+        if (ni) { ni.focus(); ni.setSelectionRange(pos, pos); }
+      });
+      const clearBtn = root.querySelector('#clearSearchBtn');
+      if (clearBtn) clearBtn.addEventListener('click', () => { state.searchQuery = ''; renderScreen(); });
+    }
+
+    // Workbench controls
+    document.getElementById('toggleNavCompact').addEventListener('click', (e) => {
+      state.navCompact = !state.navCompact;
+      e.target.textContent = state.navCompact ? 'Barra: Compacta' : 'Barra: Expandida';
+      renderNav();
+    });
+    document.getElementById('toggleEndsAtBtn').addEventListener('click', (e) => {
+      state.endsAtEnabled = !state.endsAtEnabled;
+      e.target.textContent = state.endsAtEnabled ? 'Termina às: Ativo' : 'Termina às: Oculto';
+      renderScreen();
+      if (state.currentDetailId && !document.getElementById('detailOverlay').classList.contains('hidden')) renderDetail(state.currentDetailId);
+      if (!document.getElementById('playerOverlay').classList.contains('hidden')) renderPlayer(state.currentPlayerId);
+    });
+
+    document.querySelectorAll('.accent-swatch').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const hex = btn.dataset.accent;
+        document.documentElement.style.setProperty('--nv-accent', hex);
+        document.documentElement.style.setProperty('--nv-accent-soft', btn.dataset.soft);
+        document.documentElement.style.setProperty('--nv-accent-glow', btn.dataset.glow);
+        document.getElementById('accentLabel').textContent = `${btn.dataset.name} ${hex}`;
+        document.getElementById('swatchPreviewAccent').style.background = hex;
+        document.getElementById('swatchPreviewHex').textContent = hex;
+        document.getElementById('workbenchDot').style.background = hex;
+        document.querySelectorAll('.accent-swatch').forEach(s => {
+          s.classList.remove('ring-2', 'ring-offset-2', 'ring-offset-[var(--card)]', 'ring-[var(--foreground)]');
+          s.classList.add('opacity-75');
+        });
+        btn.classList.add('ring-2', 'ring-offset-2', 'ring-offset-[var(--card)]', 'ring-[var(--foreground)]');
+        btn.classList.remove('opacity-75');
+        renderScreen(); renderNav();
+      });
+    });
+
+    function closeAllOverlays() {
+      ['detailOverlay', 'personOverlay', 'partyOverlay', 'profileGateOverlay', 'playerOverlay'].forEach(id => {
+        document.getElementById(id).classList.add('hidden');
+      });
+      state.currentDetailId = null;
+      state.pinPromptProfileId = null;
+    }
+
+    document.querySelectorAll('.jump-btn').forEach(b => b.addEventListener('click', () => {
+      closeAllOverlays();
+      const t = b.dataset.jump;
+      if (t === 'profileGate') renderProfileGate();
+      else if (t === 'player') renderPlayer('eclipse-zero');
+      else if (t === 'party') renderParty('eclipse-zero');
+      else if (t === 'person') renderPerson('elena-vance');
+      else if (t === 'detail') renderDetail('eclipse-zero');
+      else { state.tab = t; renderScreen(); renderNav(); }
+    }));
+
+    // Boot
+    renderNav();
+    renderScreen();
+  </script>
+</body>
+</html>

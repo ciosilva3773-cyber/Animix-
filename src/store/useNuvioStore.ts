@@ -1,0 +1,2001 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  BUILT_IN_CINEMETA_ADDON,
+  DEFAULT_INSTALLED_ADDONS,
+  DEFAULT_PROFILES,
+  INITIAL_COLLECTIONS,
+  INITIAL_CONTINUE_WATCHING,
+  INITIAL_LIBRARY,
+  INITIAL_PARTY_MESSAGES,
+  mergeDefaultAddons,
+} from '../data/seedCatalog';
+import { applyNuvioTheme } from '../data/themes';
+import {
+  auth,
+  onAuthStateChanged,
+  signInWithGoogleAccount,
+  signOutAccount,
+  type User,
+} from '../services/firebase';
+import {
+  bootstrapOrLoadCloudAccount,
+  deleteSubprofileCloudData,
+  syncAddonDelete,
+  syncAddonUpsert,
+  syncCollectionDelete,
+  syncCollectionUpsert,
+  syncContinueWatchingDelete,
+  syncContinueWatchingUpsert,
+  syncLibraryDelete,
+  syncLibraryUpsert,
+  syncProfileStateUpsert,
+  syncRootFieldsToCloud,
+} from '../services/firebaseSync';
+import {
+  fetchAddonCatalog,
+  fetchAddonManifest,
+  fetchAddonMeta,
+} from '../services/stremio';
+import {
+  fetchAiringCalendarForLibrary,
+  fetchRealAnimeDetails,
+  fetchXperienceAnimeHomeCatalogs,
+  GENRE_PT_MAP,
+  normalizeSeriesKey,
+  searchRealAnime,
+  stripSeasonSuffix,
+  unifyAnimeSeriesList,
+  XPERIENCE_ANIME_FOLDERS,
+  XPERIENCE_ANIME_ROWS,
+} from '../services/xperienceAnime';
+import {
+  CalendarEntry,
+  ContinueWatchingItem,
+  DownloadItem,
+  EpisodeVideo,
+  HomeCatalogSection,
+  InstalledAddon,
+  LibraryItem,
+  LibraryStatus,
+  MediaType,
+  MetaPreview,
+  NuvioCollection,
+  NuvioProfile,
+  NuvioSettingsState,
+  PartyMessage,
+  PersonProfile,
+  ProfileWatchStats,
+  StreamItem,
+} from '../types/nuvio';
+import { formatClockHHMM } from '../utils/endsAt';
+
+// Chaves v4 garantem a remoção completa de qualquer título fictício salvo localmente;
+// Chaves v5 armazenam listas e históricos isolados por subperfil
+const STORAGE_KEYS = {
+  profiles: 'nuvio_profiles_v4',
+  activeProfileId: 'nuvio_active_profile_v4',
+  settings: 'nuvio_settings_v4',
+  addons: 'nuvio_addons_v4',
+  library: 'nuvio_library_v4',
+  continueWatching: 'nuvio_continue_watching_v4',
+  watchedIds: 'nuvio_watched_ids_v4',
+  libraryByProfile: 'nuvio_profile_library_v5',
+  continueWatchingByProfile: 'nuvio_profile_cw_v5',
+  watchedIdsByProfile: 'nuvio_profile_watched_v5',
+  searchHistoryByProfile: 'nuvio_profile_search_v5',
+  watchStatsByProfile: 'nuvio_profile_watch_stats_v1',
+  collections: 'nuvio_collections_v4',
+  downloads: 'nuvio_downloads_v4',
+  calendar: 'nuvio_calendar_v4',
+  calendarWatched: 'nuvio_calendar_watched_v1',
+  searchHistory: 'nuvio_search_history_v4',
+  partyMessages: 'nuvio_party_messages_v4',
+};
+
+// Ordem limpa e completa do Feed (sem pôsteres gigantes)
+const DEFAULT_HOME_ORDER = [
+  'continue_watching',
+  'recommended_for_you',
+  'anime_trending_series',
+  'kb_crunchyroll_top50_series',
+  'anime_favorites',
+  'xperience_folders',
+  'streaming_hidive_series',
+  'anime_this_season',
+  'calendar_upcoming',
+  'anime_upcoming_series',
+  'anime_trending_movies',
+  'anime_action_shonen',
+  'anime_adventure',
+  'anime_fantasy_isekai',
+  'anime_romance_drama',
+  'anime_mystery_thriller',
+  'anime_scifi_mecha',
+  'anime_comedy_slice',
+  'anime_sports',
+  'anime_horror_supernatural',
+  'anime_best_series',
+  'anime_best_movies',
+  'anime_ghibli',
+  'anime_classics',
+];
+
+const DEFAULT_SETTINGS: NuvioSettingsState = {
+  themeId: 'crimson',
+  amoledEnabled: false,
+  customThemeColor: '#E52338',
+  navBarStyle: 'expanded',
+  navBarGlowEnabled: true,
+  posterCardStyle: 'titled',
+  showRatingsOnPosters: true,
+  showLibraryBadge: true,
+  showResumePromptOnLaunch: false,
+  player: {
+    autoPlayNextEpisode: true,
+    autoSkipIntro: false,
+    autoSkipRecap: false,
+    autoSkipOutro: false,
+    endsAtEnabled: true,
+    defaultQuality: 'auto',
+    preferredSubtitleLang: 'pt',
+    preferredAudioLang: 'pt',
+    rememberPlaybackSpeed: true,
+    playbackSpeed: 1,
+    subtitles: {
+      fontSize: 20,
+      color: '#FFFFFF',
+      backgroundOpacity: 0.62,
+      bottomOffset: 10,
+      bold: false,
+    },
+  },
+  integrations: {
+    traktConnected: false,
+    simklConnected: false,
+    mdbListConnected: false,
+    librarySource: 'animix',
+    progressSource: 'animix',
+    tmdbEnrichmentEnabled: false,
+    debridProvider: 'none',
+    debridConfigured: false,
+    episodeNotificationsEnabled: true,
+    blurUnwatchedThumbnails: false,
+  },
+  homeCatalogOrder: DEFAULT_HOME_ORDER,
+  hiddenCatalogIds: [],
+  homeRowShapes: {},
+  homeRowTitles: {},
+};
+
+function readJson<T>(key: string, fallback: T): T {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJson(key: string, value: unknown) {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // ignora limite de armazenamento
+  }
+}
+
+function readPerProfileMap<T>(
+  v5Key: string,
+  legacyV4Key: string,
+  initialProfileId: number,
+  fallbackValue: T[],
+): Record<string, T[]> {
+  try {
+    const rawV5 = window.localStorage.getItem(v5Key);
+    if (rawV5) {
+      const parsed = JSON.parse(rawV5) as Record<string, T[]>;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed;
+      }
+    }
+    const legacy = readJson<T[]>(legacyV4Key, fallbackValue);
+    if (Array.isArray(legacy) && legacy.length > 0) {
+      return { [String(initialProfileId)]: legacy };
+    }
+  } catch {
+    // ignora erro de leitura
+  }
+  return {};
+}
+
+const UNTOUCHED_SAMPLE_EXTRAS: Array<{ id: number; name: string; tag: string }> = [
+  { id: 2, name: 'Dublado', tag: 'Áudio PT-BR' },
+  { id: 3, name: 'Kids', tag: 'Classificação Livre' },
+  { id: 4, name: 'Visita', tag: 'Temporário' },
+];
+
+function pruneUnusedSampleProfiles(
+  list: NuvioProfile[],
+  activeId: number,
+  libMap: Record<string, LibraryItem[]>,
+  cwMap: Record<string, ContinueWatchingItem[]>,
+  watchedMap: Record<string, string[]>,
+): NuvioProfile[] {
+  if (list.length <= 1) return list;
+  const filtered = list.filter((p) => {
+    if (p.id === activeId) return true;
+    const isUntouchedSample = UNTOUCHED_SAMPLE_EXTRAS.some(
+      (s) => s.id === p.id && p.name === s.name && (p.tag ?? '') === s.tag,
+    );
+    if (!isUntouchedSample) return true;
+    const k = String(p.id);
+    const hasData =
+      (libMap[k]?.length ?? 0) > 0 ||
+      (cwMap[k]?.length ?? 0) > 0 ||
+      (watchedMap[k]?.length ?? 0) > 0;
+    return hasData;
+  });
+  return filtered.length > 0 ? filtered : [list[0]];
+}
+
+function reconcileLibraryWithContinueWatching(
+  libMap: Record<string, LibraryItem[]>,
+  cwMap: Record<string, ContinueWatchingItem[]>,
+): { nextLib: Record<string, LibraryItem[]>; changed: Array<{ profileId: number; item: LibraryItem }> } {
+  const nextLib: Record<string, LibraryItem[]> = { ...libMap };
+  const changed: Array<{ profileId: number; item: LibraryItem }> = [];
+
+  Object.entries(cwMap).forEach(([profileKey, cwList]) => {
+    if (!Array.isArray(cwList) || cwList.length === 0) return;
+    const pid = Number(profileKey);
+    const current = nextLib[profileKey] ? [...nextLib[profileKey]] : [];
+    let modified = false;
+
+    cwList.forEach((cw) => {
+      const idx = current.findIndex((item) => item.metaId === cw.metaId);
+      if (idx === -1) {
+        const entry: LibraryItem = {
+          metaId: cw.metaId,
+          type: cw.type,
+          name: cw.name,
+          year: '',
+          poster: cw.poster,
+          background: cw.background,
+          genres: [],
+          status: 'watching',
+          addedAt: cw.lastUpdated || Date.now(),
+        };
+        current.unshift(entry);
+        modified = true;
+        if (Number.isFinite(pid) && pid >= 1) changed.push({ profileId: pid, item: entry });
+      } else if (current[idx].status === 'plan_to_watch') {
+        const updated: LibraryItem = {
+          ...current[idx],
+          status: 'watching',
+          addedAt: Math.max(current[idx].addedAt || 0, cw.lastUpdated || 0),
+        };
+        current[idx] = updated;
+        modified = true;
+        if (Number.isFinite(pid) && pid >= 1) changed.push({ profileId: pid, item: updated });
+      }
+    });
+
+    if (modified) {
+      current.sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0));
+      nextLib[profileKey] = current;
+    }
+  });
+
+  return { nextLib, changed };
+}
+
+const STATUS_LABELS: Record<LibraryStatus, string> = {
+  watching: 'Assistindo',
+  plan_to_watch: 'Salvos',
+  completed: 'Assistidos',
+};
+
+export function useNuvioStore() {
+  const [initialActiveId] = useState<number>(() =>
+    readJson(STORAGE_KEYS.activeProfileId, DEFAULT_PROFILES[0].id),
+  );
+  const [activeProfileId, setActiveProfileId] = useState<number>(initialActiveId);
+  const [settings, setSettings] = useState<NuvioSettingsState>(() => {
+    const stored = readJson<Partial<NuvioSettingsState>>(STORAGE_KEYS.settings, {});
+    return {
+      ...DEFAULT_SETTINGS,
+      player: {
+        ...DEFAULT_SETTINGS.player,
+        ...(stored.player ?? {}),
+        endsAtEnabled: stored.player?.endsAtEnabled ?? true,
+        subtitles: {
+          ...DEFAULT_SETTINGS.player.subtitles,
+          ...(stored.player?.subtitles ?? {}),
+        },
+      },
+      integrations: {
+        ...DEFAULT_SETTINGS.integrations,
+        ...(stored.integrations ?? {}),
+      },
+    };
+  });
+  const [addons, setAddons] = useState<InstalledAddon[]>(() => {
+    const stored = readJson<InstalledAddon[]>(STORAGE_KEYS.addons, []);
+    return mergeDefaultAddons(stored);
+  });
+  const [libraryByProfile, setLibraryByProfile] = useState<Record<string, LibraryItem[]>>(() => {
+    const rawLib = readPerProfileMap(
+      STORAGE_KEYS.libraryByProfile,
+      STORAGE_KEYS.library,
+      initialActiveId,
+      INITIAL_LIBRARY,
+    );
+    const rawCw = readPerProfileMap(
+      STORAGE_KEYS.continueWatchingByProfile,
+      STORAGE_KEYS.continueWatching,
+      initialActiveId,
+      INITIAL_CONTINUE_WATCHING,
+    );
+    return reconcileLibraryWithContinueWatching(rawLib, rawCw).nextLib;
+  });
+  const [continueWatchingByProfile, setContinueWatchingByProfile] = useState<
+    Record<string, ContinueWatchingItem[]>
+  >(() =>
+    readPerProfileMap(
+      STORAGE_KEYS.continueWatchingByProfile,
+      STORAGE_KEYS.continueWatching,
+      initialActiveId,
+      INITIAL_CONTINUE_WATCHING,
+    ),
+  );
+  const [watchedIdsByProfile, setWatchedIdsByProfile] = useState<Record<string, string[]>>(() =>
+    readPerProfileMap(
+      STORAGE_KEYS.watchedIdsByProfile,
+      STORAGE_KEYS.watchedIds,
+      initialActiveId,
+      [],
+    ),
+  );
+  const [profiles, setProfiles] = useState<NuvioProfile[]>(() =>
+    pruneUnusedSampleProfiles(
+      readJson(STORAGE_KEYS.profiles, DEFAULT_PROFILES),
+      initialActiveId,
+      libraryByProfile,
+      continueWatchingByProfile,
+      watchedIdsByProfile,
+    ),
+  );
+  const [collections, setCollections] = useState<NuvioCollection[]>(() =>
+    readJson(STORAGE_KEYS.collections, INITIAL_COLLECTIONS),
+  );
+  const [downloads, setDownloads] = useState<DownloadItem[]>(() =>
+    readJson(STORAGE_KEYS.downloads, []),
+  );
+  const [libraryCalendarEntries, setLibraryCalendarEntries] = useState<CalendarEntry[]>([]);
+  const [calendarWatchedMap, setCalendarWatchedMap] = useState<Record<string, boolean>>(() =>
+    readJson(STORAGE_KEYS.calendarWatched, {}),
+  );
+  const [searchHistoryByProfile, setSearchHistoryByProfile] = useState<Record<string, string[]>>(
+    () =>
+      readPerProfileMap(
+        STORAGE_KEYS.searchHistoryByProfile,
+        STORAGE_KEYS.searchHistory,
+        readJson(STORAGE_KEYS.activeProfileId, DEFAULT_PROFILES[0].id),
+        ['Frieren', 'One Piece', 'Studio Ghibli'],
+      ),
+  );
+  const [watchStatsByProfile, setWatchStatsByProfile] = useState<Record<string, ProfileWatchStats>>(
+    () => readJson(STORAGE_KEYS.watchStatsByProfile, {}),
+  );
+  const [partyCode] = useState('NV-4829');
+  const [partyMessages, setPartyMessages] = useState<PartyMessage[]>(() =>
+    readJson(STORAGE_KEYS.partyMessages, INITIAL_PARTY_MESSAGES),
+  );
+
+  const activeProfile = useMemo(
+    () => profiles.find((p) => p.id === activeProfileId) ?? profiles[0] ?? DEFAULT_PROFILES[0],
+    [profiles, activeProfileId],
+  );
+  const activeProfileKey = String(activeProfile.id);
+  const activeProfileIdRef = useRef<number>(activeProfile.id);
+  activeProfileIdRef.current = activeProfile.id;
+
+  const library = useMemo(
+    () => libraryByProfile[activeProfileKey] ?? INITIAL_LIBRARY,
+    [libraryByProfile, activeProfileKey],
+  );
+  const continueWatching = useMemo(
+    () => continueWatchingByProfile[activeProfileKey] ?? INITIAL_CONTINUE_WATCHING,
+    [continueWatchingByProfile, activeProfileKey],
+  );
+  const watchedIds = useMemo(
+    () => watchedIdsByProfile[activeProfileKey] ?? [],
+    [watchedIdsByProfile, activeProfileKey],
+  );
+  const searchHistory = useMemo(
+    () => searchHistoryByProfile[activeProfileKey] ?? [],
+    [searchHistoryByProfile, activeProfileKey],
+  );
+  const watchStats = useMemo<ProfileWatchStats>(
+    () => watchStatsByProfile[activeProfileKey] ?? { totalSeconds: 0, byGenre: {} },
+    [watchStatsByProfile, activeProfileKey],
+  );
+
+  // Catálogos ao vivo vindos do perfil Xperience (via AniList GraphQL real) e addons Stremio (Kitsu)
+  const [xperienceRows, setXperienceRows] = useState<Record<string, MetaPreview[]>>({});
+  const [xperienceLoading, setXperienceLoading] = useState(true);
+  const [xperienceError, setXperienceError] = useState<string | null>(null);
+  const [peopleMap, setPeopleMap] = useState<Record<string, PersonProfile>>({});
+  const [addonCatalogs, setAddonCatalogs] = useState<Record<string, MetaPreview[]>>({});
+  const [catalogsLoading, setCatalogsLoading] = useState(false);
+
+  const [toast, setToast] = useState<string | null>(null);
+  const showToast = useCallback((message: string) => {
+    setToast(message);
+  }, []);
+
+  const [cloudUser, setCloudUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [cloudSyncing, setCloudSyncing] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
+
+  const cloudUidRef = useRef<string | null>(null);
+  const rootSyncTimerRef = useRef<number | null>(null);
+  const pendingRootPatchRef = useRef<{
+    profiles?: NuvioProfile[];
+    activeProfileId?: number;
+    settings?: NuvioSettingsState;
+  }>({});
+  const profileStateTimersRef = useRef<Map<number, number>>(new Map());
+  const pendingProfileStateRef = useRef<
+    Map<number, { watchedIds: string[]; searchHistory: string[]; watchStats?: ProfileWatchStats }>
+  >(new Map());
+  const cwSyncTimersRef = useRef<Map<string, number>>(new Map());
+  const pendingCwRef = useRef<Map<string, { profileId: number; entry: ContinueWatchingItem }>>(
+    new Map(),
+  );
+
+  const latestSnapshotRef = useRef({
+    profiles,
+    activeProfileId,
+    settings,
+    libraryByProfile,
+    continueWatchingByProfile,
+    watchedIdsByProfile,
+    searchHistoryByProfile,
+    watchStatsByProfile,
+    addons,
+    collections,
+  });
+  latestSnapshotRef.current = {
+    profiles,
+    activeProfileId,
+    settings,
+    libraryByProfile,
+    continueWatchingByProfile,
+    watchedIdsByProfile,
+    searchHistoryByProfile,
+    watchStatsByProfile,
+    addons,
+    collections,
+  };
+
+  const scheduleRootSync = useCallback(
+    (patch: {
+      profiles?: NuvioProfile[];
+      activeProfileId?: number;
+      settings?: NuvioSettingsState;
+    }) => {
+      const uid = cloudUidRef.current;
+      if (!uid) return;
+      pendingRootPatchRef.current = { ...pendingRootPatchRef.current, ...patch };
+      if (rootSyncTimerRef.current !== null) {
+        window.clearTimeout(rootSyncTimerRef.current);
+      }
+      rootSyncTimerRef.current = window.setTimeout(async () => {
+        rootSyncTimerRef.current = null;
+        const activeUid = cloudUidRef.current;
+        if (!activeUid) return;
+        const payload = { ...pendingRootPatchRef.current };
+        pendingRootPatchRef.current = {};
+        try {
+          await syncRootFieldsToCloud(activeUid, payload);
+          setLastSyncedAt(Date.now());
+        } catch (err) {
+          console.error(err);
+        }
+      }, 1200);
+    },
+    [],
+  );
+
+  const scheduleProfileStateSync = useCallback(
+    (
+      profileId: number,
+      patch: {
+        watchedIds?: string[];
+        searchHistory?: string[];
+        watchStats?: ProfileWatchStats;
+      },
+    ) => {
+      const uid = cloudUidRef.current;
+      if (!uid) return;
+      const key = String(profileId);
+      const snap = latestSnapshotRef.current;
+      const prevPending = pendingProfileStateRef.current.get(profileId);
+      const nextState = {
+        watchedIds:
+          patch.watchedIds ?? prevPending?.watchedIds ?? snap.watchedIdsByProfile[key] ?? [],
+        searchHistory:
+          patch.searchHistory ??
+          prevPending?.searchHistory ??
+          snap.searchHistoryByProfile[key] ??
+          [],
+        watchStats:
+          patch.watchStats ?? prevPending?.watchStats ?? snap.watchStatsByProfile[key],
+      };
+      pendingProfileStateRef.current.set(profileId, nextState);
+
+      const existingTimer = profileStateTimersRef.current.get(profileId);
+      if (existingTimer !== undefined) {
+        window.clearTimeout(existingTimer);
+      }
+      const timer = window.setTimeout(async () => {
+        profileStateTimersRef.current.delete(profileId);
+        const activeUid = cloudUidRef.current;
+        const target = pendingProfileStateRef.current.get(profileId);
+        pendingProfileStateRef.current.delete(profileId);
+        if (!activeUid || !target) return;
+        try {
+          await syncProfileStateUpsert(activeUid, profileId, target);
+          setLastSyncedAt(Date.now());
+        } catch (err) {
+          console.error(err);
+        }
+      }, 900);
+      profileStateTimersRef.current.set(profileId, timer);
+    },
+    [],
+  );
+
+  const cancelCwSync = useCallback((profileId: number, metaId: string) => {
+    const syncKey = `${profileId}__${metaId}`;
+    const existing = cwSyncTimersRef.current.get(syncKey);
+    if (existing !== undefined) {
+      window.clearTimeout(existing);
+      cwSyncTimersRef.current.delete(syncKey);
+    }
+    pendingCwRef.current.delete(syncKey);
+  }, []);
+
+  const scheduleCwSync = useCallback(
+    (profileId: number, entry: ContinueWatchingItem, immediate = false) => {
+      const uid = cloudUidRef.current;
+      if (!uid) return;
+      const syncKey = `${profileId}__${entry.metaId}`;
+      pendingCwRef.current.set(syncKey, { profileId, entry });
+
+      const existing = cwSyncTimersRef.current.get(syncKey);
+      if (immediate && existing !== undefined) {
+        window.clearTimeout(existing);
+        cwSyncTimersRef.current.delete(syncKey);
+      }
+
+      if (immediate) {
+        const target = pendingCwRef.current.get(syncKey);
+        pendingCwRef.current.delete(syncKey);
+        if (!target) return;
+        syncContinueWatchingUpsert(uid, target.profileId, target.entry)
+          .then(() => setLastSyncedAt(Date.now()))
+          .catch((err) => console.error(err));
+        return;
+      }
+
+      if (cwSyncTimersRef.current.has(syncKey)) return;
+      const timer = window.setTimeout(async () => {
+        cwSyncTimersRef.current.delete(syncKey);
+        const activeUid = cloudUidRef.current;
+        const target = pendingCwRef.current.get(syncKey);
+        pendingCwRef.current.delete(syncKey);
+        if (!activeUid || !target) return;
+        try {
+          await syncContinueWatchingUpsert(activeUid, target.profileId, target.entry);
+          setLastSyncedAt(Date.now());
+        } catch (err) {
+          console.error(err);
+        }
+      }, 4000);
+      cwSyncTimersRef.current.set(syncKey, timer);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (user) => {
+      if (!user || !user.emailVerified) {
+        cloudUidRef.current = null;
+        setCloudUser(null);
+        setCloudSyncing(false);
+        setAuthReady(true);
+        return;
+      }
+
+      cloudUidRef.current = user.uid;
+      setCloudUser(user);
+      setAuthReady(true);
+      setCloudSyncing(true);
+
+      try {
+        const snap = latestSnapshotRef.current;
+        const hydrated = await bootstrapOrLoadCloudAccount(user, snap);
+        if (cloudUidRef.current !== user.uid) return;
+
+        const cleanedProfiles = pruneUnusedSampleProfiles(
+          hydrated.profiles,
+          hydrated.activeProfileId,
+          hydrated.libraryByProfile,
+          hydrated.continueWatchingByProfile,
+          hydrated.watchedIdsByProfile,
+        );
+        setProfiles(cleanedProfiles);
+        setActiveProfileId(hydrated.activeProfileId);
+        if (cleanedProfiles.length < hydrated.profiles.length) {
+          syncRootFieldsToCloud(user.uid, { profiles: cleanedProfiles }).catch(console.error);
+        }
+        if (hydrated.settingsPatch && Object.keys(hydrated.settingsPatch).length > 0) {
+          setSettings((prev) => ({
+            ...DEFAULT_SETTINGS,
+            ...prev,
+            ...hydrated.settingsPatch,
+            player: {
+              ...DEFAULT_SETTINGS.player,
+              ...(hydrated.settingsPatch.player ?? {}),
+              subtitles: {
+                ...DEFAULT_SETTINGS.player.subtitles,
+                ...(hydrated.settingsPatch.player?.subtitles ?? {}),
+              },
+            },
+            integrations: {
+              ...DEFAULT_SETTINGS.integrations,
+              ...(hydrated.settingsPatch.integrations ?? {}),
+            },
+          }));
+        }
+        const reconciled = reconcileLibraryWithContinueWatching(
+          hydrated.libraryByProfile,
+          hydrated.continueWatchingByProfile,
+        );
+        setLibraryByProfile(reconciled.nextLib);
+        setContinueWatchingByProfile(hydrated.continueWatchingByProfile);
+        setWatchedIdsByProfile(hydrated.watchedIdsByProfile);
+        setSearchHistoryByProfile(hydrated.searchHistoryByProfile);
+        if (hydrated.watchStatsByProfile) {
+          setWatchStatsByProfile(hydrated.watchStatsByProfile);
+        }
+        if (reconciled.changed.length > 0) {
+          reconciled.changed.forEach(({ profileId, item }) => {
+            syncLibraryUpsert(user.uid, profileId, item).catch(console.error);
+          });
+        }
+
+        const mergedAddons = mergeDefaultAddons(hydrated.addons);
+        setAddons(mergedAddons);
+        setCollections(hydrated.collections);
+        setLastSyncedAt(Date.now());
+        showToast(
+          hydrated.isNewAccount
+            ? `Conta criada na nuvem (${user.displayName || user.email})`
+            : `Conta sincronizada (${user.displayName || user.email})`,
+        );
+      } catch (err) {
+        console.error(err);
+        showToast('Erro ao sincronizar conta na nuvem.');
+      } finally {
+        setCloudSyncing(false);
+      }
+    });
+
+    return () => {
+      unsub();
+      if (rootSyncTimerRef.current !== null) window.clearTimeout(rootSyncTimerRef.current);
+      profileStateTimersRef.current.forEach((t) => window.clearTimeout(t));
+      profileStateTimersRef.current.clear();
+      cwSyncTimersRef.current.forEach((t) => window.clearTimeout(t));
+      cwSyncTimersRef.current.clear();
+    };
+  }, [showToast]);
+
+  const signInCloud = useCallback(async () => {
+    try {
+      setCloudSyncing(true);
+      await signInWithGoogleAccount();
+    } catch (err) {
+      setCloudSyncing(false);
+      const msg = err instanceof Error ? err.message : '';
+      if (!/popup-closed-by-user/i.test(msg)) {
+        showToast('Não foi possível entrar com sua conta Google.');
+      }
+    }
+  }, [showToast]);
+
+  const signOutCloud = useCallback(async () => {
+    try {
+      if (rootSyncTimerRef.current !== null) {
+        window.clearTimeout(rootSyncTimerRef.current);
+        rootSyncTimerRef.current = null;
+      }
+      profileStateTimersRef.current.forEach((t) => window.clearTimeout(t));
+      profileStateTimersRef.current.clear();
+      pendingProfileStateRef.current.clear();
+      cwSyncTimersRef.current.forEach((t) => window.clearTimeout(t));
+      cwSyncTimersRef.current.clear();
+      pendingCwRef.current.clear();
+      await signOutAccount();
+      showToast('Você saiu da conta na nuvem');
+    } catch {
+      showToast('Não foi possível sair da conta.');
+    }
+  }, [showToast]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), 2600);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  // Persistência local isolada por subperfil (fallback e cache instantâneo)
+  useEffect(() => writeJson(STORAGE_KEYS.profiles, profiles), [profiles]);
+  useEffect(() => writeJson(STORAGE_KEYS.activeProfileId, activeProfileId), [activeProfileId]);
+  useEffect(() => writeJson(STORAGE_KEYS.settings, settings), [settings]);
+  useEffect(() => writeJson(STORAGE_KEYS.addons, addons), [addons]);
+  useEffect(() => writeJson(STORAGE_KEYS.libraryByProfile, libraryByProfile), [libraryByProfile]);
+  useEffect(
+    () => writeJson(STORAGE_KEYS.continueWatchingByProfile, continueWatchingByProfile),
+    [continueWatchingByProfile],
+  );
+  useEffect(
+    () => writeJson(STORAGE_KEYS.watchedIdsByProfile, watchedIdsByProfile),
+    [watchedIdsByProfile],
+  );
+  useEffect(() => writeJson(STORAGE_KEYS.collections, collections), [collections]);
+  useEffect(() => writeJson(STORAGE_KEYS.downloads, downloads), [downloads]);
+  useEffect(
+    () => writeJson(STORAGE_KEYS.calendarWatched, calendarWatchedMap),
+    [calendarWatchedMap],
+  );
+  useEffect(
+    () => writeJson(STORAGE_KEYS.searchHistoryByProfile, searchHistoryByProfile),
+    [searchHistoryByProfile],
+  );
+  useEffect(
+    () => writeJson(STORAGE_KEYS.watchStatsByProfile, watchStatsByProfile),
+    [watchStatsByProfile],
+  );
+  useEffect(() => writeJson(STORAGE_KEYS.partyMessages, partyMessages), [partyMessages]);
+
+  // Mantém o visual Dark Cinematográfico v2 (Crimson) fixo
+  useEffect(() => {
+    applyNuvioTheme('crimson', false, '#E52338');
+  }, []);
+
+  const refreshAddonCatalogs = useCallback(async () => {
+    const enabled = addons.filter(
+      (a) =>
+        a.enabled &&
+        a.id !== 'com.fenixflix' &&
+        a.id !== 'org.m3umux' &&
+        a.manifest.catalogs &&
+        a.manifest.catalogs.length > 0,
+    );
+    if (enabled.length === 0) {
+      setAddonCatalogs({});
+      return;
+    }
+    setCatalogsLoading(true);
+    const next: Record<string, MetaPreview[]> = {};
+    await Promise.allSettled(
+      enabled.flatMap((addon) =>
+        (addon.manifest.catalogs ?? [])
+          .filter((cat) => !cat.extra?.some((ex) => ex.isRequired))
+          .slice(0, 2)
+          .map(async (cat) => {
+            const items = await fetchAddonCatalog(addon, cat.type, cat.id);
+            if (items.length > 0) {
+              next[`${addon.id}:${cat.type}:${cat.id}`] = items.slice(0, 14);
+            }
+          }),
+      ),
+    );
+    if (Object.keys(next).length > 0) {
+      setAddonCatalogs(next);
+    }
+    setCatalogsLoading(false);
+  }, [addons]);
+
+  const refreshXperienceCatalogs = useCallback(async () => {
+    setXperienceLoading(true);
+    setXperienceError(null);
+    try {
+      const { rows } = await fetchXperienceAnimeHomeCatalogs();
+      setXperienceRows(rows);
+    } catch (err) {
+      setXperienceError(err instanceof Error ? err.message : 'Falha ao carregar catálogos reais.');
+    } finally {
+      setXperienceLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshXperienceCatalogs();
+  }, [refreshXperienceCatalogs]);
+
+  useEffect(() => {
+    refreshAddonCatalogs();
+  }, [refreshAddonCatalogs]);
+
+  // Consolida animes salvos em Minha lista + histórico do perfil (Continuar assistindo e episódios assistidos)
+  const calendarSourceItems = useMemo<LibraryItem[]>(() => {
+    const map = new Map<string, LibraryItem>();
+    library.forEach((item) => {
+      map.set(item.metaId, item);
+    });
+    continueWatching.forEach((cw) => {
+      if (map.has(cw.metaId)) return;
+      map.set(cw.metaId, {
+        metaId: cw.metaId,
+        type: cw.type,
+        name: cw.name,
+        year: '',
+        poster: cw.poster,
+        background: cw.background,
+        genres: [],
+        status: 'watching',
+        addedAt: cw.lastUpdated || 0,
+      });
+    });
+    watchedIds.forEach((rawId) => {
+      const m = /^((?:anilist|mal|kitsu):\d+|tt\d+)/.exec(rawId);
+      const baseId = m ? m[1] : rawId.includes(':') ? rawId.split(':').slice(0, 2).join(':') : rawId;
+      if (!baseId || map.has(baseId)) return;
+      map.set(baseId, {
+        metaId: baseId,
+        type: 'series',
+        name: '',
+        year: '',
+        genres: [],
+        status: 'watching',
+        addedAt: 0,
+      });
+    });
+    return Array.from(map.values());
+  }, [library, continueWatching, watchedIds]);
+
+  // Busca horários de exibição exclusivamente para animes da Minha lista e histórico do perfil
+  useEffect(() => {
+    let cancelled = false;
+    if (calendarSourceItems.length === 0) {
+      setLibraryCalendarEntries([]);
+      return;
+    }
+    fetchAiringCalendarForLibrary(calendarSourceItems)
+      .then((entries) => {
+        if (!cancelled) {
+          setLibraryCalendarEntries(entries);
+        }
+      })
+      .catch(() => {
+        // fallback para dados locais já carregados no catálogo
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [calendarSourceItems]);
+
+  const updateSettings = useCallback(
+    (patch: Partial<NuvioSettingsState>) => {
+      setSettings((prev) => {
+        const next = { ...prev, ...patch };
+        scheduleRootSync({ settings: next });
+        return next;
+      });
+    },
+    [scheduleRootSync],
+  );
+
+  const updatePlayerSettings = useCallback(
+    (patch: Partial<NuvioSettingsState['player']>) => {
+      setSettings((prev) => {
+        const next: NuvioSettingsState = {
+          ...prev,
+          player: {
+            ...prev.player,
+            ...patch,
+            subtitles: {
+              ...prev.player.subtitles,
+              ...(patch.subtitles ?? {}),
+            },
+          },
+        };
+        scheduleRootSync({ settings: next });
+        return next;
+      });
+    },
+    [scheduleRootSync],
+  );
+
+  const updateIntegrations = useCallback(
+    (patch: Partial<NuvioSettingsState['integrations']>) => {
+      setSettings((prev) => {
+        const next: NuvioSettingsState = {
+          ...prev,
+          integrations: {
+            ...prev.integrations,
+            ...patch,
+          },
+        };
+        scheduleRootSync({ settings: next });
+        return next;
+      });
+    },
+    [scheduleRootSync],
+  );
+
+  const selectProfile = useCallback(
+    (profile: NuvioProfile) => {
+      setActiveProfileId(profile.id);
+      scheduleRootSync({ activeProfileId: profile.id });
+      showToast(`Bem-vindo, ${profile.name}`);
+    },
+    [scheduleRootSync, showToast],
+  );
+
+  const upsertProfile = useCallback(
+    (input: {
+      id?: number;
+      name: string;
+      avatarColorHex: string;
+      avatarUrl?: string;
+      themeId: NuvioProfile['themeId'];
+      pin?: string;
+      tag?: string;
+    }) => {
+      const cleanName = input.name.trim() || 'Perfil';
+      const cleanAvatarUrl = input.avatarUrl?.trim() || undefined;
+      const initials = cleanName
+        .split(/\s+/)
+        .map((p) => p[0]?.toUpperCase() ?? '')
+        .join('')
+        .slice(0, 2);
+
+      if (input.id) {
+        setProfiles((prev) => {
+          const next = prev.map((p) =>
+            p.id === input.id
+              ? {
+                  ...p,
+                  name: cleanName,
+                  avatarColorHex: input.avatarColorHex,
+                  avatarUrl: cleanAvatarUrl,
+                  themeId: input.themeId,
+                  pin: input.pin || undefined,
+                  tag: input.tag ?? p.tag,
+                  initials,
+                }
+              : p,
+          );
+          scheduleRootSync({ profiles: next });
+          return next;
+        });
+        showToast(`Perfil ${cleanName} atualizado`);
+      } else {
+        setProfiles((prev) => {
+          const nextId = Math.max(0, ...prev.map((p) => p.id)) + 1;
+          const next = [
+            ...prev,
+            {
+              id: nextId,
+              name: cleanName,
+              avatarColorHex: input.avatarColorHex,
+              avatarUrl: cleanAvatarUrl,
+              themeId: input.themeId,
+              pin: input.pin || undefined,
+              tag: input.tag ?? 'Perfil personalizado',
+              initials,
+            },
+          ];
+          scheduleRootSync({ profiles: next });
+          return next;
+        });
+        showToast(`Perfil ${cleanName} criado`);
+      }
+    },
+    [scheduleRootSync, showToast],
+  );
+
+  const deleteProfile = useCallback(
+    (profileId: number) => {
+      if (profiles.length <= 1) {
+        showToast('É necessário manter ao menos um perfil.');
+        return;
+      }
+      const key = String(profileId);
+      const snap = latestSnapshotRef.current;
+      const libMetaIds = (snap.libraryByProfile[key] ?? []).map((i) => i.metaId);
+      const cwMetaIds = (snap.continueWatchingByProfile[key] ?? []).map((i) => i.metaId);
+
+      setProfiles((prev) => {
+        const remaining = prev.filter((p) => p.id !== profileId);
+        const nextActiveId =
+          activeProfileId === profileId && remaining[0] ? remaining[0].id : activeProfileId;
+        if (nextActiveId !== activeProfileId) {
+          setActiveProfileId(nextActiveId);
+        }
+        scheduleRootSync({ profiles: remaining, activeProfileId: nextActiveId });
+        return remaining;
+      });
+      setLibraryByProfile((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+      setContinueWatchingByProfile((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+      setWatchedIdsByProfile((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+      setSearchHistoryByProfile((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+      const uid = cloudUidRef.current;
+      if (uid) {
+        deleteSubprofileCloudData(uid, profileId, libMetaIds, cwMetaIds).catch(console.error);
+      }
+      showToast('Perfil removido');
+    },
+    [activeProfileId, profiles.length, scheduleRootSync, showToast],
+  );
+
+  const isInLibrary = useCallback(
+    (metaId: string) => library.some((item) => item.metaId === metaId),
+    [library],
+  );
+
+  const getLibraryStatus = useCallback(
+    (metaId: string): LibraryStatus | null =>
+      library.find((item) => item.metaId === metaId)?.status ?? null,
+    [library],
+  );
+
+  const getContinueWatchingForMeta = useCallback(
+    (metaId: string): ContinueWatchingItem | null =>
+      continueWatching.find((item) => item.metaId === metaId) ?? null,
+    [continueWatching],
+  );
+
+  const toggleLibrary = useCallback(
+    (meta: MetaPreview, status: LibraryStatus = 'plan_to_watch') => {
+      const pid = activeProfileIdRef.current;
+      const key = String(pid);
+      setLibraryByProfile((prev) => {
+        const current = prev[key] ?? [];
+        const exists = current.some((item) => item.metaId === meta.id);
+        const uid = cloudUidRef.current;
+        if (exists) {
+          if (uid) syncLibraryDelete(uid, pid, meta.id).catch(console.error);
+          showToast('Removido de Minha lista');
+          return { ...prev, [key]: current.filter((item) => item.metaId !== meta.id) };
+        }
+        const entry: LibraryItem = {
+          metaId: meta.id,
+          type: meta.type,
+          name: meta.name,
+          year: meta.year,
+          poster: meta.poster,
+          background: meta.background,
+          imdbRating: meta.imdbRating,
+          genres: meta.genres,
+          status,
+          addedAt: Date.now(),
+        };
+        if (uid) syncLibraryUpsert(uid, pid, entry).catch(console.error);
+        showToast('Adicionado à Minha lista');
+        return { ...prev, [key]: [entry, ...current] };
+      });
+    },
+    [showToast],
+  );
+
+  const removeFromLibrary = useCallback(
+    (metaId: string) => {
+      const pid = activeProfileIdRef.current;
+      const key = String(pid);
+      const uid = cloudUidRef.current;
+      setLibraryByProfile((prev) => ({
+        ...prev,
+        [key]: (prev[key] ?? []).filter((item) => item.metaId !== metaId),
+      }));
+      setContinueWatchingByProfile((prev) => {
+        const current = prev[key] ?? [];
+        const hasCw = current.some((item) => item.metaId === metaId);
+        if (!hasCw) return prev;
+        cancelCwSync(pid, metaId);
+        if (uid) syncContinueWatchingDelete(uid, pid, metaId).catch(console.error);
+        return { ...prev, [key]: current.filter((item) => item.metaId !== metaId) };
+      });
+      if (uid) syncLibraryDelete(uid, pid, metaId).catch(console.error);
+      showToast('Removido de Minha lista');
+    },
+    [cancelCwSync, showToast],
+  );
+
+  const setLibraryStatus = useCallback(
+    (meta: MetaPreview, status: LibraryStatus) => {
+      const pid = activeProfileIdRef.current;
+      const key = String(pid);
+      setLibraryByProfile((prev) => {
+        const current = prev[key] ?? [];
+        const existing = current.find((item) => item.metaId === meta.id);
+        const uid = cloudUidRef.current;
+        const entry: LibraryItem = existing
+          ? { ...existing, status }
+          : {
+              metaId: meta.id,
+              type: meta.type,
+              name: meta.name,
+              year: meta.year,
+              poster: meta.poster,
+              background: meta.background,
+              imdbRating: meta.imdbRating,
+              genres: meta.genres,
+              status,
+              addedAt: Date.now(),
+            };
+        if (uid) syncLibraryUpsert(uid, pid, entry).catch(console.error);
+        const nextList = existing
+          ? current.map((item) => (item.metaId === meta.id ? entry : item))
+          : [entry, ...current];
+        return { ...prev, [key]: nextList };
+      });
+      showToast(`Movido para ${STATUS_LABELS[status]}`);
+    },
+    [showToast],
+  );
+
+  const isWatched = useCallback((id: string) => watchedIds.includes(id), [watchedIds]);
+
+  const toggleWatched = useCallback(
+    (id: string, label?: string) => {
+      const pid = activeProfileIdRef.current;
+      const key = String(pid);
+      setWatchedIdsByProfile((prev) => {
+        const current = prev[key] ?? [];
+        let next: string[];
+        if (current.includes(id)) {
+          showToast(label ? `${label} marcado como não visto` : 'Marcado como não visto');
+          next = current.filter((item) => item !== id);
+        } else {
+          showToast(label ? `${label} marcado como assistido` : 'Marcado como assistido');
+          next = [...current, id];
+        }
+        scheduleProfileStateSync(pid, { watchedIds: next });
+        return { ...prev, [key]: next };
+      });
+    },
+    [scheduleProfileStateSync, showToast],
+  );
+
+  // Acumula apenas segundos REAIS reproduzidos no player (ignora seeks/saltos e apenas dar play)
+  const recordRealWatchTime = useCallback(
+    (meta: MetaPreview, elapsedSeconds: number) => {
+      if (!Number.isFinite(elapsedSeconds) || elapsedSeconds <= 0) return;
+      const safeDelta = Math.min(120, Math.round(elapsedSeconds));
+      if (safeDelta <= 0) return;
+
+      const pid = activeProfileIdRef.current;
+      const key = String(pid);
+
+      setWatchStatsByProfile((prev) => {
+        const current = prev[key] ?? { totalSeconds: 0, byGenre: {} };
+        const nextTotal = Math.min(500000000, current.totalSeconds + safeDelta);
+        const nextByGenre: Record<string, number> = { ...current.byGenre };
+
+        const uniqueGenres = new Set<string>();
+        for (const raw of meta.genres ?? []) {
+          const trimmed = String(raw).trim();
+          if (!trimmed) continue;
+          const label = GENRE_PT_MAP[trimmed] ?? trimmed;
+          uniqueGenres.add(label);
+        }
+        uniqueGenres.forEach((genre) => {
+          nextByGenre[genre] = Math.min(500000000, (nextByGenre[genre] ?? 0) + safeDelta);
+        });
+
+        const nextStats: ProfileWatchStats = {
+          totalSeconds: nextTotal,
+          byGenre: nextByGenre,
+        };
+        scheduleProfileStateSync(pid, { watchStats: nextStats });
+        return { ...prev, [key]: nextStats };
+      });
+    },
+    [scheduleProfileStateSync],
+  );
+
+  const savePlaybackProgress = useCallback(
+    (
+      meta: MetaPreview,
+      positionSeconds: number,
+      durationSeconds: number,
+      episode?: EpisodeVideo,
+      stream?: StreamItem,
+      options?: { immediate?: boolean },
+    ) => {
+      if (!durationSeconds || durationSeconds < 5) return;
+      const pid = activeProfileIdRef.current;
+      const profileKey = String(pid);
+      const clampedPos = Math.max(0, Math.min(durationSeconds, positionSeconds));
+      const progressRatio = clampedPos / durationSeconds;
+      const now = Date.now();
+      const uid = cloudUidRef.current;
+      const immediate = Boolean(options?.immediate);
+
+      const upsertLibraryStatus = (nextStatus: LibraryStatus, forceTimestamp = false) => {
+        setLibraryByProfile((prev) => {
+          const current = prev[profileKey] ?? [];
+          const existing = current.find((item) => item.metaId === meta.id);
+          if (existing && existing.status === nextStatus && !forceTimestamp) {
+            return prev;
+          }
+          const entry: LibraryItem = existing
+            ? {
+                ...existing,
+                name: meta.name || existing.name,
+                year: meta.year || existing.year,
+                poster: meta.poster || existing.poster,
+                background: meta.background || existing.background,
+                imdbRating: meta.imdbRating ?? existing.imdbRating,
+                genres: meta.genres?.length ? meta.genres : existing.genres,
+                status: nextStatus,
+                addedAt: now,
+              }
+            : {
+                metaId: meta.id,
+                type: meta.type,
+                name: meta.name,
+                year: meta.year,
+                poster: meta.poster,
+                background: meta.background,
+                imdbRating: meta.imdbRating,
+                genres: meta.genres,
+                status: nextStatus,
+                addedAt: now,
+              };
+          if (uid && (!existing || existing.status !== nextStatus)) {
+            syncLibraryUpsert(uid, pid, entry).catch(console.error);
+          }
+          const rest = current.filter((item) => item.metaId !== meta.id);
+          return { ...prev, [profileKey]: [entry, ...rest] };
+        });
+      };
+
+      if (progressRatio >= 0.94) {
+        const targetId = episode ? episode.id : meta.id;
+        setWatchedIdsByProfile((prev) => {
+          const current = prev[profileKey] ?? [];
+          if (current.includes(targetId)) return prev;
+          const next = [...current, targetId];
+          scheduleProfileStateSync(pid, { watchedIds: next });
+          return { ...prev, [profileKey]: next };
+        });
+
+        // Se for filme ou último episódio, move para Assistidos e limpa de Continuar assistindo
+        if (meta.type === 'movie' || !episode || !meta.videos || meta.videos.length === 0) {
+          cancelCwSync(pid, meta.id);
+          setContinueWatchingByProfile((prev) => {
+            const current = prev[profileKey] ?? [];
+            const filtered = current.filter((item) => item.metaId !== meta.id);
+            return filtered.length === current.length ? prev : { ...prev, [profileKey]: filtered };
+          });
+          if (uid) syncContinueWatchingDelete(uid, pid, meta.id).catch(console.error);
+          upsertLibraryStatus('completed', true);
+          return;
+        }
+
+        const currentIndex = meta.videos.findIndex((v) => v.id === episode.id);
+        const nextEp = currentIndex >= 0 ? meta.videos[currentIndex + 1] : undefined;
+        if (!nextEp) {
+          cancelCwSync(pid, meta.id);
+          setContinueWatchingByProfile((prev) => {
+            const current = prev[profileKey] ?? [];
+            const filtered = current.filter((item) => item.metaId !== meta.id);
+            return filtered.length === current.length ? prev : { ...prev, [profileKey]: filtered };
+          });
+          if (uid) syncContinueWatchingDelete(uid, pid, meta.id).catch(console.error);
+          upsertLibraryStatus('completed', true);
+          return;
+        }
+
+        // Avança Continuar assistindo automaticamente para o próximo episódio
+        const nextDurSec = (nextEp.runtimeMinutes ?? meta.runtimeMinutes ?? 24) * 60;
+        const nextEntry: ContinueWatchingItem = {
+          id: `cw:${meta.id}:${nextEp.season}:${nextEp.episode}`,
+          metaId: meta.id,
+          type: meta.type,
+          name: meta.name,
+          poster: meta.poster,
+          background: meta.background,
+          seasonNumber: nextEp.season,
+          episodeNumber: nextEp.episode,
+          episodeTitle: nextEp.title,
+          positionSeconds: 0,
+          durationSeconds: nextDurSec,
+          lastUpdated: now,
+          providerName: stream?.quality
+            ? `${stream.providerTag ?? stream.addonName} · ${stream.quality}`
+            : undefined,
+          sampleVideoUrl: stream?.url ?? meta.sampleVideoUrl,
+        };
+        setContinueWatchingByProfile((prev) => {
+          const current = prev[profileKey] ?? [];
+          const filtered = current.filter((item) => item.metaId !== meta.id);
+          return { ...prev, [profileKey]: [nextEntry, ...filtered].slice(0, 12) };
+        });
+        upsertLibraryStatus('watching', true);
+        scheduleCwSync(pid, nextEntry, true);
+        return;
+      }
+
+      const key = episode ? `cw:${meta.id}:${episode.season}:${episode.episode}` : `cw:${meta.id}`;
+      const entry: ContinueWatchingItem = {
+        id: key,
+        metaId: meta.id,
+        type: meta.type,
+        name: meta.name,
+        poster: meta.poster,
+        background: meta.background,
+        seasonNumber: episode?.season,
+        episodeNumber: episode?.episode,
+        episodeTitle: episode?.title,
+        positionSeconds: clampedPos,
+        durationSeconds,
+        lastUpdated: now,
+        providerName: stream?.quality
+          ? `${stream.providerTag ?? stream.addonName} · ${stream.quality}`
+          : undefined,
+        sampleVideoUrl: stream?.url ?? meta.sampleVideoUrl,
+      };
+
+      setContinueWatchingByProfile((prev) => {
+        const current = prev[profileKey] ?? [];
+        const filtered = current.filter((item) => item.metaId !== meta.id);
+        return { ...prev, [profileKey]: [entry, ...filtered].slice(0, 12) };
+      });
+      // Garante sincronização imediata com a aba "Assistindo" de Minha lista
+      upsertLibraryStatus('watching', false);
+      scheduleCwSync(pid, entry, immediate);
+    },
+    [cancelCwSync, scheduleCwSync, scheduleProfileStateSync],
+  );
+
+  const removeContinueWatching = useCallback(
+    (id: string) => {
+      const pid = activeProfileIdRef.current;
+      const key = String(pid);
+      setContinueWatchingByProfile((prev) => {
+        const current = prev[key] ?? [];
+        const target = current.find((item) => item.id === id);
+        if (target) {
+          cancelCwSync(pid, target.metaId);
+          const uid = cloudUidRef.current;
+          if (uid) {
+            syncContinueWatchingDelete(uid, pid, target.metaId).catch(console.error);
+          }
+        }
+        return { ...prev, [key]: current.filter((item) => item.id !== id) };
+      });
+      showToast('Removido de Continuar assistindo');
+    },
+    [cancelCwSync, showToast],
+  );
+
+  const addAddon = useCallback(
+    async (rawUrl: string): Promise<{ ok: boolean; message: string }> => {
+      try {
+        const { url, manifest } = await fetchAddonManifest(rawUrl);
+        if (addons.some((a) => a.id === manifest.id || a.url === url)) {
+          return { ok: false, message: `${manifest.name} já está instalado.` };
+        }
+        const entry: InstalledAddon = {
+          id: manifest.id,
+          url,
+          manifest,
+          enabled: true,
+          installedAt: Date.now(),
+        };
+        setAddons((prev) => [...prev, entry]);
+        const uid = cloudUidRef.current;
+        if (uid) syncAddonUpsert(uid, entry).catch(console.error);
+        showToast(`${manifest.name} instalado`);
+        return { ok: true, message: `${manifest.name} foi validado e adicionado com sucesso.` };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Não foi possível acessar o manifest do addon.';
+        return { ok: false, message };
+      }
+    },
+    [addons, showToast],
+  );
+
+  const toggleAddon = useCallback(
+    (addonId: string) => {
+      setAddons((prev) => {
+        const target = prev.find((a) => a.id === addonId);
+        if (target?.cannotDisable) {
+          showToast(`${target.manifest.name} é um addon padrão e não pode ser desativado.`);
+          return prev;
+        }
+        const next = prev.map((a) => (a.id === addonId ? { ...a, enabled: !a.enabled } : a));
+        const updated = next.find((a) => a.id === addonId);
+        const uid = cloudUidRef.current;
+        if (uid && updated) syncAddonUpsert(uid, updated).catch(console.error);
+        return next;
+      });
+    },
+    [showToast],
+  );
+
+  const removeAddon = useCallback(
+    (addonId: string) => {
+      const target = addons.find((a) => a.id === addonId);
+      if (target?.cannotDisable || target?.isBuiltIn) {
+        showToast(`${target?.manifest.name ?? 'Este addon'} é padrão e não pode ser removido.`);
+        return;
+      }
+      setAddons((prev) => prev.filter((a) => a.id !== addonId));
+      const uid = cloudUidRef.current;
+      if (uid) syncAddonDelete(uid, addonId).catch(console.error);
+      showToast('Addon removido');
+    },
+    [addons, showToast],
+  );
+
+  const refreshAddon = useCallback(
+    async (addonId: string) => {
+      const target = addons.find((a) => a.id === addonId);
+      if (!target) return;
+      try {
+        const { manifest } = await fetchAddonManifest(target.url);
+        const updated: InstalledAddon = { ...target, manifest };
+        setAddons((prev) =>
+          prev.map((a) => (a.id === addonId ? updated : a)),
+        );
+        const uid = cloudUidRef.current;
+        if (uid) syncAddonUpsert(uid, updated).catch(console.error);
+        showToast(`${manifest.name} atualizado`);
+      } catch {
+        showToast(`Não foi possível atualizar ${target.manifest.name}`);
+      }
+    },
+    [addons, showToast],
+  );
+
+  const enqueueDownload = useCallback(
+    (meta: MetaPreview, stream: StreamItem, episode?: EpisodeVideo) => {
+      const id = episode ? `dl-${episode.id}` : `dl-${meta.id}`;
+      setDownloads((prev) => {
+        if (prev.some((d) => d.id === id)) return prev;
+        return [
+          {
+            id,
+            metaId: meta.id,
+            type: meta.type,
+            title: meta.name,
+            episodeLabel: episode ? `T${episode.season} E${episode.episode} · ${episode.title}` : undefined,
+            poster: meta.poster,
+            background: meta.background,
+            sizeBytes: stream.quality === '4K' ? 14800000000 : stream.quality === '1080p' ? 4600000000 : 1400000000,
+            progress: 100,
+            status: 'completed',
+            quality: `${stream.quality} ${stream.codec ?? ''}`.trim(),
+            createdAt: Date.now(),
+            videoUrl: stream.url ?? meta.sampleVideoUrl,
+          },
+          ...prev,
+        ];
+      });
+      showToast('Salvo em Downloads');
+    },
+    [showToast],
+  );
+
+  const toggleDownloadPause = useCallback((id: string) => {
+    setDownloads((prev) =>
+      prev.map((d) => {
+        if (d.id !== id || d.status === 'completed') return d;
+        return { ...d, status: d.status === 'paused' ? 'downloading' : 'paused' };
+      }),
+    );
+  }, []);
+
+  const removeDownload = useCallback(
+    (id: string) => {
+      setDownloads((prev) => prev.filter((d) => d.id !== id));
+      showToast('Download excluído');
+    },
+    [showToast],
+  );
+
+  const saveCollection = useCallback(
+    (collectionItem: NuvioCollection) => {
+      setCollections((prev) => {
+        const exists = prev.some((c) => c.id === collectionItem.id);
+        if (exists) {
+          return prev.map((c) => (c.id === collectionItem.id ? collectionItem : c));
+        }
+        return [collectionItem, ...prev];
+      });
+      const uid = cloudUidRef.current;
+      if (uid) syncCollectionUpsert(uid, collectionItem).catch(console.error);
+      showToast(`Coleção "${collectionItem.title}" salva`);
+    },
+    [showToast],
+  );
+
+  const deleteCollection = useCallback(
+    (id: string) => {
+      setCollections((prev) => prev.filter((c) => c.id !== id));
+      const uid = cloudUidRef.current;
+      if (uid) syncCollectionDelete(uid, id).catch(console.error);
+      showToast('Coleção excluída');
+    },
+    [showToast],
+  );
+
+  const toggleCalendarWatched = useCallback((id: string) => {
+    setCalendarWatchedMap((prev) => ({ ...prev, [id]: !prev[id] }));
+  }, []);
+
+  const addSearchHistory = useCallback(
+    (term: string) => {
+      const clean = term.trim();
+      if (!clean) return;
+      const pid = activeProfileIdRef.current;
+      const key = String(pid);
+      setSearchHistoryByProfile((prev) => {
+        const current = prev[key] ?? [];
+        const next = [clean, ...current.filter((t) => t.toLowerCase() !== clean.toLowerCase())].slice(0, 8);
+        scheduleProfileStateSync(pid, { searchHistory: next });
+        return { ...prev, [key]: next };
+      });
+    },
+    [scheduleProfileStateSync],
+  );
+
+  const removeSearchHistory = useCallback(
+    (term: string) => {
+      const pid = activeProfileIdRef.current;
+      const key = String(pid);
+      setSearchHistoryByProfile((prev) => {
+        const current = prev[key] ?? [];
+        const next = current.filter((t) => t !== term);
+        scheduleProfileStateSync(pid, { searchHistory: next });
+        return { ...prev, [key]: next };
+      });
+    },
+    [scheduleProfileStateSync],
+  );
+
+  const addPartyMessage = useCallback(
+    (text: string) => {
+      const clean = text.trim();
+      if (!clean) return;
+      const msg: PartyMessage = {
+        id: `msg-${Date.now()}`,
+        user: 'Você',
+        text: clean,
+        time: formatClockHHMM(new Date()),
+        color: activeProfile.avatarColorHex,
+      };
+      setPartyMessages((prev) => [...prev, msg]);
+    },
+    [activeProfile.avatarColorHex],
+  );
+
+  const allKnownMeta = useMemo(() => {
+    const map = new Map<string, MetaPreview>();
+    Object.values(xperienceRows).forEach((list) => {
+      list.forEach((m) => {
+        if (!map.has(m.id)) map.set(m.id, m);
+      });
+    });
+    Object.values(addonCatalogs).forEach((list) => {
+      list.forEach((m) => {
+        if (!map.has(m.id)) map.set(m.id, m);
+      });
+    });
+    return unifyAnimeSeriesList(Array.from(map.values()));
+  }, [xperienceRows, addonCatalogs]);
+
+  // Calendário contém animes salvos em Minha lista ou no histórico do perfil ativo
+  const calendar = useMemo<CalendarEntry[]>(() => {
+    if (calendarSourceItems.length === 0) return [];
+    const allowedMap = new Map(calendarSourceItems.map((item) => [item.metaId, item]));
+    const byMeta = new Map<string, CalendarEntry>();
+
+    libraryCalendarEntries.forEach((entry) => {
+      if (!allowedMap.has(entry.metaId)) return;
+      byMeta.set(entry.metaId, {
+        ...entry,
+        watched: Boolean(calendarWatchedMap[entry.id]),
+      });
+    });
+
+    // Complemento instantâneo para itens da lista/histórico que já estão em memória no catálogo
+    allKnownMeta.forEach((anime) => {
+      const sourceItem = allowedMap.get(anime.id);
+      if (!sourceItem || byMeta.has(anime.id)) return;
+      if (!anime.nextAiringAt || !anime.nextAiringEpisode) return;
+      const dt = new Date(anime.nextAiringAt * 1000);
+      const isoDate = dt.toISOString().slice(0, 10);
+      const airTime = dt.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+      const id = `cal:${anime.id}:${anime.nextAiringEpisode}`;
+      byMeta.set(anime.id, {
+        id,
+        metaId: anime.id,
+        type: sourceItem.type,
+        seriesName: sourceItem.name || anime.name,
+        episodeTitle: `Episódio ${anime.nextAiringEpisode}`,
+        seasonNumber: 1,
+        episodeNumber: anime.nextAiringEpisode,
+        airDate: isoDate,
+        airTime,
+        poster: sourceItem.poster || anime.poster,
+        background: sourceItem.background || anime.background,
+        watched: Boolean(calendarWatchedMap[id]),
+      });
+    });
+
+    return Array.from(byMeta.values()).sort((a, b) =>
+      `${a.airDate} ${a.airTime}`.localeCompare(`${b.airDate} ${b.airTime}`),
+    );
+  }, [calendarSourceItems, libraryCalendarEntries, allKnownMeta, calendarWatchedMap]);
+
+  const mergePeople = useCallback((incoming: Record<string, PersonProfile>) => {
+    if (Object.keys(incoming).length === 0) return;
+    setPeopleMap((prev) => ({ ...prev, ...incoming }));
+  }, []);
+
+  const resolveMeta = useCallback(
+    async (type: MediaType, id: string, hintMeta?: MetaPreview): Promise<MetaPreview | null> => {
+      const local = hintMeta ?? allKnownMeta.find((m) => m.id === id);
+
+      const tryResolveAniListId = async (anilistNum: number): Promise<MetaPreview | null> => {
+        if (!Number.isFinite(anilistNum) || anilistNum <= 0) return null;
+        try {
+          const detailed = await fetchRealAnimeDetails(anilistNum);
+          if (detailed) {
+            mergePeople(detailed.people);
+            return detailed.meta;
+          }
+        } catch {
+          // fallback abaixo
+        }
+        return null;
+      };
+
+      if (id.startsWith('anilist:')) {
+        const numericId = Number(id.replace('anilist:', ''));
+        const detailed = await tryResolveAniListId(numericId);
+        return detailed ?? local ?? null;
+      }
+
+      let candidateName = local?.name;
+      let candidateType = local?.type ?? type;
+      let fetchedAddonMeta: MetaPreview | null = null;
+
+      if (!candidateName) {
+        const metaAddons = addons.filter(
+          (a) =>
+            a.enabled &&
+            a.manifest.resources.some((r) => (typeof r === 'string' ? r === 'meta' : r.name === 'meta')),
+        );
+        for (const addon of metaAddons) {
+          try {
+            const fetched = await fetchAddonMeta(addon, type, id);
+            if (fetched) {
+              fetchedAddonMeta = fetched;
+              candidateName = fetched.name;
+              candidateType = fetched.type;
+              break;
+            }
+          } catch {
+            // tenta o próximo addon
+          }
+        }
+      }
+
+      if (candidateName && candidateType === 'series') {
+        const targetKeys = new Set(
+          [candidateName, ...(local?.altTitles ?? [])]
+            .map((t) => normalizeSeriesKey(t))
+            .filter((k) => k.length >= 2),
+        );
+        const knownAniList = allKnownMeta.find(
+          (m) =>
+            m.id.startsWith('anilist:') &&
+            m.type === 'series' &&
+            [m.name, ...(m.altTitles ?? [])].some((t) => targetKeys.has(normalizeSeriesKey(t))),
+        );
+        if (knownAniList?.anilistId) {
+          const detailed = await tryResolveAniListId(knownAniList.anilistId);
+          if (detailed) return detailed;
+        }
+
+        try {
+          const cleanQuery = stripSeasonSuffix(candidateName);
+          const searched = await searchRealAnime(cleanQuery);
+          const matched =
+            searched.find(
+              (m) =>
+                m.type === 'series' &&
+                m.anilistId &&
+                [m.name, ...(m.altTitles ?? [])].some((t) => targetKeys.has(normalizeSeriesKey(t))),
+            ) ?? searched.find((m) => m.type === 'series' && m.anilistId);
+          if (matched?.anilistId) {
+            const detailed = await tryResolveAniListId(matched.anilistId);
+            if (detailed) return detailed;
+          }
+        } catch {
+          // fallback para meta do addon caso AniList falhe
+        }
+      }
+
+      if (fetchedAddonMeta) return fetchedAddonMeta;
+      if (local && (local.videos || local.type === 'movie')) {
+        return local;
+      }
+
+      const metaAddons = addons.filter(
+        (a) =>
+          a.enabled &&
+          a.manifest.resources.some((r) => (typeof r === 'string' ? r === 'meta' : r.name === 'meta')),
+      );
+      for (const addon of metaAddons) {
+        try {
+          const fetched = await fetchAddonMeta(addon, type, id);
+          if (fetched) return fetched;
+        } catch {
+          // tenta o próximo addon
+        }
+      }
+      return local ?? null;
+    },
+    [addons, allKnownMeta, mergePeople],
+  );
+
+  const homeSections = useMemo<HomeCatalogSection[]>(() => {
+    const knownById = new Map(allKnownMeta.map((m) => [m.id, m]));
+    const activeProfileKey = String(activeProfileId);
+    const activeLib = libraryByProfile[activeProfileKey] ?? [];
+    const activeCw = continueWatchingByProfile[activeProfileKey] ?? [];
+    const activeWatchedSet = new Set(watchedIdsByProfile[activeProfileKey] ?? []);
+
+    // Calcula gêneros favoritos a partir da lista, histórico e tempo assistido do perfil
+    const genreScores = new Map<string, number>();
+    const seedIds = new Set<string>();
+    activeLib.forEach((entry) => {
+      seedIds.add(entry.metaId);
+      const genres = entry.genres.length > 0 ? entry.genres : knownById.get(entry.metaId)?.genres ?? [];
+      genres.forEach((g) => genreScores.set(g, (genreScores.get(g) ?? 0) + 3));
+    });
+    activeCw.forEach((cw) => {
+      seedIds.add(cw.metaId);
+      (knownById.get(cw.metaId)?.genres ?? []).forEach((g) =>
+        genreScores.set(g, (genreScores.get(g) ?? 0) + 2),
+      );
+    });
+    const activeWatchStats = watchStatsByProfile[activeProfileKey];
+    if (activeWatchStats?.byGenre) {
+      Object.entries(activeWatchStats.byGenre).forEach(([g, sec]) => {
+        if (sec > 0) genreScores.set(g, (genreScores.get(g) ?? 0) + Math.min(10, sec / 180));
+      });
+    }
+
+    const recommendedPool = Array.from(
+      new Map(
+        [
+          ...(xperienceRows['anime_best_series'] ?? []),
+          ...(xperienceRows['anime_favorites'] ?? []),
+          ...(xperienceRows['kb_crunchyroll_top50_series'] ?? []),
+          ...(xperienceRows['anime_trending_series'] ?? []),
+          ...(xperienceRows['anime_this_season'] ?? []),
+        ].map((m) => [m.id, m]),
+      ).values(),
+    );
+
+    const recommendedItems = recommendedPool
+      .filter((item) => !activeWatchedSet.has(item.id) && !seedIds.has(item.id))
+      .map((item) => {
+        const genreMatch = item.genres.reduce((sum, g) => sum + (genreScores.get(g) ?? 0), 0);
+        const ratingBoost = item.imdbRating ?? 7.5;
+        return { item, score: genreMatch * 2 + ratingBoost };
+      })
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 16)
+      .map((x) => x.item);
+
+    const baseList: HomeCatalogSection[] = [
+      {
+        id: 'continue_watching',
+        title: 'Continuar assistindo',
+        type: 'mixed',
+        source: 'builtin',
+        kind: 'continue_watching',
+        items: [],
+        tileShape: 'wide',
+        enabled: true,
+        customizableShape: false,
+      },
+      {
+        id: 'recommended_for_you',
+        title: 'Recomendados para você',
+        type: 'series',
+        source: 'builtin',
+        kind: 'catalog',
+        items: recommendedItems.length > 0 ? recommendedItems : (xperienceRows['anime_best_series'] ?? []),
+        tileShape: 'poster',
+        enabled: true,
+        customizableShape: false,
+      },
+      {
+        id: 'calendar_upcoming',
+        title: 'Próximos episódios',
+        type: 'series',
+        source: 'builtin',
+        kind: 'calendar',
+        items: [],
+        tileShape: 'wide',
+        enabled: true,
+        customizableShape: false,
+      },
+      {
+        id: 'xperience_folders',
+        title: 'Categorias',
+        type: 'mixed',
+        source: 'collection',
+        kind: 'collections',
+        items: [],
+        tileShape: 'wide',
+        enabled: true,
+        customizableShape: false,
+      },
+      ...XPERIENCE_ANIME_ROWS.map((row) => ({
+        id: row.id,
+        title: row.title,
+        type: row.type,
+        source: 'xperience' as const,
+        kind: 'catalog' as const,
+        catalogId: row.id,
+        items: xperienceRows[row.id] ?? [],
+        tileShape: row.defaultShape,
+        enabled: true,
+        customizableShape: false,
+      })),
+    ];
+
+    Object.entries(addonCatalogs).forEach(([key, items]) => {
+      const [addonId, catType, catId] = key.split(':');
+      if (addonId === 'com.fenixflix' || addonId === 'org.m3umux') return;
+      const addon = addons.find((a) => a.id === addonId);
+      const catDef = addon?.manifest.catalogs?.find((c) => c.id === catId && c.type === catType);
+      const defaultTitle =
+        catDef?.name ?? `${addon?.manifest.name ?? 'Addon'} ${catType === 'movie' ? 'Filmes' : 'Animes'}`;
+      baseList.push({
+        id: key,
+        title: defaultTitle,
+        subtitle: addon?.manifest.name ?? 'Addon externo',
+        type: catType === 'movie' ? 'movie' : 'series',
+        source: 'addon',
+        kind: 'catalog',
+        addonId,
+        catalogId: catId,
+        items: unifyAnimeSeriesList(items),
+        tileShape: 'poster',
+        enabled: true,
+        customizableShape: false,
+      });
+    });
+
+    const orderMap = new Map<string, number>();
+    DEFAULT_HOME_ORDER.forEach((id, idx) => orderMap.set(id, idx));
+
+    return [...baseList].sort((a, b) => {
+      const posA = orderMap.has(a.id) ? orderMap.get(a.id)! : 1000 + baseList.indexOf(a);
+      const posB = orderMap.has(b.id) ? orderMap.get(b.id)! : 1000 + baseList.indexOf(b);
+      return posA - posB;
+    });
+  }, [
+    addonCatalogs,
+    addons,
+    xperienceRows,
+    allKnownMeta,
+    activeProfileId,
+    libraryByProfile,
+    continueWatchingByProfile,
+    watchedIdsByProfile,
+    watchStatsByProfile,
+  ]);
+
+  return {
+    profiles,
+    activeProfile,
+    cloudUser,
+    authReady,
+    cloudSyncing,
+    lastSyncedAt,
+    signInCloud,
+    signOutCloud,
+    people: peopleMap,
+    settings,
+    addons,
+    library,
+    continueWatching,
+    watchedIds,
+    watchStats,
+    collections,
+    downloads,
+    calendar,
+    searchHistory,
+    partyCode,
+    partyMessages,
+    catalogsLoading: catalogsLoading || xperienceLoading,
+    xperienceLoading,
+    xperienceError,
+    xperienceFolders: XPERIENCE_ANIME_FOLDERS,
+    allKnownMeta,
+    homeSections,
+    toast,
+    showToast,
+    updateSettings,
+    updatePlayerSettings,
+    updateIntegrations,
+    selectProfile,
+    upsertProfile,
+    deleteProfile,
+    isInLibrary,
+    getLibraryStatus,
+    getContinueWatchingForMeta,
+    toggleLibrary,
+    removeFromLibrary,
+    setLibraryStatus,
+    isWatched,
+    toggleWatched,
+    recordRealWatchTime,
+    savePlaybackProgress,
+    removeContinueWatching,
+    addAddon,
+    toggleAddon,
+    removeAddon,
+    refreshAddon,
+    refreshAddonCatalogs,
+    refreshXperienceCatalogs,
+    enqueueDownload,
+    toggleDownloadPause,
+    removeDownload,
+    saveCollection,
+    deleteCollection,
+    toggleCalendarWatched,
+    addSearchHistory,
+    removeSearchHistory,
+    addPartyMessage,
+    resolveMeta,
+    mergePeople,
+  };
+}

@@ -1,0 +1,811 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Rede global de bloqueio por padrão
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && isVerified() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalNumber(data, field) {
+      return !(field in data) || (data[field] is int || data[field] is float);
+    }
+
+    function isOptionalProfileId(data) {
+      return !('profileId' in data) ||
+        ((data.profileId is int || data.profileId is float) &&
+          data.profileId >= 1 &&
+          data.profileId <= 1000000);
+    }
+
+    function isValidUserAccount(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'email',
+          'activeProfileId',
+          'profiles',
+          'settings',
+          'searchHistory',
+          'watchedIds',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'email',
+          'photoUrl',
+          'activeProfileId',
+          'profiles',
+          'settings',
+          'searchHistory',
+          'watchedIds',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.uid == request.auth.uid &&
+        data.uid == userId &&
+        isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        isOptionalString(data, 'photoUrl', 500) &&
+        (data.activeProfileId is int || data.activeProfileId is float) &&
+        data.profiles is list && data.profiles.size() >= 1 && data.profiles.size() <= 8 &&
+        data.profiles[0] is map &&
+        data.settings is map && data.settings.keys().size() <= 30 &&
+        data.searchHistory is list && data.searchHistory.size() <= 15 &&
+        (data.searchHistory.size() == 0 || data.searchHistory[0] is string) &&
+        data.watchedIds is list && data.watchedIds.size() <= 1000 &&
+        (data.watchedIds.size() == 0 || data.watchedIds[0] is string) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidProfileState(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'profileId',
+          'watchedIds',
+          'searchHistory',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'profileId',
+          'watchedIds',
+          'searchHistory',
+          'watchTimeSeconds',
+          'genreWatchSeconds',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId == request.auth.uid &&
+        data.ownerId == userId &&
+        isValidId(data.ownerId) &&
+        (data.profileId is int || data.profileId is float) &&
+        data.profileId >= 1 && data.profileId <= 1000000 &&
+        data.watchedIds is list && data.watchedIds.size() <= 1000 &&
+        (data.watchedIds.size() == 0 || data.watchedIds[0] is string) &&
+        data.searchHistory is list && data.searchHistory.size() <= 15 &&
+        (data.searchHistory.size() == 0 || data.searchHistory[0] is string) &&
+        (!('watchTimeSeconds' in data) ||
+          ((data.watchTimeSeconds is int || data.watchTimeSeconds is float) &&
+            data.watchTimeSeconds >= 0 && data.watchTimeSeconds <= 500000000)) &&
+        (!('genreWatchSeconds' in data) ||
+          (data.genreWatchSeconds is map && data.genreWatchSeconds.keys().size() <= 30)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLibraryEntry(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'metaId',
+          'type',
+          'name',
+          'year',
+          'genres',
+          'status',
+          'addedAt',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'profileId',
+          'metaId',
+          'type',
+          'name',
+          'year',
+          'poster',
+          'background',
+          'imdbRating',
+          'genres',
+          'status',
+          'addedAt',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId == request.auth.uid &&
+        data.ownerId == userId &&
+        isValidId(data.ownerId) &&
+        isOptionalProfileId(data) &&
+        data.metaId is string && data.metaId.size() >= 1 && data.metaId.size() <= 128 &&
+        data.type in ['movie', 'series'] &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 200 &&
+        data.year is string && data.year.size() <= 16 &&
+        isOptionalString(data, 'poster', 500) &&
+        isOptionalString(data, 'background', 500) &&
+        isOptionalNumber(data, 'imdbRating') &&
+        data.genres is list && data.genres.size() <= 15 &&
+        (data.genres.size() == 0 || data.genres[0] is string) &&
+        data.status in ['watching', 'plan_to_watch', 'completed'] &&
+        (data.addedAt is int || data.addedAt is float) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidContinueWatchingDoc(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'id',
+          'metaId',
+          'type',
+          'name',
+          'positionSeconds',
+          'durationSeconds',
+          'lastUpdated',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'profileId',
+          'id',
+          'metaId',
+          'type',
+          'name',
+          'poster',
+          'background',
+          'seasonNumber',
+          'episodeNumber',
+          'episodeTitle',
+          'positionSeconds',
+          'durationSeconds',
+          'lastUpdated',
+          'providerName',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId == request.auth.uid &&
+        data.ownerId == userId &&
+        isValidId(data.ownerId) &&
+        isOptionalProfileId(data) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 128 &&
+        data.metaId is string && data.metaId.size() >= 1 && data.metaId.size() <= 128 &&
+        data.type in ['movie', 'series'] &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 200 &&
+        isOptionalString(data, 'poster', 500) &&
+        isOptionalString(data, 'background', 500) &&
+        isOptionalNumber(data, 'seasonNumber') &&
+        isOptionalNumber(data, 'episodeNumber') &&
+        isOptionalString(data, 'episodeTitle', 200) &&
+        (data.positionSeconds is int || data.positionSeconds is float) &&
+        (data.durationSeconds is int || data.durationSeconds is float) &&
+        (data.lastUpdated is int || data.lastUpdated is float) &&
+        isOptionalString(data, 'providerName', 120) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserAddon(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'id',
+          'url',
+          'enabled',
+          'installedAt',
+          'manifest',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'id',
+          'url',
+          'enabled',
+          'isBuiltIn',
+          'installedAt',
+          'manifest',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId == request.auth.uid &&
+        data.ownerId == userId &&
+        isValidId(data.ownerId) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 128 &&
+        data.url is string && data.url.size() >= 1 && data.url.size() <= 500 &&
+        data.enabled is bool &&
+        (!('isBuiltIn' in data) || data.isBuiltIn is bool) &&
+        (data.installedAt is int || data.installedAt is float) &&
+        data.manifest is map && data.manifest.keys().size() <= 30 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserCollection(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'id',
+          'title',
+          'pinAboveCatalogs',
+          'showAllTab',
+          'folders',
+          'createdAtMs',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'id',
+          'title',
+          'description',
+          'pinAboveCatalogs',
+          'showAllTab',
+          'folders',
+          'createdAtMs',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId == request.auth.uid &&
+        data.ownerId == userId &&
+        isValidId(data.ownerId) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 128 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        isOptionalString(data, 'description', 400) &&
+        data.pinAboveCatalogs is bool &&
+        data.showAllTab is bool &&
+        data.folders is list && data.folders.size() <= 50 &&
+        (data.createdAtMs is int || data.createdAtMs is float) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserAccount(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserAccount(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'email',
+          'photoUrl',
+          'activeProfileId',
+          'profiles',
+          'settings',
+          'searchHistory',
+          'watchedIds',
+          'updatedAt'
+        ]);
+      allow delete: if false;
+
+      match /profileStates/{profileDocId} {
+        allow get: if isValidId(userId) && isValidId(profileDocId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId) &&
+          isValidId(profileDocId) &&
+          isOwner(userId) &&
+          isValidProfileState(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) &&
+          isValidId(profileDocId) &&
+          isOwner(userId) &&
+          isValidProfileState(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().profileId == existing().profileId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'watchedIds',
+            'searchHistory',
+            'watchTimeSeconds',
+            'genreWatchSeconds',
+            'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(profileDocId) && isOwner(userId);
+      }
+
+      match /library/{itemId} {
+        allow get: if isValidId(userId) && isValidId(itemId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId) &&
+          isValidId(itemId) &&
+          isOwner(userId) &&
+          isValidLibraryEntry(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) &&
+          isValidId(itemId) &&
+          isOwner(userId) &&
+          isValidLibraryEntry(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().metaId == existing().metaId &&
+          (!('profileId' in existing()) || incoming().profileId == existing().profileId) &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'profileId',
+            'status',
+            'name',
+            'year',
+            'poster',
+            'background',
+            'imdbRating',
+            'genres',
+            'addedAt',
+            'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(itemId) && isOwner(userId);
+      }
+
+      match /continueWatching/{entryId} {
+        allow get: if isValidId(userId) && isValidId(entryId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId) &&
+          isValidId(entryId) &&
+          isOwner(userId) &&
+          isValidContinueWatchingDoc(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) &&
+          isValidId(entryId) &&
+          isOwner(userId) &&
+          isValidContinueWatchingDoc(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().id == existing().id &&
+          incoming().metaId == existing().metaId &&
+          (!('profileId' in existing()) || incoming().profileId == existing().profileId) &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'profileId',
+            'name',
+            'poster',
+            'background',
+            'seasonNumber',
+            'episodeNumber',
+            'episodeTitle',
+            'positionSeconds',
+            'durationSeconds',
+            'lastUpdated',
+            'providerName',
+            'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(entryId) && isOwner(userId);
+      }
+
+      match /addons/{addonDocId} {
+        allow get: if isValidId(userId) && isValidId(addonDocId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId) &&
+          isValidId(addonDocId) &&
+          isOwner(userId) &&
+          isValidUserAddon(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) &&
+          isValidId(addonDocId) &&
+          isOwner(userId) &&
+          isValidUserAddon(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().id == existing().id &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'url',
+            'enabled',
+            'isBuiltIn',
+            'installedAt',
+            'manifest',
+            'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(addonDocId) && isOwner(userId);
+      }
+
+      match /collections/{collectionId} {
+        allow get: if isValidId(userId) && isValidId(collectionId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId) &&
+          isValidId(collectionId) &&
+          isOwner(userId) &&
+          isValidUserCollection(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) &&
+          isValidId(collectionId) &&
+          isOwner(userId) &&
+          isValidUserCollection(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().id == existing().id &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title',
+            'description',
+            'pinAboveCatalogs',
+            'showAllTab',
+            'folders',
+            'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(collectionId) && isOwner(userId);
+      }
+    }
+
+    function isValidRoomCode(code) {
+      return code is string && code.size() >= 4 && code.size() <= 24 && code.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOptionalSafeUrl(data, field, maxLen) {
+      return !(field in data) ||
+        (data[field] is string &&
+          data[field].size() >= 8 &&
+          data[field].size() <= maxLen &&
+          data[field].matches('^https?://.*'));
+    }
+
+    function isRoomMember(roomCode) {
+      return isSignedIn() &&
+        isVerified() &&
+        exists(/databases/$(database)/documents/watchRooms/$(roomCode)/participants/$(request.auth.uid));
+    }
+
+    function isValidWatchRoom(data, roomCode) {
+      return data.keys().hasAll([
+          'roomCode',
+          'hostUid',
+          'hostName',
+          'metaId',
+          'metaType',
+          'title',
+          'playbackStatus',
+          'positionSeconds',
+          'playbackRate',
+          'stateUpdatedAtMs',
+          'controlLock',
+          'active',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'roomCode',
+          'hostUid',
+          'hostName',
+          'metaId',
+          'metaType',
+          'title',
+          'poster',
+          'background',
+          'episodeId',
+          'seasonNumber',
+          'episodeNumber',
+          'episodeTitle',
+          'playbackStatus',
+          'positionSeconds',
+          'playbackRate',
+          'stateUpdatedAtMs',
+          'controlLock',
+          'active',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.roomCode == roomCode &&
+        isValidRoomCode(data.roomCode) &&
+        isValidId(data.hostUid) &&
+        data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 80 &&
+        data.metaId is string && data.metaId.size() >= 1 && data.metaId.size() <= 128 &&
+        data.metaType in ['movie', 'series'] &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        isOptionalString(data, 'poster', 500) &&
+        isOptionalString(data, 'background', 500) &&
+        isOptionalString(data, 'episodeId', 128) &&
+        isOptionalNumber(data, 'seasonNumber') &&
+        isOptionalNumber(data, 'episodeNumber') &&
+        isOptionalString(data, 'episodeTitle', 200) &&
+        data.playbackStatus in ['playing', 'paused'] &&
+        (data.positionSeconds is int || data.positionSeconds is float) &&
+        data.positionSeconds >= 0 && data.positionSeconds <= 86400 &&
+        (data.playbackRate is int || data.playbackRate is float) &&
+        data.playbackRate >= 0.25 && data.playbackRate <= 3.0 &&
+        (data.stateUpdatedAtMs is int || data.stateUpdatedAtMs is float) &&
+        data.controlLock in ['host_only', 'everyone'] &&
+        data.active is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWatchParticipant(data, roomCode) {
+      return data.keys().hasAll([
+          'roomCode',
+          'uid',
+          'name',
+          'initials',
+          'color',
+          'role',
+          'ready',
+          'joinedAtMs',
+          'lastSeenMs',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'roomCode',
+          'uid',
+          'name',
+          'initials',
+          'color',
+          'role',
+          'ready',
+          'joinedAtMs',
+          'lastSeenMs',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.roomCode == roomCode &&
+        isValidRoomCode(data.roomCode) &&
+        isValidId(data.uid) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+        data.initials is string && data.initials.size() >= 1 && data.initials.size() <= 4 &&
+        data.color is string && data.color.size() >= 4 && data.color.size() <= 24 &&
+        data.role in ['host', 'guest'] &&
+        data.ready is bool &&
+        (data.joinedAtMs is int || data.joinedAtMs is float) &&
+        (data.lastSeenMs is int || data.lastSeenMs is float) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWatchMessage(data, roomCode) {
+      return data.keys().hasAll([
+          'roomCode',
+          'id',
+          'senderUid',
+          'user',
+          'initials',
+          'color',
+          'kind',
+          'text',
+          'reactions',
+          'timeLabel',
+          'createdAtMs',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'roomCode',
+          'id',
+          'senderUid',
+          'user',
+          'initials',
+          'color',
+          'kind',
+          'text',
+          'mediaUrl',
+          'stickerId',
+          'replyToId',
+          'replyToUser',
+          'replyToPreview',
+          'reactions',
+          'timeLabel',
+          'videoTimestampSec',
+          'createdAtMs',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.roomCode == roomCode &&
+        isValidRoomCode(data.roomCode) &&
+        isValidId(data.id) &&
+        isValidId(data.senderUid) &&
+        data.user is string && data.user.size() >= 1 && data.user.size() <= 60 &&
+        data.initials is string && data.initials.size() >= 1 && data.initials.size() <= 4 &&
+        data.color is string && data.color.size() >= 4 && data.color.size() <= 24 &&
+        data.kind in ['text', 'gif', 'sticker', 'system'] &&
+        data.text is string && data.text.size() <= 600 &&
+        isOptionalSafeUrl(data, 'mediaUrl', 600) &&
+        isOptionalString(data, 'stickerId', 64) &&
+        isOptionalString(data, 'replyToId', 128) &&
+        isOptionalString(data, 'replyToUser', 60) &&
+        isOptionalString(data, 'replyToPreview', 120) &&
+        data.reactions is map && data.reactions.keys().size() <= 12 &&
+        data.timeLabel is string && data.timeLabel.size() >= 1 && data.timeLabel.size() <= 16 &&
+        isOptionalNumber(data, 'videoTimestampSec') &&
+        (data.createdAtMs is int || data.createdAtMs is float) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    match /watchRooms/{roomCode} {
+      allow get: if isValidRoomCode(roomCode) && isSignedIn() && isVerified();
+      allow list: if false;
+      allow create: if isValidRoomCode(roomCode) &&
+        isSignedIn() &&
+        isVerified() &&
+        isValidWatchRoom(incoming(), roomCode) &&
+        incoming().hostUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidRoomCode(roomCode) &&
+        isSignedIn() &&
+        isVerified() &&
+        isValidWatchRoom(incoming(), roomCode) &&
+        incoming().roomCode == existing().roomCode &&
+        incoming().hostUid == existing().hostUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (existing().hostUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'metaId',
+              'metaType',
+              'title',
+              'poster',
+              'background',
+              'episodeId',
+              'seasonNumber',
+              'episodeNumber',
+              'episodeTitle',
+              'playbackStatus',
+              'positionSeconds',
+              'playbackRate',
+              'stateUpdatedAtMs',
+              'controlLock',
+              'active',
+              'updatedAt'
+            ])) ||
+          (existing().controlLock == 'everyone' &&
+            existing().active == true &&
+            isRoomMember(roomCode) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'playbackStatus',
+              'positionSeconds',
+              'playbackRate',
+              'stateUpdatedAtMs',
+              'updatedAt'
+            ]))
+        );
+      allow delete: if isValidRoomCode(roomCode) &&
+        isSignedIn() &&
+        isVerified() &&
+        existing().hostUid == request.auth.uid;
+
+      match /participants/{memberUid} {
+        allow get: if isValidRoomCode(roomCode) &&
+          isValidId(memberUid) &&
+          isSignedIn() &&
+          isVerified() &&
+          exists(/databases/$(database)/documents/watchRooms/$(roomCode));
+        allow list: if isSignedIn() &&
+          isVerified() &&
+          existing().roomCode == roomCode &&
+          (isRoomMember(roomCode) ||
+            get(/databases/$(database)/documents/watchRooms/$(roomCode)).data.hostUid == request.auth.uid);
+        allow create: if isValidRoomCode(roomCode) &&
+          isValidId(memberUid) &&
+          isSignedIn() &&
+          isVerified() &&
+          memberUid == request.auth.uid &&
+          isValidWatchParticipant(incoming(), roomCode) &&
+          incoming().uid == request.auth.uid &&
+          exists(/databases/$(database)/documents/watchRooms/$(roomCode)) &&
+          (incoming().role == 'guest' ||
+            get(/databases/$(database)/documents/watchRooms/$(roomCode)).data.hostUid == request.auth.uid) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidRoomCode(roomCode) &&
+          isValidId(memberUid) &&
+          isSignedIn() &&
+          isVerified() &&
+          memberUid == request.auth.uid &&
+          isValidWatchParticipant(incoming(), roomCode) &&
+          incoming().roomCode == existing().roomCode &&
+          incoming().uid == existing().uid &&
+          incoming().role == existing().role &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name',
+            'initials',
+            'color',
+            'ready',
+            'lastSeenMs',
+            'updatedAt'
+          ]);
+        allow delete: if isValidRoomCode(roomCode) &&
+          isValidId(memberUid) &&
+          isSignedIn() &&
+          isVerified() &&
+          (memberUid == request.auth.uid ||
+            get(/databases/$(database)/documents/watchRooms/$(roomCode)).data.hostUid == request.auth.uid);
+      }
+
+      match /messages/{messageId} {
+        allow get: if isValidRoomCode(roomCode) &&
+          isValidId(messageId) &&
+          isRoomMember(roomCode);
+        allow list: if isSignedIn() &&
+          isVerified() &&
+          existing().roomCode == roomCode &&
+          isRoomMember(roomCode);
+        allow create: if isValidRoomCode(roomCode) &&
+          isValidId(messageId) &&
+          isRoomMember(roomCode) &&
+          isValidWatchMessage(incoming(), roomCode) &&
+          incoming().senderUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidRoomCode(roomCode) &&
+          isValidId(messageId) &&
+          isRoomMember(roomCode) &&
+          isValidWatchMessage(incoming(), roomCode) &&
+          incoming().roomCode == existing().roomCode &&
+          incoming().id == existing().id &&
+          incoming().senderUid == existing().senderUid &&
+          incoming().kind == existing().kind &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'reactions',
+            'updatedAt'
+          ]);
+        allow delete: if isValidRoomCode(roomCode) &&
+          isValidId(messageId) &&
+          isRoomMember(roomCode) &&
+          (existing().senderUid == request.auth.uid ||
+            get(/databases/$(database)/documents/watchRooms/$(roomCode)).data.hostUid == request.auth.uid);
+      }
+    }
+  }
+}

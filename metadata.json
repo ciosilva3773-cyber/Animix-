@@ -1,0 +1,5 @@
+{
+  "name": "Nuvio",
+  "description": "A free, open-source media library and streaming client rewritten for the web. Bring your own Stremio addons, organize collections, track watch progress, customize themes, and stream with subtitles.",
+  "requestFramePermissions": []
+}

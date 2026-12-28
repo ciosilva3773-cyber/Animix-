@@ -1,0 +1,654 @@
+import React, { useMemo, useRef, useState } from 'react';
+import { Cloud, ImagePlus, Link2, Lock, LogIn, LogOut, Plus, Trash2, X } from 'lucide-react';
+import type { User } from '../services/firebase';
+import {
+  cropImageFileToDataUrl,
+  PROFILE_AVATAR_PRESETS,
+} from '../data/profileAvatars';
+import { MetaPreview, NuvioProfile, ThemeId } from '../types/nuvio';
+import { ProfileAvatar } from './ProfileAvatar';
+
+interface ProfileSwitcherModalProps {
+  profiles: NuvioProfile[];
+  activeProfile: NuvioProfile;
+  animeSuggestions?: MetaPreview[];
+  cloudUser: User | null;
+  cloudSyncing: boolean;
+  onSignInCloud: () => void;
+  onSignOutCloud: () => void;
+  onClose: () => void;
+  onSelect: (profile: NuvioProfile) => void;
+  onSaveProfile: (input: {
+    id?: number;
+    name: string;
+    avatarColorHex: string;
+    avatarUrl?: string;
+    themeId: ThemeId;
+    pin?: string;
+    tag?: string;
+  }) => void;
+  onDeleteProfile: (profileId: number) => void;
+}
+
+const AVATAR_COLORS = ['#E52338', '#3B82F6', '#10B981', '#8B5CF6', '#E8C15D', '#D98B5F'];
+
+export const ProfileSwitcherModal: React.FC<ProfileSwitcherModalProps> = ({
+  profiles,
+  activeProfile,
+  animeSuggestions = [],
+  cloudUser,
+  cloudSyncing,
+  onSignInCloud,
+  onSignOutCloud,
+  onClose,
+  onSelect,
+  onSaveProfile,
+  onDeleteProfile,
+}) => {
+  const [manageMode, setManageMode] = useState(false);
+  const [pinTarget, setPinTarget] = useState<NuvioProfile | null>(null);
+  const [pinInput, setPinInput] = useState('');
+  const [pinError, setPinError] = useState('');
+
+  const [editing, setEditing] = useState<NuvioProfile | 'new' | null>(null);
+  const [formName, setFormName] = useState('');
+  const [formColor, setFormColor] = useState('#E52338');
+  const [formAvatarUrl, setFormAvatarUrl] = useState<string>('');
+  const [showCustomUrlInput, setShowCustomUrlInput] = useState(false);
+  const [avatarUploadError, setAvatarUploadError] = useState('');
+  const [formPin, setFormPin] = useState('');
+  const [formTag, setFormTag] = useState('');
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const animeCoverOptions = useMemo(() => {
+    const seen = new Set<string>();
+    const list: Array<{ id: string; name: string; poster: string }> = [];
+    for (const item of animeSuggestions) {
+      if (!item.poster || !item.poster.startsWith('https://')) continue;
+      if (seen.has(item.poster)) continue;
+      seen.add(item.poster);
+      list.push({ id: item.id, name: item.name, poster: item.poster });
+      if (list.length >= 12) break;
+    }
+    return list;
+  }, [animeSuggestions]);
+
+  const previewInitials = useMemo(() => {
+    const clean = formName.trim() || 'P';
+    return (
+      clean
+        .split(/\s+/)
+        .map((p) => p[0]?.toUpperCase() ?? '')
+        .join('')
+        .slice(0, 2) || 'P'
+    );
+  }, [formName]);
+
+  const openEditor = (target: NuvioProfile | 'new') => {
+    setEditing(target);
+    setAvatarUploadError('');
+    if (target === 'new') {
+      const nextPreset = PROFILE_AVATAR_PRESETS[profiles.length % PROFILE_AVATAR_PRESETS.length];
+      setFormName('');
+      setFormColor(AVATAR_COLORS[profiles.length % AVATAR_COLORS.length]);
+      setFormAvatarUrl(nextPreset?.key ?? '');
+      setShowCustomUrlInput(false);
+      setFormPin('');
+      setFormTag('Perfil personalizado');
+    } else {
+      setFormName(target.name);
+      setFormColor(target.avatarColorHex);
+      setFormAvatarUrl(target.avatarUrl ?? '');
+      setShowCustomUrlInput(
+        Boolean(target.avatarUrl && target.avatarUrl.startsWith('http')),
+      );
+      setFormPin(target.pin ?? '');
+      setFormTag(target.tag ?? '');
+    }
+  };
+
+  const handleTileClick = (profile: NuvioProfile) => {
+    if (manageMode) {
+      openEditor(profile);
+      return;
+    }
+    if (profile.pin && profile.id !== activeProfile.id) {
+      setPinTarget(profile);
+      setPinInput('');
+      setPinError('');
+      return;
+    }
+    onSelect(profile);
+    onClose();
+  };
+
+  const handleVerifyPin = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pinTarget) return;
+    if (pinInput === pinTarget.pin) {
+      onSelect(pinTarget);
+      setPinTarget(null);
+      onClose();
+    } else {
+      setPinError(`PIN incorreto (use ${pinTarget.pin})`);
+    }
+  };
+
+  const handleUploadAvatarFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setAvatarUploadError('');
+    try {
+      const dataUrl = await cropImageFileToDataUrl(file, 160);
+      setFormAvatarUrl(dataUrl);
+      setShowCustomUrlInput(false);
+    } catch (err) {
+      setAvatarUploadError(
+        err instanceof Error ? err.message : 'Não foi possível carregar a imagem.',
+      );
+    }
+  };
+
+  const handleSaveEditor = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!formName.trim()) return;
+    onSaveProfile({
+      id: editing && editing !== 'new' ? editing.id : undefined,
+      name: formName.trim(),
+      avatarColorHex: formColor,
+      avatarUrl: formAvatarUrl.trim() || undefined,
+      themeId: 'crimson',
+      pin: formPin.trim() ? formPin.trim().slice(0, 4) : undefined,
+      tag: formTag.trim() || undefined,
+    });
+    setEditing(null);
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-[70] bg-[#090909] flex flex-col justify-between px-6 py-6 sm:py-8 overflow-y-auto animate-nuvio-fade"
+      style={{
+        background:
+          'radial-gradient(80% 50% at 50% 0%, rgba(229,35,56,0.18) 0%, #090909 70%)',
+      }}
+    >
+      {/* Topo */}
+      <div className="max-w-3xl w-full mx-auto flex items-center justify-between">
+        <div className="flex items-center">
+          <img
+            src="/assets/aistudio/file_00000000f9d4920ebf0b1ba1de5dec3f_ced96e4f.png"
+            alt="Animix"
+            className="h-8 sm:h-9 w-auto object-contain drop-shadow-[0_2px_12px_rgba(0,0,0,0.75)]"
+          />
+        </div>
+        <button
+          type="button"
+          onClick={() => setManageMode((v) => !v)}
+          className="text-[13px] font-medium text-[#A3A3A8] hover:text-white transition cursor-pointer"
+        >
+          {manageMode ? 'Concluir' : 'Gerenciar'}
+        </button>
+      </div>
+
+      {/* Centro: Quem está assistindo? */}
+      <div className="my-auto py-10 max-w-2xl w-full mx-auto">
+        <h1 className="font-display text-[28px] sm:text-[36px] font-bold text-white text-center tracking-tight">
+          Quem está assistindo?
+        </h1>
+        <p className="text-[13px] sm:text-[14px] text-[#A3A3A8] text-center mt-2 mb-10">
+          Listas, progresso e recomendações separados por perfil.
+        </p>
+
+        <div
+          className={`grid gap-6 justify-items-center mx-auto ${
+            profiles.length === 1
+              ? 'grid-cols-1 max-w-[160px]'
+              : profiles.length === 2
+                ? 'grid-cols-2 max-w-[300px]'
+                : profiles.length === 3
+                  ? 'grid-cols-2 sm:grid-cols-3 max-w-[320px] sm:max-w-[460px]'
+                  : 'grid-cols-2 sm:grid-cols-4 max-w-[320px] sm:max-w-none'
+          }`}
+        >
+          {profiles.map((pr) => {
+            const isActive = pr.id === activeProfile.id;
+            return (
+              <div key={pr.id} className="relative flex flex-col items-center">
+                {manageMode && profiles.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDeleteProfile(pr.id);
+                    }}
+                    className="absolute -top-2 -right-2 z-20 w-7 h-7 rounded-full bg-[#242428] border border-white/20 text-[#FF4D5A] hover:bg-[#FF4D5A] hover:text-white flex items-center justify-center shadow-lg transition cursor-pointer"
+                    title={`Excluir ${pr.name}`}
+                    aria-label={`Excluir ${pr.name}`}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => handleTileClick(pr)}
+                  className="flex flex-col items-center gap-3 cursor-pointer group focus:outline-none"
+                >
+                  <ProfileAvatar
+                    profile={pr}
+                    gradientBackground
+                    className="w-[112px] h-[112px] sm:w-[128px] sm:h-[128px] rounded-2xl transition duration-200 group-hover:scale-105 shadow-2xl"
+                    textClassName="text-4xl sm:text-5xl font-bold"
+                    style={{
+                      boxShadow: isActive
+                        ? '0 0 0 2.5px #FFFFFF, 0 18px 40px rgba(0,0,0,0.6)'
+                        : 'inset 0 0 0 1px rgba(255,255,255,0.14), 0 14px 32px rgba(0,0,0,0.5)',
+                    }}
+                  >
+                    {pr.pin && (
+                      <span className="absolute top-2.5 right-2.5 w-6 h-6 rounded-full bg-black/70 border border-white/15 flex items-center justify-center text-white/95">
+                        <Lock className="w-3 h-3" />
+                      </span>
+                    )}
+                    {manageMode && (
+                      <span className="absolute inset-0 rounded-2xl bg-black/60 backdrop-blur-[2px] flex items-center justify-center text-[13px] font-semibold text-white">
+                        Editar
+                      </span>
+                    )}
+                  </ProfileAvatar>
+                  <div className="text-center">
+                    <div
+                      className={`text-[14px] font-medium transition ${
+                        isActive ? 'text-white' : 'text-[#A3A3A8] group-hover:text-white'
+                      }`}
+                    >
+                      {pr.name}
+                    </div>
+                    {pr.tag && (
+                      <div className="text-[11px] text-[#6E6E73] mt-0.5 max-w-[130px] truncate">
+                        {pr.tag}
+                      </div>
+                    )}
+                  </div>
+                </button>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-center gap-3 mt-10">
+          <button
+            type="button"
+            onClick={() => openEditor('new')}
+            className="px-5 py-2.5 rounded-full bg-[#171717] border border-white/12 text-[13px] font-medium text-white/90 hover:border-white/25 transition inline-flex items-center gap-2 cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            Adicionar perfil
+          </button>
+
+          {cloudUser ? (
+            <button
+              type="button"
+              onClick={onSignOutCloud}
+              className="px-4 py-2.5 rounded-full bg-[#171717] border border-white/12 text-[12.5px] font-medium text-white/90 hover:border-white/25 transition inline-flex items-center gap-2 cursor-pointer"
+            >
+              <Cloud className="w-4 h-4 text-[#22c55e]" />
+              <span className="max-w-[160px] truncate">{cloudUser.email}</span>
+              <LogOut className="w-3.5 h-3.5 text-[#A3A3A8]" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={cloudSyncing}
+              onClick={onSignInCloud}
+              className="px-5 py-2.5 rounded-full text-[13px] font-semibold text-white transition inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
+              style={{ backgroundColor: 'var(--nuvio-accent)' }}
+            >
+              <LogIn className="w-4 h-4" />
+              Entrar com Google
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Rodapé */}
+      <div className="max-w-xs w-full mx-auto">
+        <button
+          type="button"
+          onClick={onClose}
+          className="w-full h-11 rounded-xl bg-[#171717] border border-white/10 text-[13px] font-medium text-white hover:border-white/25 transition cursor-pointer"
+        >
+          Voltar ao app
+        </button>
+      </div>
+
+      {/* Modal de PIN */}
+      {pinTarget && (
+        <div className="fixed inset-0 z-[75] bg-black/80 backdrop-blur-md flex items-center justify-center px-5">
+          <form
+            onSubmit={handleVerifyPin}
+            className="w-full max-w-[320px] rounded-3xl bg-[#171717] border border-white/15 p-6 text-center animate-nuvio-sheet shadow-2xl"
+          >
+            <ProfileAvatar
+              profile={pinTarget}
+              gradientBackground
+              className="w-16 h-16 mx-auto rounded-2xl mb-3 shadow-lg"
+              textClassName="text-2xl font-bold"
+            />
+            <div className="text-[16px] font-semibold text-white">
+              PIN de {pinTarget.name}
+            </div>
+            <div className="text-[12px] text-[#A3A3A8] mt-1">
+              Digite <code className="font-mono text-white">{pinTarget.pin}</code> para desbloquear
+            </div>
+            <input
+              type="password"
+              inputMode="numeric"
+              maxLength={4}
+              autoFocus
+              value={pinInput}
+              onChange={(e) => {
+                setPinInput(e.target.value);
+                setPinError('');
+              }}
+              placeholder="••••"
+              className="w-full h-12 mt-4 rounded-xl bg-black/60 border border-white/15 text-center text-xl tracking-[0.6em] text-white outline-none focus:border-[var(--nuvio-accent)]"
+            />
+            {pinError && <p className="text-[12px] text-[#FF4D5A] mt-2">{pinError}</p>}
+            <div className="flex gap-2.5 mt-5">
+              <button
+                type="button"
+                onClick={() => setPinTarget(null)}
+                className="flex-1 h-10 rounded-xl bg-white/10 text-[13px] font-medium text-white cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="flex-1 h-10 rounded-xl text-[13px] font-semibold text-white cursor-pointer"
+                style={{ backgroundColor: 'var(--nuvio-accent)' }}
+              >
+                Entrar
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Editor de Perfil */}
+      {editing && (
+        <div className="fixed inset-0 z-[75] bg-black/80 backdrop-blur-md flex items-center justify-center p-4 sm:p-5">
+          <form
+            onSubmit={handleSaveEditor}
+            className="w-full max-w-[440px] max-h-[90vh] overflow-y-auto rounded-3xl bg-[#171717] border border-white/15 p-5 sm:p-6 animate-nuvio-sheet shadow-2xl space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-[17px] font-semibold text-white">
+                {editing === 'new' ? 'Novo perfil' : `Editar ${editing.name}`}
+              </h2>
+              {editing !== 'new' && profiles.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onDeleteProfile(editing.id);
+                    setEditing(null);
+                  }}
+                  className="text-[#FF4D5A] hover:opacity-80 inline-flex items-center gap-1 text-[12px] cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Excluir
+                </button>
+              )}
+            </div>
+
+            {/* Prévia do avatar + ações rápidas de imagem */}
+            <div className="flex items-center gap-4 p-3 rounded-2xl bg-black/35 border border-white/10">
+              <ProfileAvatar
+                profile={{
+                  name: formName.trim() || 'Perfil',
+                  initials: previewInitials,
+                  avatarColorHex: formColor,
+                  avatarUrl: formAvatarUrl.trim() || undefined,
+                }}
+                gradientBackground
+                className="w-18 h-18 rounded-2xl shrink-0 ring-1 ring-white/20 shadow-lg"
+                textClassName="text-2xl font-bold"
+              />
+              <div className="min-w-0 flex-1 space-y-2">
+                <div className="text-[12.5px] font-medium text-white">Imagem do perfil</div>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="h-7 px-2.5 rounded-lg bg-white/10 hover:bg-white/15 text-[11.5px] font-medium text-white inline-flex items-center gap-1.5 transition cursor-pointer"
+                  >
+                    <ImagePlus className="w-3.5 h-3.5" />
+                    Enviar foto
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowCustomUrlInput((v) => !v)}
+                    className={`h-7 px-2.5 rounded-lg text-[11.5px] font-medium inline-flex items-center gap-1.5 transition cursor-pointer ${
+                      showCustomUrlInput
+                        ? 'bg-[var(--nuvio-accent-soft)] text-white border border-[var(--nuvio-accent)]'
+                        : 'bg-white/10 hover:bg-white/15 text-white'
+                    }`}
+                  >
+                    <Link2 className="w-3.5 h-3.5" />
+                    Link
+                  </button>
+                  {formAvatarUrl && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFormAvatarUrl('');
+                        setShowCustomUrlInput(false);
+                      }}
+                      className="h-7 px-2 rounded-lg bg-white/[0.06] hover:bg-white/12 text-[11px] text-[#A3A3A8] hover:text-white inline-flex items-center gap-1 transition cursor-pointer"
+                      title="Usar apenas iniciais"
+                    >
+                      <X className="w-3 h-3" />
+                      Remover
+                    </button>
+                  )}
+                </div>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handleUploadAvatarFile}
+                  className="hidden"
+                />
+              </div>
+            </div>
+
+            {avatarUploadError && (
+              <p className="text-[11.5px] text-[#FF4D5A]">{avatarUploadError}</p>
+            )}
+
+            {showCustomUrlInput && (
+              <div>
+                <label className="text-[11.5px] text-[#A3A3A8] block mb-1">
+                  URL da imagem (HTTPS)
+                </label>
+                <input
+                  type="url"
+                  value={formAvatarUrl.startsWith('http') ? formAvatarUrl : ''}
+                  onChange={(e) => setFormAvatarUrl(e.target.value)}
+                  placeholder="https://exemplo.com/avatar.jpg"
+                  className="w-full h-9 px-3 rounded-xl bg-black/50 border border-white/12 text-[12.5px] text-white outline-none focus:border-[var(--nuvio-accent)]"
+                />
+              </div>
+            )}
+
+            {/* Galeria de Avatares Animix */}
+            <div>
+              <label className="text-[12px] text-[#A3A3A8] block mb-2">
+                Avatares Animix
+              </label>
+              <div className="grid grid-cols-4 sm:grid-cols-7 gap-2">
+                {PROFILE_AVATAR_PRESETS.map((preset) => {
+                  const selected = formAvatarUrl === preset.key;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => {
+                        setFormAvatarUrl(preset.key);
+                        setFormColor(preset.accentHex);
+                        setShowCustomUrlInput(false);
+                      }}
+                      title={preset.label}
+                      aria-label={preset.label}
+                      className={`group relative aspect-square rounded-xl overflow-hidden transition cursor-pointer ${
+                        selected
+                          ? 'ring-2 ring-white ring-offset-2 ring-offset-[#171717] scale-105'
+                          : 'opacity-80 hover:opacity-100 ring-1 ring-white/10'
+                      }`}
+                    >
+                      <img
+                        src={preset.src}
+                        alt={preset.label}
+                        className="w-full h-full object-cover"
+                      />
+                    </button>
+                  );
+                })}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFormAvatarUrl('');
+                    setShowCustomUrlInput(false);
+                  }}
+                  title="Usar iniciais e cor"
+                  aria-label="Usar iniciais e cor"
+                  className={`aspect-square rounded-xl flex items-center justify-center text-[13px] font-bold text-white transition cursor-pointer ${
+                    !formAvatarUrl
+                      ? 'ring-2 ring-white ring-offset-2 ring-offset-[#171717] scale-105'
+                      : 'opacity-75 hover:opacity-100 ring-1 ring-white/15'
+                  }`}
+                  style={{
+                    background: `linear-gradient(135deg, ${formColor} 0%, #171717 140%)`,
+                  }}
+                >
+                  {previewInitials}
+                </button>
+              </div>
+            </div>
+
+            {/* Capas do catálogo de animes (opcional) */}
+            {animeCoverOptions.length > 0 && (
+              <div>
+                <label className="text-[12px] text-[#A3A3A8] block mb-2">
+                  Capas de animes
+                </label>
+                <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-thin">
+                  {animeCoverOptions.map((item) => {
+                    const selected = formAvatarUrl === item.poster;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          setFormAvatarUrl(item.poster);
+                          setShowCustomUrlInput(false);
+                        }}
+                        title={item.name}
+                        aria-label={`Usar capa de ${item.name}`}
+                        className={`w-12 h-12 rounded-xl overflow-hidden shrink-0 transition cursor-pointer ${
+                          selected
+                            ? 'ring-2 ring-white ring-offset-2 ring-offset-[#171717] scale-105'
+                            : 'opacity-75 hover:opacity-100 ring-1 ring-white/10'
+                        }`}
+                      >
+                        <img
+                          src={item.poster}
+                          alt={item.name}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div>
+              <label className="text-[12px] text-[#A3A3A8] block mb-1.5">Nome</label>
+              <input
+                type="text"
+                required
+                value={formName}
+                onChange={(e) => setFormName(e.target.value)}
+                placeholder="Ex.: Otaku, Dublado, Kids..."
+                className="w-full h-11 px-3.5 rounded-xl bg-black/50 border border-white/12 text-[14px] text-white outline-none focus:border-[var(--nuvio-accent)]"
+              />
+            </div>
+
+            <div>
+              <label className="text-[12px] text-[#A3A3A8] block mb-1.5">Cor do perfil</label>
+              <div className="flex gap-2.5">
+                {AVATAR_COLORS.map((hex) => (
+                  <button
+                    key={hex}
+                    type="button"
+                    onClick={() => setFormColor(hex)}
+                    className={`w-7 h-7 rounded-full transition cursor-pointer ${
+                      formColor === hex ? 'ring-2 ring-white ring-offset-2 ring-offset-[#171717] scale-110' : 'opacity-70 hover:opacity-100'
+                    }`}
+                    style={{ backgroundColor: hex }}
+                  />
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="text-[12px] text-[#A3A3A8] block mb-1.5">PIN (opcional)</label>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={4}
+                  value={formPin}
+                  onChange={(e) => setFormPin(e.target.value)}
+                  placeholder="4 dígitos"
+                  className="w-full h-10 px-3 rounded-xl bg-black/50 border border-white/12 text-[13px] text-white outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="text-[12px] text-[#A3A3A8] block mb-1.5">Descrição curta</label>
+                <input
+                  type="text"
+                  value={formTag}
+                  onChange={(e) => setFormTag(e.target.value)}
+                  placeholder="Ex.: LEG PT-BR"
+                  className="w-full h-10 px-3.5 rounded-xl bg-black/50 border border-white/12 text-[13px] text-white outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="flex gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setEditing(null)}
+                className="flex-1 h-11 rounded-xl bg-white/10 text-[13px] font-medium text-white cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="flex-1 h-11 rounded-xl text-[13px] font-semibold text-white cursor-pointer"
+                style={{ backgroundColor: 'var(--nuvio-accent)' }}
+              >
+                Salvar
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+};

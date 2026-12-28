@@ -1,0 +1,759 @@
+import {
+  EpisodeVideo,
+  InstalledAddon,
+  MediaType,
+  MetaPreview,
+  StreamItem,
+  StremioManifest,
+  SubtitleTrack,
+} from '../types/nuvio';
+import { cleanSourceMetaText, getCachedPt, translateBatchToPtBr } from './translatePt';
+import { GENRE_PT_MAP } from './xperienceAnime';
+import { classifyAnimeAgeRating } from '../utils/ageRating';
+import { formatSubtitleLang, isPortugueseSubLang } from '../utils/subtitles';
+
+export function normalizeManifestUrl(rawUrl: string): string {
+  let trimmed = rawUrl.trim();
+  if (!trimmed) throw new Error('Informe a URL do addon.');
+  if (trimmed.startsWith('stremio://')) {
+    trimmed = 'https://' + trimmed.slice('stremio://'.length);
+  }
+  if (!/^https?:\/\//i.test(trimmed)) {
+    trimmed = 'https://' + trimmed;
+  }
+  const url = new URL(trimmed);
+  if (!url.pathname.endsWith('/manifest.json')) {
+    url.pathname = url.pathname.replace(/\/$/, '') + '/manifest.json';
+  }
+  return url.toString();
+}
+
+export function addonBaseUrl(manifestUrl: string): string {
+  return manifestUrl.replace(/\/manifest\.json(\?.*)?$/i, '').replace(/\/$/, '');
+}
+
+export async function fetchAddonManifest(rawUrl: string): Promise<{ url: string; manifest: StremioManifest }> {
+  const url = normalizeManifestUrl(rawUrl);
+  const res = await fetch(url, { signal: AbortSignal.timeout(9000) });
+  if (!res.ok) {
+    throw new Error(`Erro HTTP ${res.status} ao verificar o manifest do addon.`);
+  }
+  const data = (await res.json()) as Partial<StremioManifest>;
+  if (!data.id || !data.name || !data.version || !Array.isArray(data.resources)) {
+    throw new Error('Formato de manifest Stremio inválido.');
+  }
+  return {
+    url,
+    manifest: {
+      id: data.id,
+      name: data.name,
+      version: data.version,
+      description: data.description,
+      logo: data.logo,
+      resources: data.resources,
+      types: Array.isArray(data.types) ? data.types : ['movie', 'series'],
+      catalogs: Array.isArray(data.catalogs) ? data.catalogs : [],
+      idPrefixes: Array.isArray(data.idPrefixes) ? data.idPrefixes : undefined,
+      behaviorHints: data.behaviorHints,
+    },
+  };
+}
+
+function mapRawMetaToPreview(raw: Record<string, unknown>, addonId: string): MetaPreview | null {
+  const id = typeof raw.id === 'string' ? raw.id : null;
+  const name = typeof raw.name === 'string' ? raw.name : null;
+  if (!id || !name) return null;
+  const type: MediaType = raw.type === 'movie' ? 'movie' : 'series';
+  const rawRating = raw.imdbRating ? parseFloat(String(raw.imdbRating)) : undefined;
+  const rawYear = raw.releaseInfo ? String(raw.releaseInfo).slice(0, 4) : raw.year ? String(raw.year) : '';
+  const rawGenres = Array.isArray(raw.genres)
+    ? raw.genres.filter((g): g is string => typeof g === 'string')
+    : Array.isArray(raw.genre)
+      ? raw.genre.filter((g): g is string => typeof g === 'string')
+      : [];
+  const genres = rawGenres.map((g) => GENRE_PT_MAP[g] ?? g);
+  const rawDesc = typeof raw.description === 'string' ? cleanSourceMetaText(raw.description) : '';
+  const description = (rawDesc ? getCachedPt(rawDesc) : undefined) || rawDesc;
+
+  return {
+    id,
+    type,
+    name,
+    year: rawYear,
+    poster: typeof raw.poster === 'string' ? raw.poster : undefined,
+    background: typeof raw.background === 'string' ? raw.background : undefined,
+    logo: typeof raw.logo === 'string' ? raw.logo : undefined,
+    description,
+    genres,
+    runtime: typeof raw.runtime === 'string' ? raw.runtime : undefined,
+    imdbRating: rawRating && !Number.isNaN(rawRating) ? rawRating : undefined,
+    ratings: rawRating && !Number.isNaN(rawRating) ? { imdb: rawRating } : undefined,
+    certification: classifyAnimeAgeRating({
+      certification:
+        typeof raw.certification === 'string'
+          ? raw.certification
+          : typeof raw.ageRating === 'string'
+            ? raw.ageRating
+            : undefined,
+      genres: rawGenres,
+    }),
+    country: typeof raw.country === 'string' ? raw.country : undefined,
+    language: typeof raw.language === 'string' ? raw.language : undefined,
+    status: typeof raw.status === 'string' ? raw.status : undefined,
+    addonId,
+    kitsuId: id.startsWith('kitsu:') ? id.slice('kitsu:'.length) : undefined,
+    videos: Array.isArray(raw.videos)
+      ? raw.videos
+          .map((v: Record<string, unknown>) => ({
+            id: String(v.id ?? ''),
+            season: Number(v.season ?? 1),
+            episode: Number(v.episode ?? v.number ?? 1),
+            title: String(v.title ?? v.name ?? `Episódio ${v.episode ?? 1}`),
+            overview: typeof v.overview === 'string' ? cleanSourceMetaText(v.overview) : '',
+            released: typeof v.released === 'string' ? v.released.slice(0, 10) : '',
+            thumbnail: typeof v.thumbnail === 'string' ? v.thumbnail : undefined,
+          }))
+          .filter((ep) => ep.id && ep.season > 0)
+      : undefined,
+  };
+}
+
+export async function fetchAddonCatalog(
+  addon: InstalledAddon,
+  type: string,
+  catalogId: string,
+  searchQuery?: string,
+  genre?: string,
+): Promise<MetaPreview[]> {
+  const base = addonBaseUrl(addon.url);
+  const extras: string[] = [];
+  if (searchQuery) extras.push(`search=${encodeURIComponent(searchQuery)}`);
+  if (genre) extras.push(`genre=${encodeURIComponent(genre)}`);
+  const suffix = extras.length > 0 ? `/${extras.join('&')}.json` : '.json';
+  const endpoint = `${base}/catalog/${encodeURIComponent(type)}/${encodeURIComponent(catalogId)}${suffix}`;
+
+  const res = await fetch(endpoint, { signal: AbortSignal.timeout(8000) });
+  if (!res.ok) throw new Error(`Catalog HTTP ${res.status}`);
+  const data = (await res.json()) as { metas?: Array<Record<string, unknown>> };
+  if (!Array.isArray(data.metas)) return [];
+  return data.metas
+    .map((raw) => mapRawMetaToPreview(raw, addon.id))
+    .filter((item): item is MetaPreview => item !== null);
+}
+
+export async function fetchAddonMeta(
+  addon: InstalledAddon,
+  type: MediaType,
+  id: string,
+): Promise<MetaPreview | null> {
+  const base = addonBaseUrl(addon.url);
+  const endpoint = `${base}/meta/${encodeURIComponent(type)}/${encodeURIComponent(id)}.json`;
+  const res = await fetch(endpoint, { signal: AbortSignal.timeout(8000) });
+  if (!res.ok) return null;
+  const data = (await res.json()) as { meta?: Record<string, unknown> };
+  if (!data.meta) return null;
+  const parsed = mapRawMetaToPreview(data.meta, addon.id);
+  if (!parsed) return null;
+
+  try {
+    const texts: string[] = [parsed.description];
+    const videosToTranslate = (parsed.videos ?? []).slice(0, 120);
+    videosToTranslate.forEach((v) => {
+      texts.push(v.title, v.overview || parsed.description);
+    });
+    const translated = await translateBatchToPtBr(texts);
+    let idx = 0;
+    if (translated[idx]) parsed.description = translated[idx];
+    idx++;
+    videosToTranslate.forEach((v) => {
+      const tTitle = translated[idx++];
+      const tOverview = translated[idx++];
+      if (tTitle) v.title = tTitle;
+      if (tOverview) v.overview = tOverview;
+    });
+  } catch {
+    // mantém texto original caso falhe a tradução
+  }
+
+  return parsed;
+}
+
+function detectQuality(text: string): StreamItem['quality'] {
+  if (/2160p|4k|uhd/i.test(text)) return '4K';
+  if (/1080p|fhd/i.test(text)) return '1080p';
+  if (/720p/i.test(text)) return '720p';
+  if (/480p|sd/i.test(text)) return 'SD';
+  return 'HD';
+}
+
+export async function fetchAddonStreams(
+  addons: InstalledAddon[],
+  type: MediaType,
+  videoId: string,
+): Promise<StreamItem[]> {
+  const streamAddons = addons.filter((a) => {
+    if (!a.enabled) return false;
+    const hasStreamResource = a.manifest.resources.some((r) =>
+      typeof r === 'string' ? r === 'stream' : r.name === 'stream',
+    );
+    return hasStreamResource;
+  });
+
+  const results = await Promise.allSettled(
+    streamAddons.map(async (addon) => {
+      const base = addonBaseUrl(addon.url);
+      const endpoint = `${base}/stream/${encodeURIComponent(type)}/${encodeURIComponent(videoId)}.json`;
+      const res = await fetch(endpoint, { signal: AbortSignal.timeout(7000) });
+      if (!res.ok) return [] as StreamItem[];
+      const data = (await res.json()) as { streams?: Array<Record<string, unknown>> };
+      if (!Array.isArray(data.streams)) return [];
+      return data.streams.map((s, idx) => {
+        const title = String(s.name ?? s.title ?? addon.manifest.name);
+        const subtitle = String(s.description ?? s.title ?? '').replace(/\n/g, ' · ');
+        const combined = `${title} ${subtitle}`;
+        const url = typeof s.url === 'string' ? s.url : undefined;
+        const infoHash = typeof s.infoHash === 'string' ? s.infoHash : undefined;
+        const externalUrl = typeof s.externalUrl === 'string' ? s.externalUrl : undefined;
+        return {
+          id: `${addon.id}:${idx}:${videoId}`,
+          addonId: addon.id,
+          addonName: addon.manifest.name,
+          title,
+          subtitle,
+          url,
+          infoHash,
+          externalUrl,
+          quality: detectQuality(combined),
+          hdr: /dv|dolby vision/i.test(combined) ? 'DV' : /hdr/i.test(combined) ? 'HDR' : undefined,
+          codec: /hevc|x265|h\.?265/i.test(combined) ? 'HEVC' : /av1/i.test(combined) ? 'AV1' : /x264|h\.?264/i.test(combined) ? 'H.264' : undefined,
+          isDirectPlayable: Boolean(url && !infoHash),
+        } satisfies StreamItem;
+      });
+    }),
+  );
+
+  return results.flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
+}
+
+export async function fetchAddonSubtitles(
+  addons: InstalledAddon[],
+  type: MediaType,
+  videoId: string,
+): Promise<SubtitleTrack[]> {
+  const subAddons = addons.filter((a) => {
+    if (!a.enabled) return false;
+    return a.manifest.resources.some((r) =>
+      typeof r === 'string' ? r === 'subtitles' : r.name === 'subtitles',
+    );
+  });
+
+  const results = await Promise.allSettled(
+    subAddons.map(async (addon) => {
+      const base = addonBaseUrl(addon.url);
+      const endpoint = `${base}/subtitles/${encodeURIComponent(type)}/${encodeURIComponent(videoId)}.json`;
+      const res = await fetch(endpoint, { signal: AbortSignal.timeout(6000) });
+      if (!res.ok) return [] as SubtitleTrack[];
+      const data = (await res.json()) as { subtitles?: Array<Record<string, unknown>> };
+      if (!Array.isArray(data.subtitles)) return [];
+      return data.subtitles
+        .filter((s) => typeof s.url === 'string')
+        .slice(0, 18)
+        .map((s, idx) => {
+          const lang = String(s.lang ?? 'und');
+          const labelName = formatSubtitleLang(lang);
+          return {
+            id: `${addon.id}-sub-${videoId}-${idx}`,
+            lang,
+            label: `${labelName} · ${addon.manifest.name}`,
+            url: String(s.url),
+          } satisfies SubtitleTrack;
+        });
+    }),
+  );
+
+  return results.flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
+}
+
+export async function resolveSubtitlesForAnime(
+  addons: InstalledAddon[],
+  meta: MetaPreview,
+  episode?: EpisodeVideo,
+): Promise<SubtitleTrack[]> {
+  const season = episode?.season ?? 1;
+  const episodeNum = episode?.episode ?? 1;
+  const isSeries = meta.type === 'series';
+
+  const targetIds: string[] = [];
+  const imdbId = await resolveImdbIdForAnime(meta.name, meta.type, meta.altTitles, {
+    anilistId: meta.anilistId,
+    idMal: meta.idMal,
+    kitsuId: meta.kitsuId,
+    year: meta.year,
+    metaId: meta.id,
+  });
+  if (imdbId) {
+    targetIds.push(isSeries ? `${imdbId}:${season}:${episodeNum}` : imdbId);
+  }
+  if (episode?.id && (!imdbId || !episode.id.startsWith('tt') || episode.id.startsWith(imdbId))) {
+    targetIds.push(episode.id);
+  }
+  if (meta.kitsuId) {
+    targetIds.push(isSeries ? `kitsu:${meta.kitsuId}:${episodeNum}` : `kitsu:${meta.kitsuId}`);
+  }
+  if (!imdbId || !meta.id.startsWith('tt') || meta.id === imdbId) {
+    targetIds.push(meta.id);
+  }
+
+  const uniqueIds = Array.from(new Set(targetIds.filter(Boolean)));
+  const hasOpenSubtitles = addons.some(
+    (a) => a.enabled && a.url.includes('opensubtitles-v3.strem.io'),
+  );
+
+  const subtitleAddons: InstalledAddon[] = hasOpenSubtitles
+    ? addons
+    : [
+        ...addons,
+        {
+          id: 'org.stremio.opensubtitlesv3',
+          url: 'https://opensubtitles-v3.strem.io/manifest.json',
+          enabled: true,
+          installedAt: 0,
+          manifest: {
+            id: 'org.stremio.opensubtitlesv3',
+            name: 'OpenSubtitles v3',
+            version: '1.0.0',
+            resources: ['subtitles'],
+            types: ['movie', 'series'],
+          },
+        },
+      ];
+
+  const batches = await Promise.allSettled(
+    uniqueIds.slice(0, 3).map((tid) => fetchAddonSubtitles(subtitleAddons, meta.type, tid)),
+  );
+
+  const seenUrls = new Set<string>();
+  const tracks: SubtitleTrack[] = [];
+  batches.forEach((res) => {
+    if (res.status !== 'fulfilled') return;
+    res.value.forEach((tr) => {
+      if (!tr.url || seenUrls.has(tr.url)) return;
+      seenUrls.add(tr.url);
+      tracks.push(tr);
+    });
+  });
+
+  tracks.sort((a, b) => {
+    const rank = (lang: string) => {
+      const l = lang.toLowerCase();
+      if (isPortugueseSubLang(l)) return l === 'pob' || l === 'pt-br' ? 0 : 1;
+      if (l === 'eng' || l === 'en') return 2;
+      if (l === 'spa' || l === 'es' || l === 'lat') return 3;
+      return 4;
+    };
+    return rank(a.lang) - rank(b.lang);
+  });
+
+  return tracks;
+}
+
+export const fetchStreamsFromAddons = fetchAddonStreams;
+
+const imdbIdCache = new Map<string, string | null>();
+const animeMappingsCache = new Map<string, AniZipMappings | null>();
+
+interface AnimeLookupHints {
+  anilistId?: number;
+  idMal?: number;
+  kitsuId?: string | number;
+  year?: string;
+  metaId?: string;
+}
+
+interface AniZipMappings {
+  imdbId?: string;
+  kitsuId?: number;
+  malId?: number;
+  anilistId?: number;
+}
+
+// Padrões explícitos de obras não-anime (live-action, dorama, novela, documentário, paródias Lego etc.)
+const NON_ANIME_TITLE_RE =
+  /\b(live[\s._-]*action|dorama|k[\s._-]*drama|j[\s._-]*drama|c[\s._-]*drama|telenovela|novela|reality[\s._-]*show|talk[\s._-]*show|document[aá]rio|documentary|making[\s._-]*of|behind[\s._-]*the[\s._-]*scenes|stage[\s._-]*play|musical|concert|show[\s._-]*ao[\s._-]*vivo|podcast)\b/i;
+
+const ANIME_GENRE_RE = /^(anime|animation|anima[cç][aã]o)$/i;
+const ANIME_ID_PREFIX_RE = /^(anilist|kitsu|mal|anidb):/i;
+
+function normalizeTitleForMatch(raw: string): string {
+  return raw
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function cleanAnimeBaseTitle(raw: string): string {
+  return raw
+    .replace(/\s*(\(tv\)|\(movie\)|season\s*\d+|temporada\s*\d+|2nd season|3rd season|part\s*\d+|cour\s*\d+).*$/i, '')
+    .replace(/:\s*parte\s*\d+.*$/i, '')
+    .trim();
+}
+
+function extractNumericIdFromMeta(metaId?: string, prefix?: string): number | undefined {
+  if (!metaId || !prefix) return undefined;
+  const re = new RegExp(`^${prefix}:(\\d+)`, 'i');
+  const match = metaId.match(re);
+  if (!match) return undefined;
+  const num = Number(match[1]);
+  return Number.isFinite(num) && num > 0 ? num : undefined;
+}
+
+function isAnimeGenreList(genres?: string[]): boolean {
+  if (!Array.isArray(genres) || genres.length === 0) return false;
+  return genres.some((g) => ANIME_GENRE_RE.test(g.trim()));
+}
+
+function isExcludedByNonAnimeTitle(candidateTitle: string, targetTitle: string): boolean {
+  if (NON_ANIME_TITLE_RE.test(candidateTitle) && !NON_ANIME_TITLE_RE.test(targetTitle)) {
+    return true;
+  }
+  if (/\blego\b/i.test(candidateTitle) && !/\blego\b/i.test(targetTitle)) {
+    return true;
+  }
+  return false;
+}
+
+export function isNonAnimeStream(stream: StreamItem, meta: MetaPreview): boolean {
+  const combined = `${stream.title} ${stream.subtitle} ${stream.url ?? ''}`;
+  const target = `${meta.name} ${(meta.altTitles ?? []).join(' ')}`;
+  if (NON_ANIME_TITLE_RE.test(combined) && !NON_ANIME_TITLE_RE.test(target)) {
+    return true;
+  }
+  if (/\blego\b/i.test(combined) && !/\blego\b/i.test(target)) {
+    return true;
+  }
+  // Evita retornar streams explicitamente identificados como remake live-action da Netflix/HBO/etc.
+  if (
+    /\b(netflix|hbo|disney\+?)\s+(live[\s._-]*action|remake|s[eé]rie\s+real)\b/i.test(combined) &&
+    !NON_ANIME_TITLE_RE.test(target)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function isAnimeCatalogResult(item: MetaPreview, catalogType?: string, addonId?: string): boolean {
+  if (isExcludedByNonAnimeTitle(item.name, '')) return false;
+  if (catalogType === 'anime' || addonId === 'community.anime.kitsu') return true;
+  if (ANIME_ID_PREFIX_RE.test(item.id)) return true;
+  if (isAnimeGenreList(item.genres)) return true;
+  return false;
+}
+
+export async function resolveAnimeMappings(hints?: AnimeLookupHints): Promise<AniZipMappings | null> {
+  if (!hints) return null;
+
+  const anilistId = hints.anilistId ?? extractNumericIdFromMeta(hints.metaId, 'anilist');
+  const malId = hints.idMal ?? extractNumericIdFromMeta(hints.metaId, 'mal');
+  const rawKitsu = hints.kitsuId ?? extractNumericIdFromMeta(hints.metaId, 'kitsu');
+  const kitsuId = rawKitsu !== undefined && /^\d+$/.test(String(rawKitsu)) ? Number(rawKitsu) : undefined;
+
+  const queryParam = anilistId
+    ? `anilist_id=${anilistId}`
+    : malId
+      ? `mal_id=${malId}`
+      : kitsuId
+        ? `kitsu_id=${kitsuId}`
+        : null;
+
+  if (!queryParam) return null;
+  if (animeMappingsCache.has(queryParam)) {
+    return animeMappingsCache.get(queryParam)!;
+  }
+
+  try {
+    const res = await fetch(`https://api.ani.zip/mappings?${queryParam}`, {
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) {
+      animeMappingsCache.set(queryParam, null);
+      return null;
+    }
+    const data = (await res.json()) as {
+      mappings?: {
+        imdb_id?: string | null;
+        kitsu_id?: number | string | null;
+        mal_id?: number | string | null;
+        anilist_id?: number | string | null;
+      };
+    };
+    const m = data.mappings;
+    if (!m) {
+      animeMappingsCache.set(queryParam, null);
+      return null;
+    }
+    const result: AniZipMappings = {
+      imdbId: typeof m.imdb_id === 'string' && m.imdb_id.startsWith('tt') ? m.imdb_id : undefined,
+      kitsuId: Number(m.kitsu_id) > 0 ? Number(m.kitsu_id) : undefined,
+      malId: Number(m.mal_id) > 0 ? Number(m.mal_id) : undefined,
+      anilistId: Number(m.anilist_id) > 0 ? Number(m.anilist_id) : undefined,
+    };
+    animeMappingsCache.set(queryParam, result);
+    return result;
+  } catch {
+    return null;
+  }
+}
+
+export async function resolveImdbIdForAnime(
+  title: string,
+  type: MediaType,
+  altTitles?: string[],
+  hints?: AnimeLookupHints,
+): Promise<string | null> {
+  const hintKey = hints
+    ? `${hints.anilistId ?? ''}|${hints.idMal ?? ''}|${hints.kitsuId ?? ''}|${hints.year ?? ''}`
+    : '';
+  const cacheKey = `${type}:${title.toLowerCase().trim()}:${hintKey}`;
+  if (imdbIdCache.has(cacheKey)) {
+    return imdbIdCache.get(cacheKey)!;
+  }
+
+  // 1. Fonte prioritária 100% anime: AniZip (nunca retorna remakes live-action)
+  const mappings = await resolveAnimeMappings(hints);
+  if (mappings?.imdbId) {
+    imdbIdCache.set(cacheKey, mappings.imdbId);
+    return mappings.imdbId;
+  }
+
+  // 2. Fallback no Cinemeta com validação rigorosa de gênero Animation/Anime
+  const candidates = [
+    cleanAnimeBaseTitle(title),
+    ...(altTitles ?? []).map(cleanAnimeBaseTitle),
+  ].filter(Boolean);
+
+  const uniqueCandidates = Array.from(new Set(candidates)).slice(0, 3);
+  const normalizedTargets = new Set(uniqueCandidates.map(normalizeTitleForMatch).filter(Boolean));
+  const targetYear = hints?.year ? parseInt(String(hints.year).slice(0, 4), 10) : NaN;
+  const catType = type === 'movie' ? 'movie' : 'series';
+
+  for (const name of uniqueCandidates) {
+    try {
+      const endpoint = `https://v3-cinemeta.strem.io/catalog/${catType}/top/search=${encodeURIComponent(name)}.json`;
+      const res = await fetch(endpoint, { signal: AbortSignal.timeout(5000) });
+      if (!res.ok) continue;
+      const data = (await res.json()) as {
+        metas?: Array<{ id?: string; name?: string; releaseInfo?: string; year?: string | number }>;
+      };
+      const rawMetas = (data.metas ?? [])
+        .filter((m): m is { id: string; name: string; releaseInfo?: string; year?: string | number } =>
+          Boolean(m.id?.startsWith('tt') && m.name && !isExcludedByNonAnimeTitle(m.name, title)),
+        )
+        .slice(0, 8);
+
+      if (rawMetas.length === 0) continue;
+
+      // Consulta /meta/{type}/{id}.json em paralelo para confirmar gênero Animation/Anime
+      const metaChecks = await Promise.allSettled(
+        rawMetas.slice(0, 6).map(async (item) => {
+          const metaRes = await fetch(
+            `https://v3-cinemeta.strem.io/meta/${catType}/${encodeURIComponent(item.id)}.json`,
+            { signal: AbortSignal.timeout(4500) },
+          );
+          if (!metaRes.ok) return null;
+          const metaJson = (await metaRes.json()) as {
+            meta?: {
+              id?: string;
+              name?: string;
+              genres?: string[];
+              country?: string;
+              year?: string | number;
+              releaseInfo?: string;
+            };
+          };
+          const m = metaJson.meta;
+          if (!m?.id || !isAnimeGenreList(m.genres)) return null;
+
+          const normName = normalizeTitleForMatch(m.name ?? item.name);
+          let score = 0;
+          if (normalizedTargets.has(normName)) {
+            score += 100;
+          } else if (
+            Array.from(normalizedTargets).some((t) => normName.includes(t) || t.includes(normName))
+          ) {
+            score += 40;
+          }
+
+          if (m.country && /japan/i.test(m.country)) {
+            score += 35;
+          }
+
+          const rawYear = m.year ?? m.releaseInfo ?? item.releaseInfo ?? item.year;
+          const candYear = rawYear ? parseInt(String(rawYear).slice(0, 4), 10) : NaN;
+          if (Number.isFinite(targetYear) && Number.isFinite(candYear)) {
+            const diff = Math.abs(candYear - targetYear);
+            if (diff <= 1) score += 80;
+            else if (diff <= 2) score += 30;
+            else if (diff > 5) score -= 25;
+          }
+
+          return { id: m.id, score };
+        }),
+      );
+
+      const verified = metaChecks
+        .map((r) => (r.status === 'fulfilled' ? r.value : null))
+        .filter((v): v is { id: string; score: number } => v !== null)
+        .sort((a, b) => b.score - a.score);
+
+      if (verified.length > 0 && verified[0].score >= 40) {
+        imdbIdCache.set(cacheKey, verified[0].id);
+        return verified[0].id;
+      }
+    } catch {
+      // continua tentando outros nomes candidatos
+    }
+  }
+
+  imdbIdCache.set(cacheKey, null);
+  return null;
+}
+
+export async function resolveStreamsForAnime(
+  addons: InstalledAddon[],
+  meta: MetaPreview,
+  episode?: EpisodeVideo,
+): Promise<StreamItem[]> {
+  const streamAddons = addons.filter(
+    (a) =>
+      a.enabled &&
+      a.manifest.resources.some((r) => (typeof r === 'string' ? r === 'stream' : r.name === 'stream')),
+  );
+  if (streamAddons.length === 0) return [];
+
+  const season = episode?.season ?? 1;
+  const episodeNum = episode?.episode ?? 1;
+  const isSeries = meta.type === 'series';
+
+  // Coleta formatos de ID verificados para consultar addons
+  const targetIds: string[] = [];
+
+  const mappings = await resolveAnimeMappings({
+    anilistId: meta.anilistId,
+    idMal: meta.idMal,
+    kitsuId: meta.kitsuId,
+    year: meta.year,
+    metaId: meta.id,
+  });
+
+  // 1. IMDb ID exclusivamente do anime (AniZip primeiro; Cinemeta só se confirmado Animation)
+  const imdbId =
+    mappings?.imdbId ??
+    (await resolveImdbIdForAnime(meta.name, meta.type, meta.altTitles, {
+      anilistId: meta.anilistId,
+      idMal: meta.idMal,
+      kitsuId: meta.kitsuId,
+      year: meta.year,
+      metaId: meta.id,
+    }));
+  if (imdbId) {
+    targetIds.push(isSeries ? `${imdbId}:${season}:${episodeNum}` : imdbId);
+  }
+
+  // 2. ID nativo do episódio ou meta (ignora tt... divergente do imdbId validado)
+  if (episode?.id && (!imdbId || !episode.id.startsWith('tt') || episode.id.startsWith(imdbId))) {
+    targetIds.push(episode.id);
+  }
+  if (!imdbId || !meta.id.startsWith('tt') || meta.id === imdbId) {
+    targetIds.push(meta.id);
+  }
+
+  // 3. IDs nativos de anime (AniList, MAL e Kitsu — incluindo os enriquecidos pelo AniZip)
+  const anilistId = meta.anilistId ?? mappings?.anilistId;
+  const malId = meta.idMal ?? mappings?.malId;
+  const kitsuId = meta.kitsuId ?? mappings?.kitsuId;
+
+  if (anilistId) {
+    targetIds.push(isSeries ? `anilist:${anilistId}:${season}:${episodeNum}` : `anilist:${anilistId}`);
+  }
+  if (malId) {
+    targetIds.push(isSeries ? `mal:${malId}:${season}:${episodeNum}` : `mal:${malId}`);
+  }
+  if (kitsuId) {
+    targetIds.push(isSeries ? `kitsu:${kitsuId}:${episodeNum}` : `kitsu:${kitsuId}`);
+  }
+
+  const uniqueIds = Array.from(new Set(targetIds.filter(Boolean)));
+  const allFoundStreams: StreamItem[] = [];
+  const seenUrls = new Set<string>();
+
+  // Consulta dos IDs prioritários nos addons e filtra conteúdos que não são animes
+  for (const tid of uniqueIds) {
+    const batch = await fetchAddonStreams(streamAddons, meta.type, tid);
+    for (const st of batch) {
+      if (!st.url || seenUrls.has(st.url)) continue;
+      if (isNonAnimeStream(st, meta)) continue;
+      seenUrls.add(st.url);
+      allFoundStreams.push(st);
+    }
+    if (allFoundStreams.length >= 8) break;
+  }
+
+  // Ordena streams priorizando Dual Áudio / Dublado PT-BR e resolução 1080p
+  allFoundStreams.sort((a, b) => {
+    const aText = `${a.title} ${a.subtitle}`.toLowerCase();
+    const bText = `${b.title} ${b.subtitle}`.toLowerCase();
+
+    const aDub = aText.includes('dublado') || aText.includes('dual');
+    const bDub = bText.includes('dublado') || bText.includes('dual');
+    if (aDub && !bDub) return -1;
+    if (!aDub && bDub) return 1;
+
+    const rankQuality = (q: string) => {
+      if (q === '1080p') return 4;
+      if (q === '4K') return 3;
+      if (q === '720p') return 2;
+      return 1;
+    };
+    return rankQuality(b.quality) - rankQuality(a.quality);
+  });
+
+  return allFoundStreams;
+}
+
+export async function searchAddonCatalogs(
+  addons: InstalledAddon[],
+  query: string,
+): Promise<MetaPreview[]> {
+  const clean = query.trim();
+  if (!clean) return [];
+  const searchable = addons.filter(
+    (a) => a.enabled && Array.isArray(a.manifest.catalogs) && a.manifest.catalogs.length > 0,
+  );
+  const settled = await Promise.allSettled(
+    searchable.flatMap((addon) =>
+      (addon.manifest.catalogs ?? [])
+        .filter((cat) => cat.extra?.some((ex) => ex.name === 'search'))
+        .slice(0, 2)
+        .map(async (cat) => ({
+          catalogType: cat.type,
+          addonId: addon.id,
+          items: await fetchAddonCatalog(addon, cat.type, cat.id, clean),
+        })),
+    ),
+  );
+  const map = new Map<string, MetaPreview>();
+  settled.forEach((res) => {
+    if (res.status === 'fulfilled') {
+      const { catalogType, addonId, items } = res.value;
+      items.forEach((item) => {
+        if (!isAnimeCatalogResult(item, catalogType, addonId)) return;
+        if (!map.has(item.id)) map.set(item.id, item);
+      });
+    }
+  });
+  return Array.from(map.values());
+}
+

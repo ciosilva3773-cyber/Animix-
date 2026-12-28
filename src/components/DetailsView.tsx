@@ -1,0 +1,607 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Check,
+  ChevronLeft,
+  Layers,
+  Play,
+  Plus,
+  Star,
+} from 'lucide-react';
+import {
+  ContinueWatchingItem,
+  EpisodeVideo,
+  LibraryStatus,
+  MetaPreview,
+  PersonProfile,
+} from '../types/nuvio';
+import { getCachedPt, isLikelyPortuguese, translateToPtBr } from '../services/translatePt';
+import { resolveAnimeAgeRating } from '../utils/ageRating';
+import { AgeRatingBadge } from './AgeRatingBadge';
+import { MediaImage } from './MediaImage';
+import { AnimixLoader, EpisodesSkeleton } from './AnimixLoader';
+
+interface DetailsViewProps {
+  meta: MetaPreview;
+  relatedItems: MetaPreview[];
+  people: Record<string, PersonProfile>;
+  libraryStatus: LibraryStatus | null;
+  continueWatchingItem?: ContinueWatchingItem | null;
+  isWatched: (id: string) => boolean;
+  onBack: () => void;
+  onPlay: (meta: MetaPreview, episode?: EpisodeVideo) => void;
+  onSelectSource: (meta: MetaPreview, episode?: EpisodeVideo) => void;
+  onSetLibraryStatus: (meta: MetaPreview, status: LibraryStatus) => void;
+  onToggleLibrary: (meta: MetaPreview) => void;
+  onToggleWatched: (id: string, label?: string) => void;
+  onOpenMeta: (meta: MetaPreview) => void;
+  onOpenPerson: (personId: string) => void;
+  onOpenParty: (meta: MetaPreview) => void;
+}
+
+export const DetailsView: React.FC<DetailsViewProps> = ({
+  meta,
+  relatedItems,
+  people,
+  libraryStatus,
+  continueWatchingItem,
+  isWatched,
+  onBack,
+  onPlay,
+  onSelectSource,
+  onToggleLibrary,
+  onToggleWatched,
+  onOpenMeta,
+  onOpenPerson,
+  onOpenParty,
+}) => {
+  const seasons = useMemo(() => {
+    if (!meta.videos || meta.videos.length === 0) return [];
+    const unique = Array.from(new Set(meta.videos.map((v) => v.season))).sort((a, b) => a - b);
+    return unique;
+  }, [meta.videos]);
+
+  const [selectedSeason, setSelectedSeason] = useState<number>(
+    () => continueWatchingItem?.seasonNumber ?? seasons[0] ?? 1,
+  );
+
+  useEffect(() => {
+    setSelectedSeason(continueWatchingItem?.seasonNumber ?? seasons[0] ?? 1);
+  }, [meta.id, continueWatchingItem?.seasonNumber]);
+
+  const activeSeason = seasons.includes(selectedSeason) ? selectedSeason : (seasons[0] ?? 1);
+
+  const activeSeasonInfo = useMemo(
+    () => meta.seasonsInfo?.find((s) => s.season === activeSeason),
+    [meta.seasonsInfo, activeSeason],
+  );
+
+  const [ptDescription, setPtDescription] = useState<string>(
+    () => (meta.description ? getCachedPt(meta.description) || meta.description : ''),
+  );
+
+  useEffect(() => {
+    const raw = meta.description || '';
+    if (!raw) {
+      setPtDescription('');
+      return;
+    }
+    const cached = getCachedPt(raw);
+    if (cached) {
+      setPtDescription(cached);
+      return;
+    }
+    setPtDescription(raw);
+    if (isLikelyPortuguese(raw)) return;
+
+    let cancelled = false;
+    translateToPtBr(raw).then((translated) => {
+      if (!cancelled && translated) setPtDescription(translated);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [meta.id, meta.description]);
+
+  const seasonEpisodes = useMemo(() => {
+    if (!meta.videos) return [];
+    return meta.videos
+      .filter((v) => v.season === activeSeason)
+      .sort((a, b) => a.episode - b.episode);
+  }, [meta.videos, activeSeason]);
+
+  const inLibrary = libraryStatus !== null;
+  const hasResume = Boolean(continueWatchingItem);
+  const resumePct = continueWatchingItem && continueWatchingItem.durationSeconds > 0
+    ? Math.min(100, Math.max(0, Math.round((continueWatchingItem.positionSeconds / continueWatchingItem.durationSeconds) * 100)))
+    : 0;
+  const resumeEpisode = useMemo(() => {
+    if (!continueWatchingItem?.seasonNumber || !continueWatchingItem?.episodeNumber) return undefined;
+    return meta.videos?.find(
+      (v) => v.season === continueWatchingItem.seasonNumber && v.episode === continueWatchingItem.episodeNumber,
+    );
+  }, [continueWatchingItem, meta.videos]);
+  const libraryButtonLabel =
+    libraryStatus === 'watching'
+      ? 'Assistindo'
+      : libraryStatus === 'completed'
+        ? 'Assistido'
+        : libraryStatus === 'plan_to_watch'
+          ? 'Salvo'
+          : 'Lista';
+  const directorPerson = meta.directorId ? people[meta.directorId] : undefined;
+
+  const ratingsList = useMemo(() => {
+    const r = meta.ratings;
+    if (!r) return [];
+    const items: Array<{ label: string; value: string; icon: string }> = [];
+    if (r.mal) items.push({ label: 'MAL', value: r.mal.toFixed(2), icon: '/assets/ratings/rating_mal.png' });
+    if (r.imdb) items.push({ label: 'IMDb', value: r.imdb.toFixed(1), icon: '/assets/ratings/rating_imdb.png' });
+    if (r.rottenTomatoes) {
+      items.push({
+        label: 'Tomatometer',
+        value: `${r.rottenTomatoes}%`,
+        icon: r.rottenTomatoesCertified
+          ? '/assets/ratings/rating_rotten_tomatoes_certified.png'
+          : '/assets/ratings/rating_rotten_tomatoes.png',
+      });
+    }
+    if (r.audienceScore) {
+      items.push({
+        label: 'Público',
+        value: `${r.audienceScore}%`,
+        icon: '/assets/ratings/rating_audience_verified_hot.png',
+      });
+    }
+    if (r.metacritic) items.push({ label: 'Metacritic', value: String(r.metacritic), icon: '/assets/ratings/rating_metacritic.png' });
+    if (r.tmdb) items.push({ label: 'TMDB', value: r.tmdb.toFixed(1), icon: '/assets/ratings/rating_tmdb.png' });
+    if (r.trakt) items.push({ label: 'Trakt', value: `${r.trakt}%`, icon: '/assets/ratings/rating_trakt.png' });
+    if (r.letterboxd) items.push({ label: 'Letterboxd', value: r.letterboxd.toFixed(1), icon: '/assets/ratings/rating_letterboxd.png' });
+    return items;
+  }, [meta.ratings]);
+
+  return (
+    <div className="min-h-screen bg-[#090909] pb-24 animate-nuvio-sheet">
+      {/* Hero com Prévia HD animada */}
+      <div className="relative overflow-hidden min-h-[380px] sm:min-h-[460px] flex flex-col justify-end">
+        <div className="absolute inset-0 nuvio-grain preview-zoom">
+          <MediaImage
+            src={meta.background || meta.poster}
+            alt={meta.name}
+            className="w-full h-full object-cover"
+            fallbackLabel={meta.name}
+          />
+        </div>
+        <div
+          className="absolute inset-0"
+          style={{
+            background:
+              'linear-gradient(180deg, rgba(9,9,9,0.58) 0%, rgba(9,9,9,0.14) 38%, rgba(9,9,9,0.88) 80%, #090909 100%)',
+          }}
+        />
+
+        {/* Botões superiores */}
+        <div className="relative z-10 max-w-5xl w-full mx-auto px-4 sm:px-8 pt-20 mb-auto flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={onBack}
+            className="w-10 h-10 rounded-full glass-chip text-white flex items-center justify-center hover:bg-white/15 transition cursor-pointer"
+            aria-label="Voltar"
+          >
+            <ChevronLeft className="w-5 h-5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onSelectSource(meta, seasonEpisodes[0])}
+            className="px-3.5 h-9 rounded-full glass-chip text-[11.5px] font-medium text-white inline-flex items-center gap-2 cursor-pointer hover:bg-white/15 transition"
+          >
+            <span
+              className="w-1.5 h-1.5 rounded-full pulse-dot"
+              style={{ backgroundColor: 'var(--nuvio-accent)' }}
+            />
+            Prévia HD
+          </button>
+        </div>
+
+        {/* Título e metadados */}
+        <div className="relative z-10 max-w-5xl w-full mx-auto px-4 sm:px-8 pb-4 pt-24">
+          <div className="flex flex-wrap items-center gap-1.5 mb-2.5">
+            <AgeRatingBadge rating={resolveAnimeAgeRating(meta)} size="sm" />
+            {(meta.audioTags ?? []).map((tag) => (
+              <span
+                key={tag}
+                className="px-2 py-0.5 rounded text-[10.5px] font-semibold text-white"
+                style={{ backgroundColor: 'rgba(229, 35, 56, 0.25)', border: '1px solid rgba(229, 35, 56, 0.45)' }}
+              >
+                {tag}
+              </span>
+            ))}
+            {(meta.badges ?? ['1080p', 'BD']).map((b) => (
+              <span
+                key={b}
+                className="px-2 py-0.5 rounded border border-white/20 text-[10.5px] text-white/90"
+              >
+                {b}
+              </span>
+            ))}
+          </div>
+
+          <h1 className="font-display text-[32px] sm:text-[44px] leading-[1.04] font-bold tracking-tight text-white">
+            {meta.name}
+          </h1>
+
+          <div className="flex flex-wrap items-center gap-2 text-[12.5px] sm:text-[13.5px] text-white/80 mt-2 font-medium">
+            {meta.imdbRating && (
+              <span className="text-white font-semibold inline-flex items-center gap-1">
+                <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
+                {meta.imdbRating.toFixed(1)}
+              </span>
+            )}
+            <span>·</span>
+            <span>{meta.year}</span>
+            {meta.runtime && (
+              <>
+                <span>·</span>
+                <span>{meta.runtime}</span>
+              </>
+            )}
+            {meta.status && (
+              <>
+                <span>·</span>
+                <span>{meta.status}</span>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Ações principais */}
+      <div className="max-w-5xl w-full mx-auto px-4 sm:px-8 mt-2">
+        <button
+          type="button"
+          onClick={() => onPlay(meta, resumeEpisode ?? seasonEpisodes[0])}
+          className="nv-btn-primary relative overflow-hidden w-full h-12 rounded-2xl font-semibold text-[15px] flex items-center justify-center gap-2 cursor-pointer shadow-lg"
+        >
+          <Play className="w-4.5 h-4.5 fill-current" />
+          {hasResume
+            ? continueWatchingItem?.seasonNumber && continueWatchingItem?.episodeNumber
+              ? `Continuar T${continueWatchingItem.seasonNumber} E${continueWatchingItem.episodeNumber}`
+              : 'Continuar'
+            : 'Assistir'}
+          {hasResume && resumePct > 0 && (
+            <span className="absolute bottom-0 inset-x-0 h-[3px] bg-black/20">
+              <span
+                className="block h-full bg-black/70"
+                style={{ width: `${resumePct}%` }}
+              />
+            </span>
+          )}
+        </button>
+
+        {/* Grade de 3 ações rápidas */}
+        <div className="grid grid-cols-3 gap-2.5 mt-4">
+          <button
+            type="button"
+            onClick={() => onToggleLibrary(meta)}
+            className={`py-3 rounded-xl bg-[#171717] border text-[12px] font-medium flex flex-col items-center gap-1 cursor-pointer text-white transition ${
+              inLibrary ? 'border-[var(--nuvio-accent)]/50' : 'border-white/10 hover:border-white/20'
+            }`}
+          >
+            {inLibrary ? (
+              <Check className="w-4.5 h-4.5" style={{ color: 'var(--nuvio-accent)' }} />
+            ) : (
+              <Plus className="w-4.5 h-4.5" />
+            )}
+            <span>{libraryButtonLabel}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenParty(meta)}
+            className="py-3 rounded-xl bg-[#171717] border border-white/10 hover:border-white/20 text-[12px] font-medium flex flex-col items-center gap-1 cursor-pointer text-white transition"
+          >
+            <span className="w-2.5 h-2.5 rounded-full bg-[#22c55e] my-1 pulse-dot" />
+            <span>Juntos</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onSelectSource(meta, seasonEpisodes[0])}
+            className="py-3 rounded-xl bg-[#171717] border border-white/10 hover:border-white/20 text-[12px] font-medium flex flex-col items-center gap-1 cursor-pointer text-white transition"
+          >
+            <Layers className="w-4.5 h-4.5" />
+            <span>Fontes</span>
+          </button>
+        </div>
+
+        {/* Sinopse */}
+        <p className="text-[14px] sm:text-[15px] leading-relaxed text-[#D1D1D6] mt-6 max-w-3xl">
+          {ptDescription || meta.description}
+        </p>
+
+        {/* Classificação indicativa, Direção & Gêneros */}
+        <div className="flex flex-wrap items-center gap-2 mt-4">
+          <div className="px-3 py-1.5 rounded-full bg-[#171717] border border-white/10 inline-flex items-center">
+            <AgeRatingBadge rating={resolveAnimeAgeRating(meta)} size="xs" showDescription />
+          </div>
+          {directorPerson && (
+            <button
+              type="button"
+              onClick={() => onOpenPerson(directorPerson.id)}
+              className="px-3 py-1.5 rounded-full bg-[#171717] border border-white/15 hover:border-[var(--nuvio-accent)] text-[12px] text-white cursor-pointer transition"
+            >
+              Direção: <span className="underline decoration-white/30">{directorPerson.name}</span>
+            </button>
+          )}
+          {meta.studios?.[0] && (
+            <span className="px-3 py-1.5 rounded-full bg-[#171717] border border-white/15 text-[12px] text-white/90">
+              Estúdio: <span className="font-medium">{meta.studios[0]}</span>
+            </span>
+          )}
+          {meta.seasonLabel && (
+            <span className="px-3 py-1.5 rounded-full bg-[#171717] border border-white/10 text-[12px] text-[#A3A3A8]">
+              {meta.seasonLabel}
+            </span>
+          )}
+          {meta.genres.map((g) => (
+            <span
+              key={g}
+              className="px-3 py-1.5 rounded-full bg-[#171717] border border-white/10 text-[12px] text-[#A3A3A8]"
+            >
+              {g}
+            </span>
+          ))}
+        </div>
+
+        {/* Notas multi-fonte (ícones oficiais Nuvio) */}
+        {ratingsList.length > 0 && (
+          <div className="flex flex-wrap gap-2.5 mt-6">
+            {ratingsList.map((r) => (
+              <div
+                key={r.label}
+                className="flex items-center gap-2 px-3 py-2 rounded-xl bg-[#171717] border border-white/10"
+              >
+                <img src={r.icon} alt={r.label} className="w-4 h-4 object-contain" />
+                <span className="text-[12.5px] font-semibold text-white">{r.value}</span>
+                <span className="text-[10.5px] text-[#6E6E73] hidden sm:inline">{r.label}</span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Carregamento de episódios e metadados em português */}
+        {meta.type === 'series' && seasons.length === 0 && (
+          <section className="mt-8">
+            <div className="flex items-center justify-between gap-3 mb-3">
+              <h2 className="text-[17px] font-semibold text-white">Episódios</h2>
+              <AnimixLoader variant="inline" label="Sincronizando episódios..." />
+            </div>
+            <EpisodesSkeleton count={4} />
+          </section>
+        )}
+
+        {/* Episódios integrados por temporada */}
+        {seasons.length > 0 && (
+          <section className="mt-8">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 mb-3.5">
+              <div>
+                <div className="flex items-center gap-2">
+                  <h2 className="text-[17px] font-semibold text-white">Episódios</h2>
+                  {seasons.length > 1 && (
+                    <span className="text-[11.5px] font-medium text-[#A3A3A8]">
+                      · {seasons.length} temporadas integradas
+                    </span>
+                  )}
+                </div>
+                {activeSeasonInfo && (
+                  <p className="text-[12px] text-[#A3A3A8] mt-0.5 truncate max-w-xl">
+                    Temporada {activeSeasonInfo.season}
+                    {activeSeasonInfo.title ? ` · ${activeSeasonInfo.title}` : ''}
+                    {activeSeasonInfo.year ? ` (${activeSeasonInfo.year})` : ''}
+                    {` · ${activeSeasonInfo.episodeCount} ep`}
+                  </p>
+                )}
+              </div>
+              <div className="flex gap-1.5 overflow-x-auto nuvio-scrollbar-hide pb-0.5 max-w-full">
+                {seasons.map((sn) => {
+                  const active = sn === activeSeason;
+                  return (
+                    <button
+                      key={sn}
+                      type="button"
+                      onClick={() => setSelectedSeason(sn)}
+                      className="shrink-0 px-3 py-1 rounded-full text-[12px] font-medium cursor-pointer transition"
+                      style={
+                        active
+                          ? { backgroundColor: 'var(--nuvio-accent)', color: '#fff' }
+                          : {
+                              backgroundColor: '#171717',
+                              color: '#A3A3A8',
+                              border: '1px solid rgba(255,255,255,0.08)',
+                            }
+                      }
+                    >
+                      T{sn}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-2.5">
+              {seasonEpisodes.map((ep) => {
+                const watched = isWatched(ep.id);
+                const isCurrentCw = Boolean(
+                  continueWatchingItem &&
+                    continueWatchingItem.seasonNumber === ep.season &&
+                    continueWatchingItem.episodeNumber === ep.episode,
+                );
+                const epPct = isCurrentCw && continueWatchingItem && continueWatchingItem.durationSeconds > 0
+                  ? Math.min(100, Math.max(0, Math.round((continueWatchingItem.positionSeconds / continueWatchingItem.durationSeconds) * 100)))
+                  : 0;
+                const epDur = ep.runtimeMinutes ?? 24;
+                const epRemainingMin = isCurrentCw && continueWatchingItem
+                  ? Math.max(1, Math.round(Math.max(0, continueWatchingItem.durationSeconds - continueWatchingItem.positionSeconds) / 60))
+                  : null;
+                return (
+                  <div
+                    key={ep.id}
+                    onClick={() => onPlay(meta, ep)}
+                    className={`nv-card rounded-2xl p-3 flex items-center gap-3.5 cursor-pointer group ${
+                      isCurrentCw ? 'ring-1 ring-[var(--nuvio-accent)]/60' : ''
+                    }`}
+                  >
+                    <div className="relative w-[96px] sm:w-[120px] h-[60px] sm:h-[70px] rounded-xl overflow-hidden shrink-0 nuvio-grain">
+                      <MediaImage
+                        src={ep.thumbnail || meta.background || meta.poster}
+                        alt={ep.title}
+                        className="w-full h-full object-cover"
+                        fallbackLabel={`E${ep.episode}`}
+                      />
+                      <div className="absolute inset-0 bg-black/35 flex items-center justify-center opacity-0 group-hover:opacity-100 transition">
+                        <Play className="w-5 h-5 text-white fill-white" />
+                      </div>
+                      <span className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/70 text-[10px] font-semibold text-white">
+                        E{ep.episode}
+                      </span>
+                      {isCurrentCw && epPct > 0 && (
+                        <div className="absolute bottom-0 inset-x-0 h-[3px] bg-black/50">
+                          <div
+                            className="h-full"
+                            style={{ width: `${epPct}%`, backgroundColor: 'var(--nuvio-accent)' }}
+                          />
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[13.5px] font-semibold text-white truncate">
+                          {ep.episode}. {ep.title}
+                        </span>
+                        <span className="text-[11px] text-[#A3A3A8] shrink-0">
+                          {isCurrentCw && epRemainingMin !== null ? `${epRemainingMin}m rest.` : `${epDur}m`}
+                        </span>
+                      </div>
+                      <p className="text-[11.5px] text-[#A3A3A8] mt-0.5 line-clamp-1">
+                        {ep.overview}
+                      </p>
+                      <div className="flex items-center justify-between mt-1 gap-2">
+                        {isCurrentCw && epPct > 0 ? (
+                          <span
+                            className="text-[10.5px] font-medium"
+                            style={{ color: 'var(--nuvio-accent)' }}
+                          >
+                            Continuar ({epPct}%)
+                          </span>
+                        ) : (
+                          <span />
+                        )}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onToggleWatched(ep.id, `T${ep.season} E${ep.episode}`);
+                          }}
+                          className="text-[10.5px] text-[#A3A3A8] hover:text-white inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Check className={`w-3 h-3 ${watched ? 'text-[#22c55e]' : ''}`} />
+                          {watched ? 'Assistido' : 'Marcar'}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* Seiyuu e direção clicável -> PersonView */}
+        {meta.cast && meta.cast.length > 0 && (
+          <section className="mt-9">
+            <div className="flex items-center justify-between mb-3.5">
+              <h2 className="text-[17px] font-semibold text-white">Seiyuu e direção</h2>
+              <span className="text-[11.5px] text-[#A3A3A8]">Toque para ver perfil</span>
+            </div>
+            <div className="flex gap-4 overflow-x-auto nuvio-scrollbar-hide -mx-4 px-4 sm:mx-0 sm:px-0 pb-1">
+              {meta.cast.map((member) => {
+                const person = member.personId ? people[member.personId] : undefined;
+                const initials = member.name
+                  .split(' ')
+                  .map((w) => w[0])
+                  .slice(0, 2)
+                  .join('');
+                return (
+                  <button
+                    key={member.id}
+                    type="button"
+                    onClick={() => {
+                      if (person) onOpenPerson(person.id);
+                    }}
+                    className={`shrink-0 w-[86px] text-center group ${
+                      person ? 'cursor-pointer' : 'cursor-default'
+                    }`}
+                  >
+                    <div
+                      className="w-16 h-16 mx-auto rounded-full border border-white/15 overflow-hidden flex items-center justify-center text-sm font-semibold text-white transition group-hover:scale-105 group-hover:border-[var(--nuvio-accent)] shadow-lg"
+                      style={{ backgroundColor: person?.tone ?? '#26262a' }}
+                    >
+                      {member.photo ? (
+                        <img
+                          src={member.photo}
+                          alt={member.name}
+                          loading="lazy"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        initials
+                      )}
+                    </div>
+                    <div className="text-[12px] font-medium text-white mt-2 leading-tight">
+                      {member.name}
+                    </div>
+                    <div className="text-[10.5px] text-[#6E6E73] truncate">{member.character}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* Relacionados / Recomendações reais */}
+        {(meta.recommendations?.length ? meta.recommendations : relatedItems).length > 0 && (
+          <section className="mt-10">
+            <h2 className="text-[17px] font-semibold text-white mb-3.5">Você também pode gostar</h2>
+            <div className="flex gap-3.5 overflow-x-auto nuvio-scrollbar-hide -mx-4 px-4 sm:mx-0 sm:px-0 pb-1">
+              {(meta.recommendations?.length ? meta.recommendations : relatedItems).slice(0, 10).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onOpenMeta(item)}
+                  className="shrink-0 w-[132px] sm:w-[148px] text-left cursor-pointer group flex flex-col items-stretch"
+                >
+                  <div className="relative w-full aspect-[2/3] rounded-xl overflow-hidden border border-white/10 nuvio-grain transition group-hover:border-white/25">
+                    <MediaImage
+                      src={item.poster || item.background}
+                      alt={item.name}
+                      className="absolute inset-0 w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+                      fallbackLabel={item.name}
+                    />
+                    <div className="absolute top-2 left-2">
+                      <AgeRatingBadge rating={resolveAnimeAgeRating(item)} size="xs" />
+                    </div>
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent" />
+                    <div className="absolute bottom-2 left-2.5 right-2.5 text-[11.5px] font-semibold text-white leading-tight line-clamp-2">
+                      {item.name}
+                    </div>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+      </div>
+    </div>
+  );
+};

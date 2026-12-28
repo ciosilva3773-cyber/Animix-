@@ -1,0 +1,2471 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Hls from 'hls.js';
+import {
+  Check,
+  ChevronLeft,
+  Clock,
+  Layers,
+  ListVideo,
+  Lock,
+  Maximize2,
+  Pause,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  RotateCw,
+  SkipForward,
+  SlidersHorizontal,
+  Subtitles,
+  Unlock,
+  Upload,
+  Users,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
+import {
+  EpisodeVideo,
+  InstalledAddon,
+  PartyControlLock,
+  PartyMessage,
+  PlayerLaunchData,
+  PlayerSettings,
+  StreamItem,
+  SubtitleTrack,
+  WatchRoomDoc,
+  WatchRoomParticipant,
+} from '../types/nuvio';
+import type { SendMessageInput } from '../services/watchParty';
+import { calcEndsAt } from '../utils/endsAt';
+import { resolveAnimeAgeRating } from '../utils/ageRating';
+import { resolveStreamsForAnime, resolveSubtitlesForAnime } from '../services/stremio';
+import {
+  EpisodeSkipSegments,
+  fetchEpisodeSkipSegments,
+  formatSkipTime,
+  getActiveSkipSegment,
+  SkipSegment,
+} from '../services/aniskip';
+import {
+  fetchAndParseSubtitleTrack,
+  getActiveSubtitleText,
+  isPortugueseSubLang,
+  parseSubtitleText,
+  SubtitleCue,
+} from '../utils/subtitles';
+import { AgeRatingBadge } from './AgeRatingBadge';
+import { AnimixLoader } from './AnimixLoader';
+import { PlayerPartyDrawer } from './PlayerPartyDrawer';
+
+interface PlayerViewProps {
+  launch: PlayerLaunchData;
+  playerSettings: PlayerSettings;
+  addons: InstalledAddon[];
+  partyCode: string;
+  partyMessages: PartyMessage[];
+  partyRoom?: WatchRoomDoc | null;
+  partyParticipants?: WatchRoomParticipant[];
+  partyIsHost?: boolean;
+  partyCanControl?: boolean;
+  currentUserUid?: string;
+  signedIn?: boolean;
+  partyRoomBusy?: boolean;
+  partyRoomError?: string | null;
+  onPartySignIn?: () => void;
+  onPartyCreateRoom?: (controlLock: PartyControlLock) => void;
+  onPartyJoinRoom?: (code: string) => void;
+  onPartyLeaveRoom?: () => void;
+  onPartyCloseRoom?: () => void;
+  onPartySetControlLock?: (next: PartyControlLock) => void;
+  onPartyCopyCode?: (code: string) => void;
+  onPartySyncPlayback?: (patch: {
+    playbackStatus: 'playing' | 'paused';
+    positionSeconds: number;
+    playbackRate?: number;
+  }) => void;
+  onPartySendMessage?: (input: SendMessageInput) => Promise<void> | void;
+  onPartyReact?: (message: PartyMessage, emoji: string) => void;
+  onPartyDeleteMessage?: (messageId: string) => void;
+  onPartyCopyInvite?: () => void;
+  onUpdatePlayerSettings: (patch: Partial<PlayerSettings>) => void;
+  onProgress: (
+    positionSeconds: number,
+    durationSeconds: number,
+    activeStream?: StreamItem,
+    immediate?: boolean,
+  ) => void;
+  onWatchTime?: (elapsedSeconds: number) => void;
+  onNextEpisode: (episode: EpisodeVideo) => void;
+  onOpenFullParty: () => void;
+  onClose: () => void;
+}
+
+type PlayerSheet = 'party' | 'audio' | 'subtitles' | 'source' | 'episodes' | null;
+type VideoFitMode = 'contain' | 'cover' | 'zoom';
+
+interface EmbeddedTrackOption {
+  id: string;
+  label: string;
+  lang: string;
+  kind: 'hls' | 'native';
+  index: number;
+}
+
+const SPEEDS = [0.75, 1.0, 1.25, 1.5, 2.0];
+const SUBTITLE_COLORS = [
+  { label: 'Branco', hex: '#FFFFFF' },
+  { label: 'Amarelo', hex: '#FACC15' },
+  { label: 'Ciano', hex: '#38BDF8' },
+  { label: 'Verde', hex: '#4ADE80' },
+];
+
+function isHlsUrl(url: string): boolean {
+  return /\.m3u8(\?|$|#)/i.test(url) || /\/hls\b|playlist\.m3u8/i.test(url);
+}
+
+function isPlaceholderStream(stream: StreamItem): boolean {
+  return (
+    !stream.url ||
+    stream.addonId === 'nuvio-addons' ||
+    stream.addonId === 'demo' ||
+    stream.addonId === 'sample'
+  );
+}
+
+export const PlayerView: React.FC<PlayerViewProps> = ({
+  launch,
+  playerSettings,
+  addons,
+  partyCode: _partyCode,
+  partyMessages,
+  partyRoom = null,
+  partyParticipants = [],
+  partyIsHost = false,
+  partyCanControl = false,
+  currentUserUid,
+  signedIn = false,
+  partyRoomBusy = false,
+  partyRoomError = null,
+  onPartySignIn,
+  onPartyCreateRoom,
+  onPartyJoinRoom,
+  onPartyLeaveRoom,
+  onPartyCloseRoom,
+  onPartySetControlLock,
+  onPartyCopyCode,
+  onPartySyncPlayback,
+  onPartySendMessage,
+  onPartyReact,
+  onPartyDeleteMessage,
+  onPartyCopyInvite,
+  onUpdatePlayerSettings,
+  onProgress,
+  onWatchTime,
+  onNextEpisode,
+  onOpenFullParty: _onOpenFullParty,
+  onClose,
+}) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const hlsRef = useRef<Hls | null>(null);
+  const localSubInputRef = useRef<HTMLInputElement | null>(null);
+
+  const controlsTimeoutRef = useRef<number | null>(null);
+  const tapTimeoutRef = useRef<number | null>(null);
+  const lastTapRef = useRef<{ time: number; zone: 'left' | 'center' | 'right' }>({
+    time: 0,
+    zone: 'center',
+  });
+  const failedUrlsRef = useRef<Set<string>>(new Set());
+  const hlsTriedFallbackRef = useRef<Set<string>>(new Set());
+
+  const {
+    meta,
+    episode,
+    stream: initialStream,
+    initialPositionSeconds = 0,
+    availableStreams: initialAvailable,
+  } = launch;
+
+  const [currentStream, setCurrentStream] = useState<StreamItem>(initialStream);
+  const [allStreams, setAllStreams] = useState<StreamItem[]>(() =>
+    initialAvailable && initialAvailable.length > 0 ? initialAvailable : [initialStream],
+  );
+  const [loadingStreams, setLoadingStreams] = useState(false);
+
+  const fallbackDurationSec = (episode?.runtimeMinutes ?? meta.runtimeMinutes ?? 24) * 60;
+
+  const [playing, setPlaying] = useState(true);
+  const [muted, setMuted] = useState(false);
+  const [volume, setVolume] = useState(1);
+  const [speed, setSpeed] = useState(playerSettings.playbackSpeed || 1);
+  const [fitMode, setFitMode] = useState<VideoFitMode>('contain');
+  const [currentTime, setCurrentTime] = useState(initialPositionSeconds);
+  const [seekingTime, setSeekingTime] = useState<number | null>(null);
+  const [duration, setDuration] = useState(fallbackDurationSec);
+  const [bufferedEnd, setBufferedEnd] = useState(0);
+  const [videoReady, setVideoReady] = useState(false);
+  const [buffering, setBuffering] = useState(true);
+  const [streamError, setStreamError] = useState<string | null>(null);
+
+  // Legendas & faixas de áudio
+  const [addonSubtitles, setAddonSubtitles] = useState<SubtitleTrack[]>([]);
+  const [localSubtitles, setLocalSubtitles] = useState<SubtitleTrack[]>([]);
+  const [embeddedSubTracks, setEmbeddedSubTracks] = useState<EmbeddedTrackOption[]>([]);
+  const [hlsAudioTracks, setHlsAudioTracks] = useState<Array<{ index: number; name: string; lang?: string }>>([]);
+  const [activeHlsAudioIdx, setActiveHlsAudioIdx] = useState<number>(-1);
+
+  const [loadingSubtitles, setLoadingSubtitles] = useState(false);
+  const [selectedSubId, setSelectedSubId] = useState<string>('off');
+  const [subtitleLoadingId, setSubtitleLoadingId] = useState<string | null>(null);
+  const [subtitleError, setSubtitleError] = useState<string | null>(null);
+  const [activeCues, setActiveCues] = useState<SubtitleCue[]>([]);
+  const [nativeCueText, setNativeCueText] = useState<string | null>(null);
+  const [subtitleOffsetSec, setSubtitleOffsetSec] = useState(0);
+  const [subSheetTab, setSubSheetTab] = useState<'tracks' | 'style'>('tracks');
+
+  // Episódios por temporada dentro do player
+  const [episodeSheetSeason, setEpisodeSheetSeason] = useState<number>(episode?.season ?? 1);
+
+  // Controles HUD & orientação
+  const [showControls, setShowControls] = useState(true);
+  const [screenLocked, setScreenLocked] = useState(false);
+  const [isLandscape, setIsLandscape] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth > window.innerHeight : true,
+  );
+  const [sheet, setSheet] = useState<PlayerSheet>(null);
+  const [rippleAnim, setRippleAnim] = useState<{ side: 'left' | 'right'; label: string } | null>(null);
+  const [nowTick, setNowTick] = useState(0);
+  const [floatingBursts, setFloatingBursts] = useState<Array<{ id: string; emoji: string; leftPct: number }>>([]);
+  const [lastSeenReactionSig, setLastSeenReactionSig] = useState('');
+  const [skipSegments, setSkipSegments] = useState<EpisodeSkipSegments | null>(null);
+
+  const hasPlayedRef = useRef(initialPositionSeconds > 0);
+  const currentTimeRef = useRef(initialPositionSeconds);
+  const durationRef = useRef(fallbackDurationSec);
+  const currentStreamRef = useRef(initialStream);
+  const streamErrorRef = useRef<string | null>(null);
+  const onProgressRef = useRef(onProgress);
+  const onWatchTimeRef = useRef(onWatchTime);
+  const lastWatchTickMsRef = useRef<number | null>(null);
+  const accumWatchSecRef = useRef(0);
+  const initialSeekAppliedRef = useRef(false);
+  const userTouchedSubRef = useRef(false);
+  const isRemotePartyUpdateRef = useRef(false);
+  const lastRemoteStateAtRef = useRef(0);
+  const lastMsgCountRef = useRef(partyMessages.length);
+  const skipSegmentsRef = useRef<EpisodeSkipSegments | null>(null);
+  const autoSkippedTypesRef = useRef<Set<string>>(new Set());
+
+  currentTimeRef.current = currentTime;
+  durationRef.current = duration;
+  currentStreamRef.current = currentStream;
+  streamErrorRef.current = streamError;
+  onProgressRef.current = onProgress;
+  onWatchTimeRef.current = onWatchTime;
+  skipSegmentsRef.current = skipSegments;
+
+  const flushWatchTime = useCallback((force = false) => {
+    const whole = Math.floor(accumWatchSecRef.current);
+    if (whole <= 0) return;
+    if (!force && whole < 15) return;
+    accumWatchSecRef.current -= whole;
+    onWatchTimeRef.current?.(whole);
+  }, []);
+
+  // Reseta a guarda de auto-skip ao trocar de episódio
+  useEffect(() => {
+    autoSkippedTypesRef.current = new Set();
+    setSkipSegments(null);
+  }, [meta.id, episode?.id, episode?.episode]);
+
+  // Busca timestamps reais de abertura, encerramento e recap via AniSkip (com fallback local)
+  useEffect(() => {
+    let cancelled = false;
+    const epNum = episode?.episode ?? 1;
+    const lenSec = videoReady && duration > 60 ? duration : 0;
+    void fetchEpisodeSkipSegments(meta, epNum, lenSec).then((result) => {
+      if (!cancelled) {
+        setSkipSegments(result);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [meta, episode?.episode, videoReady, duration]);
+
+  // Dispara reações flutuantes quando novas mensagens/reações chegam na sala
+  const triggerFloatingEmoji = useCallback((emoji: string) => {
+    const id = `burst_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const leftPct = 15 + Math.random() * 60;
+    setFloatingBursts((prev) => [...prev.slice(-10), { id, emoji, leftPct }]);
+    window.setTimeout(() => {
+      setFloatingBursts((prev) => prev.filter((b) => b.id !== id));
+    }, 2300);
+  }, []);
+
+  useEffect(() => {
+    if (!partyRoom) return;
+    if (partyMessages.length > lastMsgCountRef.current) {
+      const newest = partyMessages[partyMessages.length - 1];
+      if (newest && newest.kind === 'sticker') {
+        triggerFloatingEmoji('🔥');
+      }
+    }
+    lastMsgCountRef.current = partyMessages.length;
+
+    const latestSig = partyMessages
+      .slice(-5)
+      .map((m) => `${m.id}:${Object.entries(m.reactions ?? {}).map(([k, v]) => `${k}${v.length}`).join(',')}`)
+      .join('|');
+    if (lastSeenReactionSig && latestSig !== lastSeenReactionSig) {
+      const latestWithReaction = [...partyMessages].reverse().find((m) => m.reactions && Object.keys(m.reactions).length > 0);
+      const firstEmoji = latestWithReaction?.reactions ? Object.keys(latestWithReaction.reactions)[0] : null;
+      if (firstEmoji) triggerFloatingEmoji(firstEmoji);
+    }
+    setLastSeenReactionSig(latestSig);
+  }, [partyRoom, partyMessages, lastSeenReactionSig, triggerFloatingEmoji]);
+
+  // Sincronização em tempo real do Watch Party (com compensação de drift e proteção contra loop)
+  useEffect(() => {
+    if (!partyRoom || !partyRoom.active) return;
+    if (partyRoom.metaId !== meta.id) return;
+    if (partyRoom.stateUpdatedAtMs <= lastRemoteStateAtRef.current) return;
+    lastRemoteStateAtRef.current = partyRoom.stateUpdatedAtMs;
+
+    const v = videoRef.current;
+    const elapsedSec =
+      partyRoom.playbackStatus === 'playing'
+        ? Math.max(0, (Date.now() - partyRoom.stateUpdatedAtMs) / 1000) * (partyRoom.playbackRate || 1)
+        : 0;
+    const targetSec = Math.max(0, Math.min(durationRef.current || 86400, partyRoom.positionSeconds + elapsedSec));
+
+    isRemotePartyUpdateRef.current = true;
+    try {
+      if (v) {
+        if (Math.abs(v.currentTime - targetSec) > 1.8) {
+          v.currentTime = targetSec;
+          setCurrentTime(targetSec);
+          currentTimeRef.current = targetSec;
+        }
+        if (partyRoom.playbackRate && Math.abs(v.playbackRate - partyRoom.playbackRate) > 0.05) {
+          v.playbackRate = partyRoom.playbackRate;
+          setSpeed(partyRoom.playbackRate);
+        }
+        if (partyRoom.playbackStatus === 'playing' && v.paused) {
+          v.play().catch(() => {});
+          setPlaying(true);
+        } else if (partyRoom.playbackStatus === 'paused' && !v.paused) {
+          v.pause();
+          setPlaying(false);
+        }
+      }
+    } finally {
+      window.setTimeout(() => {
+        isRemotePartyUpdateRef.current = false;
+      }, 300);
+    }
+  }, [
+    partyRoom?.roomCode,
+    partyRoom?.active,
+    partyRoom?.metaId,
+    partyRoom?.playbackStatus,
+    partyRoom?.positionSeconds,
+    partyRoom?.playbackRate,
+    partyRoom?.stateUpdatedAtMs,
+    meta.id,
+  ]);
+
+  const commitProgress = useCallback((immediate = false, overridePos?: number) => {
+    if (!hasPlayedRef.current || streamErrorRef.current) return;
+    const dur = durationRef.current;
+    if (!dur || dur < 5) return;
+    const pos = overridePos !== undefined ? overridePos : currentTimeRef.current;
+    if (pos <= 0 && overridePos === undefined) return;
+    onProgressRef.current(pos, dur, currentStreamRef.current, immediate);
+  }, []);
+
+  // Monitora orientação da janela
+  useEffect(() => {
+    const checkOrientation = () => {
+      setIsLandscape(window.innerWidth > window.innerHeight);
+    };
+    checkOrientation();
+    window.addEventListener('resize', checkOrientation);
+    window.addEventListener('orientationchange', checkOrientation);
+    return () => {
+      window.removeEventListener('resize', checkOrientation);
+      window.removeEventListener('orientationchange', checkOrientation);
+    };
+  }, []);
+
+  // Abre automaticamente na horizontal ao iniciar o player
+  useEffect(() => {
+    const lockLandscape = async () => {
+      try {
+        if (!document.fullscreenElement && containerRef.current?.requestFullscreen) {
+          await containerRef.current.requestFullscreen().catch(() => {});
+        }
+        const orientation = screen.orientation as unknown as {
+          lock?: (mode: string) => Promise<void>;
+          unlock?: () => void;
+        } | undefined;
+        if (orientation?.lock) {
+          await orientation.lock('landscape').catch(() => {});
+        }
+      } catch {
+        // Fallback automático via CSS rotacionado
+      }
+    };
+    void lockLandscape();
+
+    return () => {
+      lastWatchTickMsRef.current = null;
+      flushWatchTime(true);
+      if (tapTimeoutRef.current) window.clearTimeout(tapTimeoutRef.current);
+      if (controlsTimeoutRef.current) window.clearTimeout(controlsTimeoutRef.current);
+      try {
+        const orientation = screen.orientation as unknown as { unlock?: () => void } | undefined;
+        orientation?.unlock?.();
+        if (document.fullscreenElement) {
+          void document.exitFullscreen().catch(() => {});
+        }
+      } catch {
+        // ignora erro ao liberar tela cheia
+      }
+    };
+  }, [flushWatchTime]);
+
+  // Busca fontes reais dos addons se houver poucas fontes ou placeholder
+  const refreshStreams = useCallback(
+    async (force = false) => {
+      if (!force && allStreams.length > 1 && !isPlaceholderStream(currentStream)) return;
+      setLoadingStreams(true);
+      try {
+        const resolved = await resolveStreamsForAnime(addons, meta, episode);
+        if (resolved.length > 0) {
+          setAllStreams(resolved);
+          if (isPlaceholderStream(currentStreamRef.current) && resolved[0]) {
+            setCurrentStream(resolved[0]);
+            setStreamError(null);
+          }
+        } else if (isPlaceholderStream(currentStreamRef.current)) {
+          setBuffering(false);
+          setStreamError(
+            'Nenhuma transmissão direta foi retornada pelos addons para este título/episódio. Tente outro episódio ou verifique seus addons.',
+          );
+        }
+      } catch {
+        if (isPlaceholderStream(currentStreamRef.current)) {
+          setBuffering(false);
+          setStreamError('Não foi possível consultar os addons de streaming no momento.');
+        }
+      } finally {
+        setLoadingStreams(false);
+      }
+    },
+    [addons, meta, episode, allStreams.length, currentStream],
+  );
+
+  useEffect(() => {
+    void refreshStreams(false);
+  }, [refreshStreams]);
+
+  // Busca legendas reais dos addons + OpenSubtitles para o título/episódio atual
+  const refreshSubtitles = useCallback(async () => {
+    setLoadingSubtitles(true);
+    setSubtitleError(null);
+    try {
+      const tracks = await resolveSubtitlesForAnime(addons, meta, episode);
+      setAddonSubtitles(tracks);
+    } catch {
+      // mantém legendas disponíveis
+    } finally {
+      setLoadingSubtitles(false);
+    }
+  }, [addons, meta, episode]);
+
+  useEffect(() => {
+    userTouchedSubRef.current = false;
+    setSelectedSubId('off');
+    setActiveCues([]);
+    setNativeCueText(null);
+    setSubtitleOffsetSec(0);
+    void refreshSubtitles();
+  }, [refreshSubtitles]);
+
+  // Seleciona automaticamente legenda PT se preferida e o stream não for apenas dublado
+  const activateSubtitleTrack = useCallback(
+    async (trackId: string, overrideTracks?: SubtitleTrack[]) => {
+      setSubtitleError(null);
+      setSelectedSubId(trackId);
+
+      // Limpa faixas nativas/HLS antes de aplicar nova seleção
+      if (hlsRef.current) {
+        hlsRef.current.subtitleTrack = -1;
+      }
+      const v = videoRef.current;
+      if (v) {
+        for (let i = 0; i < v.textTracks.length; i++) {
+          v.textTracks[i].mode = 'disabled';
+        }
+      }
+      setNativeCueText(null);
+
+      if (trackId === 'off') {
+        setActiveCues([]);
+        return;
+      }
+
+      if (trackId.startsWith('embedded:hls:')) {
+        const idx = Number(trackId.replace('embedded:hls:', ''));
+        setActiveCues([]);
+        if (hlsRef.current && Number.isFinite(idx)) {
+          hlsRef.current.subtitleTrack = idx;
+          hlsRef.current.subtitleDisplay = false;
+        }
+        return;
+      }
+
+      if (trackId.startsWith('embedded:native:')) {
+        const idx = Number(trackId.replace('embedded:native:', ''));
+        setActiveCues([]);
+        if (v && Number.isFinite(idx) && v.textTracks[idx]) {
+          v.textTracks[idx].mode = 'hidden';
+        }
+        return;
+      }
+
+      const pool = overrideTracks ?? [...localSubtitles, ...addonSubtitles];
+      const target = pool.find((t) => t.id === trackId);
+      if (!target) return;
+
+      if (target.cues && target.cues.length > 0) {
+        setActiveCues(target.cues);
+        return;
+      }
+
+      if (!target.url) return;
+      setSubtitleLoadingId(trackId);
+      try {
+        const cues = await fetchAndParseSubtitleTrack(target.url);
+        if (cues.length === 0) {
+          setSubtitleError('Arquivo de legenda vazio ou em formato não suportado.');
+          setActiveCues([]);
+          return;
+        }
+        setAddonSubtitles((prev) =>
+          prev.map((t) => (t.id === trackId ? { ...t, cues } : t)),
+        );
+        setActiveCues(cues);
+      } catch {
+        setSubtitleError(
+          'O servidor desta legenda bloqueou o download direto. Escolha outra faixa ou carregue um arquivo .srt / .vtt.',
+        );
+        setActiveCues([]);
+      } finally {
+        setSubtitleLoadingId(null);
+      }
+    },
+    [addonSubtitles, localSubtitles],
+  );
+
+  useEffect(() => {
+    if (userTouchedSubRef.current) return;
+    if (selectedSubId !== 'off') return;
+    if (addonSubtitles.length === 0) return;
+
+    const streamDesc = `${currentStream.title} ${currentStream.subtitle}`.toLowerCase();
+    const isDubOnly = streamDesc.includes('dublado') && !streamDesc.includes('dual');
+    if (isDubOnly) return;
+
+    const pref = (playerSettings.preferredSubtitleLang || 'pt').toLowerCase();
+    const match =
+      addonSubtitles.find((t) =>
+        pref.startsWith('pt') ? isPortugueseSubLang(t.lang) : t.lang.toLowerCase().startsWith(pref),
+      ) ?? null;
+
+    if (match) {
+      userTouchedSubRef.current = true;
+      void activateSubtitleTrack(match.id, addonSubtitles);
+    }
+  }, [
+    addonSubtitles,
+    selectedSubId,
+    currentStream.title,
+    currentStream.subtitle,
+    playerSettings.preferredSubtitleLang,
+    activateSubtitleTrack,
+  ]);
+
+  // Coleta faixas de legenda embutidas do elemento <video> (quando existirem)
+  const syncNativeTextTracks = useCallback(() => {
+    const v = videoRef.current;
+    if (!v) return;
+    const list: EmbeddedTrackOption[] = [];
+    for (let i = 0; i < v.textTracks.length; i++) {
+      const tt = v.textTracks[i];
+      if (tt.kind === 'metadata' || tt.kind === 'chapters') continue;
+      list.push({
+        id: `embedded:native:${i}`,
+        label: tt.label || (tt.language ? `Embutida (${tt.language.toUpperCase()})` : `Faixa ${i + 1}`),
+        lang: tt.language || 'und',
+        kind: 'native',
+        index: i,
+      });
+    }
+    setEmbeddedSubTracks((prev) => {
+      const hlsOnly = prev.filter((p) => p.kind === 'hls');
+      return [...hlsOnly, ...list];
+    });
+  }, []);
+
+  // Observa cues ativas de faixas embutidas (native/HLS) quando selecionadas
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v || !selectedSubId.startsWith('embedded:')) {
+      setNativeCueText(null);
+      return;
+    }
+
+    const readActive = () => {
+      const texts: string[] = [];
+      for (let i = 0; i < v.textTracks.length; i++) {
+        const tt = v.textTracks[i];
+        if (tt.mode === 'disabled') continue;
+        const cues = tt.activeCues;
+        if (!cues) continue;
+        for (let j = 0; j < cues.length; j++) {
+          const cue = cues[j] as unknown as { text?: string };
+          if (cue?.text) {
+            texts.push(cue.text.replace(/<[^>]*>/g, '').trim());
+          }
+        }
+      }
+      setNativeCueText(texts.length > 0 ? texts.join('\n') : null);
+    };
+
+    for (let i = 0; i < v.textTracks.length; i++) {
+      v.textTracks[i].addEventListener('cuechange', readActive);
+    }
+    const pollId = window.setInterval(readActive, 350);
+    return () => {
+      window.clearInterval(pollId);
+      for (let i = 0; i < v.textTracks.length; i++) {
+        v.textTracks[i].removeEventListener('cuechange', readActive);
+      }
+    };
+  }, [selectedSubId, videoReady]);
+
+  // Tenta alternar automaticamente para a próxima transmissão jogável em caso de erro de stream
+  const tryNextAvailableStream = useCallback(
+    (failedUrl?: string): boolean => {
+      if (failedUrl) failedUrlsRef.current.add(failedUrl);
+      const next = allStreams.find(
+        (st) => st.url && st.isDirectPlayable && !failedUrlsRef.current.has(st.url),
+      );
+      if (!next) return false;
+      setStreamError(null);
+      setBuffering(true);
+      setVideoReady(false);
+      setCurrentStream(next);
+      return true;
+    },
+    [allStreams],
+  );
+
+  // Motor real de vídeo (HTML5 direto + HLS.js para .m3u8)
+  const attachStreamToVideo = useCallback(
+    (url: string, forceHls = false) => {
+      const video = videoRef.current;
+      if (!video || !url) return;
+
+      if (hlsRef.current) {
+        hlsRef.current.destroy();
+        hlsRef.current = null;
+      }
+
+      setHlsAudioTracks([]);
+      setActiveHlsAudioIdx(-1);
+      setEmbeddedSubTracks([]);
+      setVideoReady(false);
+      setBuffering(true);
+      setStreamError(null);
+      initialSeekAppliedRef.current = false;
+
+      const useHls = (forceHls || isHlsUrl(url)) && Hls.isSupported();
+
+      if (useHls) {
+        hlsTriedFallbackRef.current.add(url);
+        const startPos = Math.max(0, currentTimeRef.current || initialPositionSeconds || 0);
+        const hls = new Hls({
+          enableWorker: true,
+          lowLatencyMode: false,
+          startPosition: startPos > 2 ? startPos : -1,
+        });
+        hlsRef.current = hls;
+
+        let recoveredMedia = false;
+        hls.on(Hls.Events.MANIFEST_PARSED, () => {
+          setHlsAudioTracks(
+            hls.audioTracks.map((tr, index) => ({
+              index,
+              name: tr.name || tr.lang?.toUpperCase() || `Áudio ${index + 1}`,
+              lang: tr.lang,
+            })),
+          );
+          setActiveHlsAudioIdx(hls.audioTrack);
+
+          setEmbeddedSubTracks(
+            hls.subtitleTracks.map((tr, index) => ({
+              id: `embedded:hls:${index}`,
+              label: tr.name || tr.lang?.toUpperCase() || `Embutida ${index + 1}`,
+              lang: tr.lang || 'und',
+              kind: 'hls',
+              index,
+            })),
+          );
+          hls.subtitleTrack = -1;
+          video.playbackRate = speed;
+          video.play().catch(() => {});
+        });
+
+        hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, (_evt, data) => {
+          setActiveHlsAudioIdx(data.id);
+        });
+
+        hls.on(Hls.Events.ERROR, (_evt, data) => {
+          if (!data.fatal) return;
+          if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !recoveredMedia) {
+            recoveredMedia = true;
+            hls.recoverMediaError();
+            return;
+          }
+          hls.destroy();
+          hlsRef.current = null;
+          if (!tryNextAvailableStream(url)) {
+            setBuffering(false);
+            setStreamError(
+              'Esta transmissão HLS não pôde ser carregada. Escolha outra qualidade ou fonte em Fontes.',
+            );
+          }
+        });
+
+        hls.loadSource(url);
+        hls.attachMedia(video);
+      } else {
+        video.src = url;
+        video.load();
+        video.play().catch(() => {});
+      }
+    },
+    [initialPositionSeconds, speed, tryNextAvailableStream],
+  );
+
+  useEffect(() => {
+    if (!currentStream.url) {
+      setBuffering(loadingStreams);
+      return;
+    }
+    attachStreamToVideo(currentStream.url, false);
+    return () => {
+      if (hlsRef.current) {
+        hlsRef.current.destroy();
+        hlsRef.current = null;
+      }
+    };
+  }, [currentStream.url, attachStreamToVideo, loadingStreams]);
+
+  // Atualiza relógio de término a cada 20s
+  useEffect(() => {
+    const id = window.setInterval(() => setNowTick((n) => n + 1), 20000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  // Sincroniza velocidade e volume no vídeo
+  useEffect(() => {
+    if (videoRef.current) videoRef.current.playbackRate = speed;
+  }, [speed]);
+
+  useEffect(() => {
+    if (videoRef.current) {
+      videoRef.current.volume = volume;
+      videoRef.current.muted = muted;
+    }
+  }, [volume, muted]);
+
+  // Salva progresso periodicamente com intervalo estável
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      commitProgress(false);
+    }, 8000);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        commitProgress(true);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [commitProgress]);
+
+  // Auto-oculta HUD após 3.5s
+  const resetControlsTimer = useCallback(() => {
+    setShowControls(true);
+    if (controlsTimeoutRef.current) window.clearTimeout(controlsTimeoutRef.current);
+    if (playing && !sheet && !screenLocked) {
+      controlsTimeoutRef.current = window.setTimeout(() => {
+        setShowControls(false);
+      }, 3500);
+    }
+  }, [playing, sheet, screenLocked]);
+
+  useEffect(() => {
+    if (showControls) {
+      if (controlsTimeoutRef.current) window.clearTimeout(controlsTimeoutRef.current);
+      if (playing && !sheet && !screenLocked) {
+        controlsTimeoutRef.current = window.setTimeout(() => {
+          setShowControls(false);
+        }, 3500);
+      }
+    }
+  }, [showControls, playing, sheet, screenLocked]);
+
+  const displayedTime = seekingTime ?? currentTime;
+  const endsInfo = useMemo(() => {
+    void nowTick;
+    return calcEndsAt(displayedTime, duration, speed);
+  }, [displayedTime, duration, speed, nowTick]);
+
+  const handleTogglePlay = useCallback(() => {
+    const v = videoRef.current;
+    let nextPlaying = !playing;
+    if (v) {
+      if (v.paused) {
+        v.play().catch(() => {});
+        setPlaying(true);
+        nextPlaying = true;
+      } else {
+        v.pause();
+        setPlaying(false);
+        nextPlaying = false;
+      }
+    } else {
+      setPlaying(nextPlaying);
+    }
+    if (partyRoom && partyCanControl && !isRemotePartyUpdateRef.current && onPartySyncPlayback) {
+      lastRemoteStateAtRef.current = Date.now();
+      onPartySyncPlayback({
+        playbackStatus: nextPlaying ? 'playing' : 'paused',
+        positionSeconds: currentTimeRef.current,
+        playbackRate: speed,
+      });
+    }
+    resetControlsTimer();
+  }, [playing, partyRoom, partyCanControl, onPartySyncPlayback, speed, resetControlsTimer]);
+
+  const handleToggleMute = useCallback(() => {
+    setMuted((prev) => {
+      const next = !prev;
+      if (videoRef.current) videoRef.current.muted = next;
+      return next;
+    });
+    resetControlsTimer();
+  }, [resetControlsTimer]);
+
+  const handleSeek = useCallback(
+    (nextSec: number) => {
+      lastWatchTickMsRef.current = null;
+      const clamped = Math.max(0, Math.min(duration, nextSec));
+      setCurrentTime(clamped);
+      currentTimeRef.current = clamped;
+      if (videoRef.current) {
+        videoRef.current.currentTime = clamped;
+        if (videoReady) hasPlayedRef.current = true;
+      }
+      if (partyRoom && partyCanControl && !isRemotePartyUpdateRef.current && onPartySyncPlayback) {
+        lastRemoteStateAtRef.current = Date.now();
+        onPartySyncPlayback({
+          playbackStatus: playing ? 'playing' : 'paused',
+          positionSeconds: clamped,
+          playbackRate: speed,
+        });
+      }
+      resetControlsTimer();
+    },
+    [duration, resetControlsTimer, videoReady, partyRoom, partyCanControl, onPartySyncPlayback, playing, speed],
+  );
+
+  const handleSkipForward = useCallback(
+    (deltaSec: number, label = `+${deltaSec}s`) => {
+      handleSeek(currentTimeRef.current + deltaSec);
+      setRippleAnim({ side: 'right', label });
+      window.setTimeout(() => setRippleAnim(null), 700);
+    },
+    [handleSeek],
+  );
+
+  const handleSkipBackward = useCallback(
+    (deltaSec: number, label = `-${deltaSec}s`) => {
+      handleSeek(currentTimeRef.current - deltaSec);
+      setRippleAnim({ side: 'left', label });
+      window.setTimeout(() => setRippleAnim(null), 700);
+    },
+    [handleSeek],
+  );
+
+  const handleSkipSegment = useCallback(
+    (seg: SkipSegment, isAuto = false) => {
+      autoSkippedTypesRef.current.add(seg.type);
+      const canControl = !partyRoom || partyCanControl;
+      if (
+        seg.type === 'ed' &&
+        !isAuto &&
+        seg.endTime >= durationRef.current - 8 &&
+        episode &&
+        meta.videos &&
+        canControl
+      ) {
+        const nextIndex = meta.videos.findIndex((v) => v.id === episode.id) + 1;
+        const nextEp = meta.videos[nextIndex];
+        if (nextEp) {
+          flushWatchTime(true);
+          commitProgress(true, durationRef.current);
+          onNextEpisode(nextEp);
+          return;
+        }
+      }
+
+      const targetSec = Math.min(Math.max(0, durationRef.current - 1), seg.endTime);
+      handleSeek(targetSec);
+      const label =
+        seg.type === 'op'
+          ? isAuto
+            ? 'Abertura pulada automaticamente'
+            : 'Abertura pulada'
+          : seg.type === 'recap'
+            ? 'Recap pulado'
+            : 'Encerramento pulado';
+      setRippleAnim({ side: 'right', label });
+      window.setTimeout(() => setRippleAnim(null), 1100);
+    },
+    [handleSeek, partyRoom, partyCanControl, episode, meta.videos, flushWatchTime, commitProgress, onNextEpisode],
+  );
+
+  const activeSkipSegment = useMemo(
+    () => getActiveSkipSegment(skipSegments, displayedTime),
+    [skipSegments, displayedTime],
+  );
+
+  const handleSpeedChange = (nextSpeed: number) => {
+    setSpeed(nextSpeed);
+    onUpdatePlayerSettings({ playbackSpeed: nextSpeed });
+    if (partyRoom && partyCanControl && !isRemotePartyUpdateRef.current && onPartySyncPlayback) {
+      lastRemoteStateAtRef.current = Date.now();
+      onPartySyncPlayback({
+        playbackStatus: playing ? 'playing' : 'paused',
+        positionSeconds: currentTimeRef.current,
+        playbackRate: nextSpeed,
+      });
+    }
+    resetControlsTimer();
+  };
+
+  const handleCycleFitMode = () => {
+    setFitMode((prev) => (prev === 'contain' ? 'cover' : prev === 'cover' ? 'zoom' : 'contain'));
+    resetControlsTimer();
+  };
+
+  const handleClose = useCallback(() => {
+    try {
+      const orientation = screen.orientation as unknown as { unlock?: () => void } | undefined;
+      orientation?.unlock?.();
+      if (document.fullscreenElement) {
+        void document.exitFullscreen().catch(() => {});
+      }
+    } catch {
+      // ignora erro ao liberar tela cheia
+    }
+    lastWatchTickMsRef.current = null;
+    flushWatchTime(true);
+    commitProgress(true);
+    onClose();
+  }, [commitProgress, flushWatchTime, onClose]);
+
+  // Atalhos de teclado no desktop
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+
+      if (e.key === ' ' || e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        handleTogglePlay();
+      } else if (e.key === 'ArrowLeft' || e.key.toLowerCase() === 'j') {
+        e.preventDefault();
+        handleSkipBackward(10);
+      } else if (e.key === 'ArrowRight' || e.key.toLowerCase() === 'l') {
+        e.preventDefault();
+        handleSkipForward(10);
+      } else if (e.key.toLowerCase() === 'm') {
+        e.preventDefault();
+        handleToggleMute();
+      } else if (e.key.toLowerCase() === 'c') {
+        e.preventDefault();
+        setSheet((prev) => (prev === 'subtitles' ? null : 'subtitles'));
+      } else if (e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        if (document.fullscreenElement) {
+          void document.exitFullscreen().catch(() => {});
+        } else {
+          void containerRef.current?.requestFullscreen?.().catch(() => {});
+        }
+      } else if (e.key === 'Escape') {
+        if (sheet) setSheet(null);
+        else handleClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleTogglePlay, handleSkipBackward, handleSkipForward, handleToggleMute, handleClose, sheet]);
+
+  // Toque único alterna HUD; toque duplo na esquerda/direita salta ±10s; centro pausa/reproduz
+  const handleStageTap = (e: React.MouseEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    if (screenLocked) return;
+    if (sheet) {
+      setSheet(null);
+      return;
+    }
+
+    const rect = e.currentTarget.getBoundingClientRect();
+    const relX = isLandscape
+      ? (e.clientX - rect.left) / Math.max(1, rect.width)
+      : (e.clientY - rect.top) / Math.max(1, rect.height);
+    const zone: 'left' | 'center' | 'right' =
+      relX < 0.34 ? 'left' : relX > 0.66 ? 'right' : 'center';
+
+    const now = Date.now();
+    const isDoubleTap =
+      now - lastTapRef.current.time < 260 && lastTapRef.current.zone === zone;
+
+    if (tapTimeoutRef.current) {
+      window.clearTimeout(tapTimeoutRef.current);
+      tapTimeoutRef.current = null;
+    }
+
+    if (isDoubleTap) {
+      lastTapRef.current = { time: 0, zone: 'center' };
+      if (zone === 'left') handleSkipBackward(10, '-10s');
+      else if (zone === 'right') handleSkipForward(10, '+10s');
+      else handleTogglePlay();
+      return;
+    }
+
+    lastTapRef.current = { time: now, zone };
+    tapTimeoutRef.current = window.setTimeout(() => {
+      tapTimeoutRef.current = null;
+      setShowControls((prev) => !prev);
+    }, 220);
+  };
+
+  const handleSwitchStream = (nextStream: StreamItem) => {
+    if (nextStream.url) failedUrlsRef.current.delete(nextStream.url);
+    setStreamError(null);
+    setBuffering(true);
+    setCurrentStream(nextStream);
+    setSheet(null);
+    resetControlsTimer();
+  };
+
+  const handleLocalSubtitleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const buffer = await file.arrayBuffer();
+      let text = new TextDecoder('utf-8', { fatal: false }).decode(buffer);
+      if (text.includes('\uFFFD')) {
+        try {
+          text = new TextDecoder('windows-1252').decode(buffer);
+        } catch {
+          // fallback utf-8
+        }
+      }
+      const cues = parseSubtitleText(text);
+      if (cues.length === 0) {
+        setSubtitleError('Nenhuma legenda válida encontrada no arquivo selecionado.');
+        return;
+      }
+      const id = `local:${Date.now()}`;
+      const track: SubtitleTrack = {
+        id,
+        lang: 'pt',
+        label: `${file.name} (Arquivo local)`,
+        cues,
+      };
+      setLocalSubtitles((prev) => [track, ...prev]);
+      userTouchedSubRef.current = true;
+      await activateSubtitleTrack(id, [track, ...localSubtitles, ...addonSubtitles]);
+    } catch {
+      setSubtitleError('Não foi possível ler o arquivo de legenda.');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const activeSubtitleText = useMemo(() => {
+    if (selectedSubId === 'off') return null;
+    if (selectedSubId.startsWith('embedded:')) return nativeCueText;
+    return getActiveSubtitleText(activeCues, displayedTime, subtitleOffsetSec);
+  }, [selectedSubId, nativeCueText, activeCues, displayedTime, subtitleOffsetSec]);
+
+  const allSubtitleOptions = useMemo(
+    () => [...localSubtitles, ...addonSubtitles],
+    [localSubtitles, addonSubtitles],
+  );
+
+  const activeSubBadge = useMemo(() => {
+    if (selectedSubId === 'off') return null;
+    const found =
+      allSubtitleOptions.find((t) => t.id === selectedSubId) ??
+      embeddedSubTracks.find((t) => t.id === selectedSubId);
+    if (!found) return 'ON';
+    const lang = found.lang.toLowerCase();
+    if (isPortugueseSubLang(lang)) return 'PT';
+    return lang.slice(0, 2).toUpperCase();
+  }, [selectedSubId, allSubtitleOptions, embeddedSubTracks]);
+
+  const seasons = useMemo(() => {
+    if (!meta.videos || meta.videos.length === 0) return [];
+    return Array.from(new Set(meta.videos.map((v) => v.season))).sort((a, b) => a - b);
+  }, [meta.videos]);
+
+  useEffect(() => {
+    if (episode?.season) setEpisodeSheetSeason(episode.season);
+  }, [episode?.season]);
+
+  const activeSeasonEpisodes = useMemo(() => {
+    if (!meta.videos) return [];
+    return meta.videos
+      .filter((v) => v.season === episodeSheetSeason)
+      .sort((a, b) => a.episode - b.episode);
+  }, [meta.videos, episodeSheetSeason]);
+
+  const subtitleLabel = episode
+    ? `T${episode.season} E${episode.episode} · ${episode.title}`
+    : meta.type === 'series'
+      ? 'Anime'
+      : 'Filme';
+
+  const playedPct = duration > 0 ? Math.min(100, Math.max(0, (displayedTime / duration) * 100)) : 0;
+  const bufferedPct = duration > 0 ? Math.min(100, Math.max(playedPct, (bufferedEnd / duration) * 100)) : 0;
+  const fitLabel = fitMode === 'contain' ? 'Ajustar' : fitMode === 'cover' ? 'Preencher' : 'Zoom';
+  const subAppearance = playerSettings.subtitles;
+  const effectiveBottomPct =
+    showControls && !screenLocked
+      ? Math.max(subAppearance.bottomOffset, 22)
+      : subAppearance.bottomOffset;
+
+  const isPartyDrawerOpen = sheet === 'party';
+
+  return (
+    <div
+      ref={containerRef}
+      onMouseMove={() => {
+        if (showControls) resetControlsTimer();
+      }}
+      className={`fixed z-[65] bg-black flex flex-row overflow-hidden select-none touch-manipulation ${
+        isLandscape
+          ? 'inset-0 w-full h-full'
+          : 'top-0 left-full w-[100dvh] h-[100dvw] rotate-90 origin-top-left'
+      }`}
+    >
+      <div className="relative flex-1 min-w-0 h-full flex flex-col justify-between overflow-hidden">
+      <input
+        ref={localSubInputRef}
+        type="file"
+        accept=".srt,.vtt,text/vtt,application/x-subrip"
+        onChange={handleLocalSubtitleUpload}
+        className="hidden"
+      />
+
+      {/* Vídeo HTML5 / HLS real conectado diretamente ao stream do addon */}
+      {currentStream.url ? (
+        <video
+          ref={videoRef}
+          autoPlay
+          playsInline
+          muted={muted}
+          onLoadedMetadata={(e) => {
+            const v = e.currentTarget;
+            if (v.duration && Number.isFinite(v.duration)) {
+              setDuration(v.duration);
+              if (!initialSeekAppliedRef.current) {
+                initialSeekAppliedRef.current = true;
+                const startAt = Math.min(initialPositionSeconds || 0, Math.max(0, v.duration - 5));
+                if (startAt > 0 && Math.abs(v.currentTime - startAt) > 2) {
+                  v.currentTime = startAt;
+                  setCurrentTime(startAt);
+                }
+              }
+            }
+            v.playbackRate = speed;
+            v.volume = volume;
+            syncNativeTextTracks();
+            setVideoReady(true);
+            setBuffering(false);
+            setPlaying(!v.paused);
+            setStreamError(null);
+          }}
+          onProgress={(e) => {
+            const v = e.currentTarget;
+            if (v.buffered && v.buffered.length > 0) {
+              setBufferedEnd(v.buffered.end(v.buffered.length - 1));
+            }
+          }}
+          onWaiting={() => {
+            lastWatchTickMsRef.current = null;
+            setBuffering(true);
+          }}
+          onSeeking={() => {
+            lastWatchTickMsRef.current = null;
+          }}
+          onPlaying={() => {
+            hasPlayedRef.current = true;
+            lastWatchTickMsRef.current = Date.now();
+            setBuffering(false);
+            setPlaying(true);
+          }}
+          onCanPlay={() => setBuffering(false)}
+          onTimeUpdate={(e) => {
+            const v = e.currentTarget;
+            const t = v.currentTime;
+            if (t > 1) hasPlayedRef.current = true;
+            setCurrentTime(t);
+            currentTimeRef.current = t;
+
+            // Auto-skip real de abertura (apenas uma vez por episódio para permitir voltar manualmente)
+            const opSeg = skipSegmentsRef.current?.op;
+            const canAutoControl = !partyRoom || partyCanControl;
+            if (
+              playerSettings.autoSkipIntro &&
+              canAutoControl &&
+              opSeg &&
+              !autoSkippedTypesRef.current.has('op') &&
+              !v.paused &&
+              !v.seeking &&
+              v.readyState >= 2 &&
+              t >= opSeg.startTime &&
+              t < opSeg.endTime - 2
+            ) {
+              handleSkipSegment(opSeg, true);
+              return;
+            }
+
+            // Conta apenas tempo REAL com o vídeo rodando (nunca seeks/pausas/travamentos)
+            if (!v.paused && !v.seeking && v.readyState >= 2) {
+              const nowMs = Date.now();
+              if (lastWatchTickMsRef.current !== null) {
+                const deltaSec = (nowMs - lastWatchTickMsRef.current) / 1000;
+                if (deltaSec > 0 && deltaSec <= 2.5) {
+                  accumWatchSecRef.current += deltaSec;
+                  if (accumWatchSecRef.current >= 15) {
+                    flushWatchTime(false);
+                  }
+                }
+              }
+              lastWatchTickMsRef.current = nowMs;
+            } else {
+              lastWatchTickMsRef.current = null;
+            }
+          }}
+          onPlay={() => {
+            lastWatchTickMsRef.current = Date.now();
+            setPlaying(true);
+          }}
+          onPause={() => {
+            lastWatchTickMsRef.current = null;
+            flushWatchTime(true);
+            setPlaying(false);
+            commitProgress(true);
+          }}
+          onEnded={() => {
+            lastWatchTickMsRef.current = null;
+            flushWatchTime(true);
+            setPlaying(false);
+            hasPlayedRef.current = true;
+            commitProgress(true, durationRef.current);
+            if (playerSettings.autoPlayNextEpisode && episode && meta.videos) {
+              const nextIndex = meta.videos.findIndex((v) => v.id === episode.id) + 1;
+              const nextEp = meta.videos[nextIndex];
+              if (nextEp) onNextEpisode(nextEp);
+            }
+          }}
+          onError={() => {
+            const failedUrl = currentStream.url;
+            if (
+              failedUrl &&
+              Hls.isSupported() &&
+              !hlsTriedFallbackRef.current.has(failedUrl)
+            ) {
+              attachStreamToVideo(failedUrl, true);
+              return;
+            }
+            if (tryNextAvailableStream(failedUrl)) return;
+            setBuffering(false);
+            setStreamError(
+              'Esta transmissão não pôde ser reproduzida no navegador. Escolha outra fonte em Fontes.',
+            );
+          }}
+          className={`absolute inset-0 w-full h-full bg-black transition-transform duration-200 ${
+            fitMode === 'contain'
+              ? 'object-contain'
+              : fitMode === 'cover'
+                ? 'object-cover'
+                : 'object-cover scale-[1.12]'
+          }`}
+        />
+      ) : (
+        <div
+          className="absolute inset-0 nuvio-grain bg-cover bg-center opacity-30"
+          style={{ backgroundImage: `url(${meta.background || meta.poster || ''})` }}
+        />
+      )}
+
+      {/* Camada de renderização de legendas estilizadas */}
+      {activeSubtitleText && (
+        <div
+          className="absolute inset-x-6 sm:inset-x-16 z-[15] pointer-events-none flex justify-center transition-all duration-200"
+          style={{ bottom: `${effectiveBottomPct}%` }}
+        >
+          <span
+            className="inline-block max-w-3xl px-3.5 py-1.5 rounded-lg text-center whitespace-pre-line leading-snug"
+            style={{
+              fontSize: `${subAppearance.fontSize}px`,
+              color: subAppearance.color,
+              fontWeight: subAppearance.bold ? 700 : 500,
+              backgroundColor: `rgba(0, 0, 0, ${subAppearance.backgroundOpacity})`,
+              textShadow: '0 1px 4px rgba(0, 0, 0, 0.95), 0 0 10px rgba(0, 0, 0, 0.7)',
+            }}
+          >
+            {activeSubtitleText}
+          </span>
+        </div>
+      )}
+
+      {/* Reações flutuantes ao vivo da sala Watch Party */}
+      {floatingBursts.length > 0 && (
+        <div className="pointer-events-none absolute right-6 bottom-24 w-24 h-56 z-[18] overflow-visible">
+          {floatingBursts.map((b) => (
+            <span
+              key={b.id}
+              className="absolute bottom-0 text-[28px] select-none animate-float-reaction"
+              style={{ left: `${b.leftPct}%` }}
+            >
+              {b.emoji}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {/* Camada interativa para toque único (HUD) e duplo toque (-10s / play / +10s) */}
+      <div
+        className="absolute inset-0 z-[5] cursor-pointer"
+        onClick={handleStageTap}
+        aria-hidden="true"
+      />
+
+      {/* Indicador de salto no duplo toque / pulo de trecho */}
+      {rippleAnim && (
+        <div
+          className={`absolute top-1/2 -translate-y-1/2 z-20 pointer-events-none flex items-center justify-center animate-nuvio-fade ${
+            rippleAnim.label.length > 6
+              ? 'inset-x-0 px-4'
+              : rippleAnim.side === 'left'
+                ? 'left-12'
+                : 'right-12'
+          }`}
+        >
+          {rippleAnim.label.length > 6 ? (
+            <div className="px-4 py-2.5 rounded-2xl bg-black/80 border border-white/20 backdrop-blur-md flex items-center gap-2 text-white font-semibold text-[13px] shadow-2xl">
+              <SkipForward className="w-4 h-4 text-[var(--nuvio-accent)] shrink-0" />
+              <span>{rippleAnim.label}</span>
+            </div>
+          ) : (
+            <div className="w-20 h-20 rounded-full bg-black/75 border border-white/20 backdrop-blur-md flex flex-col items-center justify-center text-white font-bold text-sm shadow-2xl">
+              {rippleAnim.side === 'left' ? (
+                <RotateCcw className="w-5 h-5 mb-0.5 text-white/90" />
+              ) : (
+                <RotateCw className="w-5 h-5 mb-0.5 text-white/90" />
+              )}
+              <span>{rippleAnim.label}</span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Indicador de carregamento / buffering */}
+      {buffering && !streamError && (
+        <div className="absolute inset-0 z-10 flex flex-col items-center justify-center pointer-events-none animate-nuvio-fade">
+          <AnimixLoader
+            variant="section"
+            label={videoReady ? undefined : `Carregando ${currentStream.addonName || 'transmissão'}...`}
+            sublabel={videoReady ? undefined : `${currentStream.quality} · ${currentStream.title || meta.name}`}
+          />
+        </div>
+      )}
+
+      {/* Mensagem amigável de erro na fonte */}
+      {streamError && (
+        <div className="absolute inset-0 z-20 bg-black/85 backdrop-blur-md flex items-center justify-center p-6 text-center animate-nuvio-fade">
+          <div className="max-w-md p-6 rounded-3xl nuvio-glass border border-white/15 space-y-4 shadow-2xl">
+            <div className="w-12 h-12 mx-auto rounded-2xl bg-[var(--nuvio-accent-soft)] text-[var(--nuvio-accent)] flex items-center justify-center">
+              <RefreshCw className="w-6 h-6" />
+            </div>
+            <div>
+              <h3 className="font-display text-[16px] font-bold text-white">Falha ao reproduzir transmissão</h3>
+              <p className="text-[12.5px] text-[#A3A3A8] mt-1.5 leading-relaxed">{streamError}</p>
+            </div>
+            <div className="flex flex-wrap gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setSheet('source')}
+                className="flex-1 min-w-[160px] h-11 px-4 rounded-xl text-[13px] font-semibold text-white cursor-pointer whitespace-nowrap"
+                style={{ backgroundColor: 'var(--nuvio-accent)' }}
+              >
+                Escolher fonte ({allStreams.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => void refreshStreams(true)}
+                className="h-11 px-4 rounded-xl bg-white/10 text-[13px] font-medium text-white hover:bg-white/15 cursor-pointer whitespace-nowrap"
+              >
+                Buscar de novo
+              </button>
+              <button
+                type="button"
+                onClick={handleClose}
+                className="h-11 px-4 rounded-xl bg-white/10 text-[13px] font-medium text-white hover:bg-white/15 cursor-pointer whitespace-nowrap"
+              >
+                Voltar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Gradiente contrastante para leitura do HUD */}
+      <div
+        className={`absolute inset-0 pointer-events-none transition-opacity duration-200 ${
+          showControls && !screenLocked ? 'opacity-100' : 'opacity-0'
+        }`}
+        style={{
+          background:
+            'linear-gradient(180deg, rgba(0,0,0,0.86) 0%, rgba(0,0,0,0.12) 38%, rgba(0,0,0,0.92) 100%)',
+        }}
+      />
+
+      {/* Botão de desbloqueio quando a tela está travada */}
+      {screenLocked && (
+        <div className="absolute top-4 left-5 z-30 animate-nuvio-fade">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setScreenLocked(false);
+              setShowControls(true);
+            }}
+            className="min-h-[40px] px-4 rounded-full bg-black/80 border border-white/20 text-white text-[12px] font-medium flex items-center gap-2 shadow-2xl backdrop-blur-md cursor-pointer hover:bg-black"
+          >
+            <Unlock className="w-4 h-4 text-[var(--nuvio-accent)]" />
+            <span>Desbloquear tela</span>
+          </button>
+        </div>
+      )}
+
+      {/* Topo do Player */}
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className={`relative z-20 flex items-center justify-between gap-2.5 px-4 sm:px-8 pt-3 sm:pt-5 transition-all duration-200 ${
+          showControls && !screenLocked
+            ? 'opacity-100 translate-y-0'
+            : 'opacity-0 -translate-y-4 pointer-events-none'
+        }`}
+      >
+        <button
+          type="button"
+          onClick={handleClose}
+          className="min-w-[44px] min-h-[44px] rounded-full glass-chip text-white flex items-center justify-center hover:bg-white/15 transition cursor-pointer shrink-0"
+          aria-label="Fechar player"
+        >
+          <ChevronLeft className="w-5 h-5" />
+        </button>
+
+        <div className="text-center min-w-0 px-2 flex-1 max-w-xl">
+          <div className="text-[14px] sm:text-[16px] font-semibold text-white truncate">
+            {meta.name}
+          </div>
+          <div className="text-[11px] sm:text-[12px] text-white/75 truncate inline-flex items-center justify-center gap-1.5 max-w-full">
+            <AgeRatingBadge rating={resolveAnimeAgeRating(meta)} size="xs" />
+            <span className="truncate">
+              {subtitleLabel} · <strong className="text-white font-medium">{currentStream.quality}</strong>
+              {currentStream.addonName ? ` (${currentStream.addonName})` : ''}
+            </span>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={handleCycleFitMode}
+            className="min-h-[40px] px-3 rounded-full glass-chip text-[11.5px] font-medium text-white inline-flex items-center gap-1.5 hover:bg-white/15 transition cursor-pointer whitespace-nowrap shrink-0"
+            title="Proporção da tela"
+          >
+            <Maximize2 className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">{fitLabel}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setScreenLocked(true);
+              setShowControls(false);
+            }}
+            className="min-w-[40px] min-h-[40px] px-3 rounded-full glass-chip text-[11.5px] font-medium text-white inline-flex items-center justify-center gap-1.5 hover:bg-white/15 transition cursor-pointer whitespace-nowrap shrink-0"
+            title="Travar tela"
+          >
+            <Lock className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Travar</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSheet(isPartyDrawerOpen ? null : 'party')}
+            className={`min-h-[40px] px-3 rounded-full glass-chip text-[11.5px] font-medium text-white inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
+              isPartyDrawerOpen
+                ? 'bg-white/22 border-white/40'
+                : 'hover:bg-white/15'
+            }`}
+            aria-label="Sessão em grupo"
+            title="Sessão em grupo"
+          >
+            <Users className={`w-3.5 h-3.5 ${partyRoom?.active ? 'text-[#22c55e]' : 'text-white/85'}`} />
+            {!isPartyDrawerOpen && (
+              <span>{partyRoom?.active ? `Sala · ${partyParticipants.length}` : 'Sala'}</span>
+            )}
+          </button>
+        </div>
+      </div>
+
+      {/* Controles centrais */}
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className={`relative z-20 flex flex-col items-center gap-2.5 sm:gap-4 my-auto transition-all duration-200 ${
+          showControls && !screenLocked ? 'opacity-100 scale-100' : 'opacity-0 scale-95 pointer-events-none'
+        }`}
+      >
+        <div className="flex items-center justify-center gap-7 sm:gap-12">
+          <button
+            type="button"
+            onClick={() => handleSkipBackward(10)}
+            className="w-12 h-12 sm:w-14 sm:h-14 rounded-full glass-chip text-white text-[12.5px] sm:text-[13px] font-semibold font-mono-num hover:bg-white/20 transition cursor-pointer flex items-center justify-center"
+            title="Voltar 10 segundos"
+          >
+            -10
+          </button>
+
+          <button
+            type="button"
+            onClick={handleTogglePlay}
+            className="w-14 h-14 sm:w-20 sm:h-20 rounded-full bg-white text-[#090909] flex items-center justify-center shadow-2xl hover:scale-105 active:scale-95 transition cursor-pointer"
+            aria-label={playing ? 'Pausar' : 'Reproduzir'}
+          >
+            {playing ? (
+              <Pause className="w-7 h-7 sm:w-9 sm:h-9 fill-current" />
+            ) : (
+              <Play className="w-7 h-7 sm:w-9 sm:h-9 fill-current ml-0.5" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleSkipForward(10)}
+            className="w-12 h-12 sm:w-14 sm:h-14 rounded-full glass-chip text-white text-[12.5px] sm:text-[13px] font-semibold font-mono-num hover:bg-white/20 transition cursor-pointer flex items-center justify-center"
+            title="Avançar 10 segundos"
+          >
+            +10
+          </button>
+        </div>
+
+        {!activeSkipSegment && skipSegments?.op && currentTime < skipSegments.op.endTime - 2 && (
+          <button
+            type="button"
+            onClick={() => handleSkipSegment(skipSegments.op!, false)}
+            className="min-h-[36px] px-4 py-1.5 rounded-full bg-white/95 text-[#090909] text-[11.5px] font-semibold shadow-xl hover:bg-white transition cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
+          >
+            <SkipForward className="w-3.5 h-3.5" />
+            <span>Pular abertura ({formatSkipTime(skipSegments.op.endTime)})</span>
+          </button>
+        )}
+        {!activeSkipSegment && !skipSegments?.op && (
+          <button
+            type="button"
+            onClick={() => handleSkipForward(85, 'Avançado +85s')}
+            className="min-h-[36px] px-4 py-1.5 rounded-full bg-white/90 text-[#090909] text-[11.5px] font-semibold shadow-xl hover:bg-white transition cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
+            title="Sem marcação AniSkip para este episódio — avança 85s"
+          >
+            <SkipForward className="w-3.5 h-3.5" />
+            <span>Avançar abertura (+85s)</span>
+          </button>
+        )}
+      </div>
+
+      {/* Botão flutuante inteligente (estilo Nuvio/Crunchyroll) — visível mesmo com o HUD oculto */}
+      {activeSkipSegment && !screenLocked && !streamError && !sheet && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className={`absolute right-4 sm:right-8 z-[24] animate-nuvio-fade transition-all duration-200 ${
+            showControls ? 'bottom-36 sm:bottom-40' : 'bottom-6 sm:bottom-10'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => handleSkipSegment(activeSkipSegment, false)}
+            className="min-h-[42px] px-4 py-2 rounded-full bg-white/95 text-[#090909] border border-white/40 text-[12.5px] sm:text-[13px] font-semibold shadow-2xl hover:bg-white active:scale-95 transition cursor-pointer inline-flex items-center gap-2 whitespace-nowrap"
+          >
+            <SkipForward className="w-4 h-4 shrink-0" />
+            <span>
+              {activeSkipSegment.type === 'op'
+                ? 'Pular abertura'
+                : activeSkipSegment.type === 'recap'
+                  ? 'Pular recap'
+                  : 'Pular encerramento'}
+            </span>
+            <span className="text-[11px] font-mono-num text-[#52525B]">
+              {formatSkipTime(activeSkipSegment.endTime)}
+            </span>
+          </button>
+        </div>
+      )}
+
+      {/* Base: Timeline com buffer + Termina às + Dock de ações (Legendas, Áudio, Fontes, Episódios, Próximo) */}
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className={`relative z-20 max-w-5xl w-full mx-auto px-4 sm:px-8 pb-3 sm:pb-6 transition-all duration-200 ${
+          showControls && !screenLocked
+            ? 'opacity-100 translate-y-0'
+            : 'opacity-0 translate-y-4 pointer-events-none'
+        }`}
+      >
+        <div className="flex items-center justify-between text-[11px] sm:text-[12.5px] font-mono-num text-white/90 mb-1.5 gap-2">
+          <span>{endsInfo.elapsedLabel}</span>
+
+          {playerSettings.endsAtEnabled ? (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 sm:px-3 sm:py-1 rounded-full bg-black/75 border border-white/15 font-sans text-[10.5px] sm:text-[12px] font-medium text-white shadow-lg">
+              <Clock className="w-3 h-3 sm:w-3.5 sm:h-3.5" style={{ color: 'var(--nuvio-accent)' }} />
+              <span>
+                Termina às <strong className="font-semibold font-mono-num">{endsInfo.endTime}</strong>
+                {playing ? '' : ' · pausado'}
+              </span>
+            </span>
+          ) : (
+            <span />
+          )}
+
+          <span>{endsInfo.totalLabel}</span>
+        </div>
+
+        {/* Barra de progresso com indicador de buffer e scrubbing */}
+        <div className="relative h-6 flex items-center group">
+          <div className="w-full h-1.5 rounded-full bg-white/20 overflow-hidden relative">
+            <div
+              className="absolute inset-y-0 left-0 bg-white/30 transition-all duration-200"
+              style={{ width: `${bufferedPct}%` }}
+            />
+            {duration > 0 &&
+              [skipSegments?.recap, skipSegments?.op, skipSegments?.ed].map((seg) => {
+                if (!seg) return null;
+                const leftPct = Math.max(0, Math.min(100, (seg.startTime / duration) * 100));
+                const widthPct = Math.max(
+                  0.6,
+                  Math.min(100 - leftPct, ((seg.endTime - seg.startTime) / duration) * 100),
+                );
+                return (
+                  <div
+                    key={`${seg.type}-${seg.startTime}`}
+                    className="absolute inset-y-0 bg-white/65 pointer-events-none"
+                    style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                    title={
+                      seg.type === 'op'
+                        ? 'Abertura'
+                        : seg.type === 'recap'
+                          ? 'Recap'
+                          : 'Encerramento'
+                    }
+                  />
+                );
+              })}
+            <div
+              className="absolute inset-y-0 left-0"
+              style={{ width: `${playedPct}%`, backgroundColor: 'var(--nuvio-accent)' }}
+            />
+          </div>
+          <div
+            className="absolute w-3.5 h-3.5 rounded-full bg-white shadow-md pointer-events-none -translate-x-1/2 transition-transform group-hover:scale-125"
+            style={{ left: `${playedPct}%` }}
+          />
+          <input
+            type="range"
+            min={0}
+            max={Math.max(10, duration)}
+            step={1}
+            value={Math.min(duration, displayedTime)}
+            onInput={(e) => setSeekingTime(Number((e.target as HTMLInputElement).value))}
+            onChange={(e) => {
+              const targetVal = Number(e.target.value);
+              setSeekingTime(null);
+              handleSeek(targetVal);
+            }}
+            onMouseUp={() => setSeekingTime(null)}
+            onTouchEnd={() => setSeekingTime(null)}
+            className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+            aria-label="Linha do tempo"
+          />
+        </div>
+
+        <div className="flex items-center justify-between gap-2 mt-1">
+          <div className="flex items-center gap-1.5 overflow-x-auto nuvio-scrollbar-hide">
+            {SPEEDS.map((sp) => {
+              const active = speed === sp;
+              return (
+                <button
+                  key={sp}
+                  type="button"
+                  onClick={() => handleSpeedChange(sp)}
+                  className="px-2.5 py-0.5 sm:py-1 rounded-lg text-[10.5px] sm:text-[11px] font-semibold font-mono-num cursor-pointer transition whitespace-nowrap shrink-0"
+                  style={
+                    active
+                      ? { backgroundColor: 'var(--nuvio-accent)', color: '#FFFFFF' }
+                      : { backgroundColor: 'rgba(255,255,255,0.08)', color: '#D1D1D6' }
+                  }
+                >
+                  {sp}x
+                </button>
+              );
+            })}
+          </div>
+
+          <span className="text-[11px] sm:text-[11.5px] text-white/75 font-mono-num whitespace-nowrap shrink-0">
+            Faltam {endsInfo.remainingMin} min
+          </span>
+        </div>
+
+        {/* Barra de ações principal estilo Nuvio */}
+        <div
+          className={`grid gap-2 mt-2.5 ${
+            episode && meta.videos ? 'grid-cols-5' : 'grid-cols-4'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => setSheet(sheet === 'subtitles' ? null : 'subtitles')}
+            title="Legendas"
+            className={`min-h-[42px] px-2 rounded-xl glass-chip text-[11px] sm:text-[12px] font-medium transition cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
+              selectedSubId !== 'off'
+                ? 'text-white border-[var(--nuvio-accent)]/70 bg-[var(--nuvio-accent-soft)]'
+                : 'text-white hover:bg-white/15'
+            }`}
+          >
+            <Subtitles className="w-3.5 h-3.5 shrink-0" />
+            <span className={isPartyDrawerOpen ? 'hidden lg:inline' : ''}>Legendas</span>
+            {activeSubBadge && !isPartyDrawerOpen && (
+              <span className="text-[10px] font-bold px-1 py-0.2 rounded bg-white/15">
+                {activeSubBadge}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSheet(sheet === 'audio' ? null : 'audio')}
+            title="Áudio"
+            className="min-h-[42px] px-2 rounded-xl glass-chip text-[11px] sm:text-[12px] font-medium text-white hover:bg-white/15 transition cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap"
+          >
+            {muted ? (
+              <VolumeX className="w-3.5 h-3.5 text-[#FF4D5A] shrink-0" />
+            ) : (
+              <Volume2 className="w-3.5 h-3.5 shrink-0" />
+            )}
+            <span className={isPartyDrawerOpen ? 'hidden lg:inline' : ''}>Áudio</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSheet(sheet === 'source' ? null : 'source')}
+            title="Fontes"
+            className="min-h-[42px] px-2 rounded-xl glass-chip text-[11px] sm:text-[12px] font-medium text-white hover:bg-white/15 transition cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+            <span className={isPartyDrawerOpen ? 'hidden lg:inline' : ''}>Fontes</span>
+          </button>
+
+          {episode && meta.videos && (
+            <button
+              type="button"
+              onClick={() => setSheet(sheet === 'episodes' ? null : 'episodes')}
+              title="Episódios"
+              className="min-h-[42px] px-2 rounded-xl glass-chip text-[11px] sm:text-[12px] font-medium text-white hover:bg-white/15 transition cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap"
+            >
+              <ListVideo className="w-3.5 h-3.5 shrink-0" />
+              <span className={isPartyDrawerOpen ? 'hidden lg:inline' : ''}>Episódios</span>
+            </button>
+          )}
+
+          {episode && meta.videos ? (
+            <button
+              type="button"
+              onClick={() => {
+                const nextIndex = meta.videos!.findIndex((v) => v.id === episode.id) + 1;
+                const nextEp = meta.videos![nextIndex];
+                if (nextEp) onNextEpisode(nextEp);
+              }}
+              disabled={meta.videos.findIndex((v) => v.id === episode.id) >= meta.videos.length - 1}
+              title="Próximo episódio"
+              className="min-h-[42px] px-2 rounded-xl glass-chip text-[11px] sm:text-[12px] font-medium text-white hover:bg-white/15 transition cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-40"
+            >
+              <SkipForward className="w-3.5 h-3.5 shrink-0" />
+              <span className={isPartyDrawerOpen ? 'hidden lg:inline' : ''}>Próximo</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={handleCycleFitMode}
+              title={fitLabel}
+              className="min-h-[42px] px-2 rounded-xl glass-chip text-[11px] sm:text-[12px] font-medium text-white hover:bg-white/15 transition cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap"
+            >
+              <Layers className="w-3.5 h-3.5 shrink-0" />
+              <span className={isPartyDrawerOpen ? 'hidden lg:inline' : ''}>{fitLabel}</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Painel inferior (Sheet): Legendas, Áudio & Vídeo, Fontes, Episódios */}
+      {sheet && sheet !== 'party' && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="absolute inset-x-0 bottom-0 z-30 max-w-2xl mx-auto max-h-[82%] flex flex-col rounded-t-3xl bg-[#141416]/96 backdrop-blur-xl border-t border-x border-white/15 p-4 sm:p-6 animate-nuvio-sheet shadow-2xl"
+        >
+          <div className="w-10 h-1 rounded-full bg-white/20 mx-auto mb-3 shrink-0" />
+
+          <div className="flex items-center justify-between mb-3 shrink-0 gap-3">
+            <h3 className="text-[15px] font-semibold text-white truncate">
+              {sheet === 'subtitles'
+                ? 'Legendas e Sincronização'
+                : sheet === 'audio'
+                  ? 'Áudio e Reprodução'
+                  : sheet === 'source'
+                    ? 'Fontes de Transmissão'
+                    : 'Episódios'}
+            </h3>
+            <button
+              type="button"
+              onClick={() => setSheet(null)}
+              className="min-h-[36px] px-2.5 text-[12.5px] text-[#A3A3A8] hover:text-white inline-flex items-center gap-1 cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" />
+              <span>Fechar</span>
+            </button>
+          </div>
+
+          <div className="space-y-3 overflow-y-auto nuvio-scrollbar-hide text-[13px] pb-2">
+            {/* Sheet de Legendas estilo Nuvio */}
+            {sheet === 'subtitles' && (
+              <div className="space-y-3.5">
+                <div className="flex items-center gap-1.5 p-1 rounded-xl bg-white/6 border border-white/8">
+                  <button
+                    type="button"
+                    onClick={() => setSubSheetTab('tracks')}
+                    className={`flex-1 min-h-[36px] rounded-lg text-[12px] font-semibold cursor-pointer transition ${
+                      subSheetTab === 'tracks'
+                        ? 'bg-white text-[#090909]'
+                        : 'text-[#A3A3A8] hover:text-white'
+                    }`}
+                  >
+                    Faixas ({allSubtitleOptions.length + embeddedSubTracks.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSubSheetTab('style')}
+                    className={`flex-1 min-h-[36px] rounded-lg text-[12px] font-semibold cursor-pointer transition ${
+                      subSheetTab === 'style'
+                        ? 'bg-white text-[#090909]'
+                        : 'text-[#A3A3A8] hover:text-white'
+                    }`}
+                  >
+                    Estilo e Atraso
+                  </button>
+                </div>
+
+                {subSheetTab === 'tracks' ? (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11.5px] text-[#A3A3A8]">
+                        {loadingSubtitles
+                          ? 'Buscando legendas nos addons...'
+                          : `${allSubtitleOptions.length + embeddedSubTracks.length} faixas disponíveis`}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => void refreshSubtitles()}
+                          disabled={loadingSubtitles}
+                          className="min-h-[34px] px-3 rounded-lg bg-white/8 hover:bg-white/14 text-[11.5px] text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        >
+                          <RefreshCw className={`w-3.5 h-3.5 ${loadingSubtitles ? 'animate-spin' : ''}`} />
+                          <span>Atualizar</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => localSubInputRef.current?.click()}
+                          className="min-h-[34px] px-3 rounded-lg bg-white/8 hover:bg-white/14 text-[11.5px] text-white inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Upload className="w-3.5 h-3.5" />
+                          <span>Carregar .SRT/.VTT</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {subtitleError && (
+                      <div className="p-3 rounded-xl bg-[#FF4D5A]/15 border border-[#FF4D5A]/35 text-[12px] text-[#FFB4BA]">
+                        {subtitleError}
+                      </div>
+                    )}
+
+                    {/* Desligada */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        userTouchedSubRef.current = true;
+                        void activateSubtitleTrack('off');
+                      }}
+                      className={`w-full min-h-[48px] px-3.5 py-2.5 rounded-2xl flex items-center justify-between text-left cursor-pointer transition ${
+                        selectedSubId === 'off'
+                          ? 'bg-white/15 border border-[var(--nuvio-accent)] text-white'
+                          : 'bg-white/5 border border-white/8 text-[#D1D1D6] hover:border-white/20'
+                      }`}
+                    >
+                      <span className="font-medium">Desligada</span>
+                      {selectedSubId === 'off' && (
+                        <Check className="w-4 h-4 text-[var(--nuvio-accent)] shrink-0" />
+                      )}
+                    </button>
+
+                    {/* Faixas embutidas no stream/HLS */}
+                    {embeddedSubTracks.map((tr) => {
+                      const active = selectedSubId === tr.id;
+                      return (
+                        <button
+                          key={tr.id}
+                          type="button"
+                          onClick={() => {
+                            userTouchedSubRef.current = true;
+                            void activateSubtitleTrack(tr.id);
+                          }}
+                          className={`w-full min-h-[48px] px-3.5 py-2.5 rounded-2xl flex items-center justify-between gap-2 text-left cursor-pointer transition ${
+                            active
+                              ? 'bg-white/15 border border-[var(--nuvio-accent)] text-white'
+                              : 'bg-white/5 border border-white/8 text-[#D1D1D6] hover:border-white/20'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="font-medium text-white truncate">{tr.label}</div>
+                            <div className="text-[11px] text-[#A3A3A8]">Faixa embutida no vídeo</div>
+                          </div>
+                          {active && <Check className="w-4 h-4 text-[var(--nuvio-accent)] shrink-0" />}
+                        </button>
+                      );
+                    })}
+
+                    {/* Faixas de addons e arquivos locais */}
+                    {allSubtitleOptions.map((tr) => {
+                      const active = selectedSubId === tr.id;
+                      const isLoadingThis = subtitleLoadingId === tr.id;
+                      return (
+                        <button
+                          key={tr.id}
+                          type="button"
+                          onClick={() => {
+                            userTouchedSubRef.current = true;
+                            void activateSubtitleTrack(tr.id);
+                          }}
+                          className={`w-full min-h-[50px] px-3.5 py-2.5 rounded-2xl flex items-center justify-between gap-3 text-left cursor-pointer transition ${
+                            active
+                              ? 'bg-white/15 border border-[var(--nuvio-accent)] text-white'
+                              : 'bg-white/5 border border-white/8 text-[#D1D1D6] hover:border-white/20'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="font-medium text-white truncate">{tr.label}</div>
+                            <div className="text-[11px] text-[#A3A3A8] uppercase font-mono-num">
+                              {tr.lang}
+                            </div>
+                          </div>
+                          {isLoadingThis ? (
+                            <span className="text-[11px] text-white/75 shrink-0">Carregando...</span>
+                          ) : active ? (
+                            <Check className="w-4 h-4 text-[var(--nuvio-accent)] shrink-0" />
+                          ) : null}
+                        </button>
+                      );
+                    })}
+
+                    {!loadingSubtitles &&
+                      allSubtitleOptions.length === 0 &&
+                      embeddedSubTracks.length === 0 && (
+                        <div className="p-4 rounded-2xl bg-white/5 border border-white/8 text-center text-[12px] text-[#A3A3A8]">
+                          Nenhuma legenda encontrada pelos addons para este episódio. Você pode carregar um arquivo .SRT ou .VTT acima.
+                        </div>
+                      )}
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    {/* Prévia ao vivo */}
+                    <div className="rounded-2xl bg-black/80 border border-white/10 h-20 flex items-center justify-center px-4">
+                      <span
+                        className="px-3 py-1 rounded-lg text-center"
+                        style={{
+                          fontSize: `${subAppearance.fontSize}px`,
+                          color: subAppearance.color,
+                          fontWeight: subAppearance.bold ? 700 : 500,
+                          backgroundColor: `rgba(0,0,0,${subAppearance.backgroundOpacity})`,
+                        }}
+                      >
+                        Exemplo de legenda sincronizada em Português.
+                      </span>
+                    </div>
+
+                    {/* Sincronização / Delay */}
+                    <div className="p-3.5 rounded-2xl bg-white/5 border border-white/8 space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[12.5px] font-medium text-white">Sincronização (atraso)</span>
+                        <span className="text-[12px] font-mono-num text-white/90">
+                          {subtitleOffsetSec > 0 ? `+${subtitleOffsetSec.toFixed(1)}s` : `${subtitleOffsetSec.toFixed(1)}s`}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-5 gap-1.5">
+                        {[
+                          { label: '-1.0s', delta: -1 },
+                          { label: '-0.2s', delta: -0.2 },
+                          { label: '0.0s', delta: 0 },
+                          { label: '+0.2s', delta: 0.2 },
+                          { label: '+1.0s', delta: 1 },
+                        ].map((btn) => (
+                          <button
+                            key={btn.label}
+                            type="button"
+                            onClick={() =>
+                              setSubtitleOffsetSec((prev) =>
+                                btn.delta === 0
+                                  ? 0
+                                  : Math.max(-15, Math.min(15, Number((prev + btn.delta).toFixed(1)))),
+                              )
+                            }
+                            className="min-h-[36px] rounded-xl bg-white/8 hover:bg-white/15 text-[11.5px] font-mono-num font-medium text-white cursor-pointer transition"
+                          >
+                            {btn.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Tamanho e posição */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="p-3.5 rounded-2xl bg-white/5 border border-white/8">
+                        <div className="flex justify-between text-[12px] text-[#A3A3A8] mb-2">
+                          <span>Tamanho da fonte</span>
+                          <span className="font-mono-num text-white">{subAppearance.fontSize}px</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={14}
+                          max={32}
+                          value={subAppearance.fontSize}
+                          onChange={(e) =>
+                            onUpdatePlayerSettings({
+                              subtitles: { ...subAppearance, fontSize: Number(e.target.value) },
+                            })
+                          }
+                          className="nuvio-slider w-full"
+                        />
+                      </div>
+
+                      <div className="p-3.5 rounded-2xl bg-white/5 border border-white/8">
+                        <div className="flex justify-between text-[12px] text-[#A3A3A8] mb-2">
+                          <span>Posição vertical</span>
+                          <span className="font-mono-num text-white">{subAppearance.bottomOffset}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={4}
+                          max={28}
+                          value={subAppearance.bottomOffset}
+                          onChange={(e) =>
+                            onUpdatePlayerSettings({
+                              subtitles: { ...subAppearance, bottomOffset: Number(e.target.value) },
+                            })
+                          }
+                          className="nuvio-slider w-full"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Fundo, Cor e Negrito */}
+                    <div className="p-3.5 rounded-2xl bg-white/5 border border-white/8 space-y-3">
+                      <div>
+                        <div className="flex justify-between text-[12px] text-[#A3A3A8] mb-2">
+                          <span>Opacidade do fundo</span>
+                          <span className="font-mono-num text-white">
+                            {Math.round(subAppearance.backgroundOpacity * 100)}%
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={0.9}
+                          step={0.05}
+                          value={subAppearance.backgroundOpacity}
+                          onChange={(e) =>
+                            onUpdatePlayerSettings({
+                              subtitles: {
+                                ...subAppearance,
+                                backgroundOpacity: Number(e.target.value),
+                              },
+                            })
+                          }
+                          className="nuvio-slider w-full"
+                        />
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                        <div className="flex items-center gap-2">
+                          <span className="text-[12px] text-[#A3A3A8]">Cor:</span>
+                          {SUBTITLE_COLORS.map((c) => {
+                            const active = subAppearance.color.toUpperCase() === c.hex;
+                            return (
+                              <button
+                                key={c.hex}
+                                type="button"
+                                onClick={() =>
+                                  onUpdatePlayerSettings({
+                                    subtitles: { ...subAppearance, color: c.hex },
+                                  })
+                                }
+                                title={c.label}
+                                className={`w-7 h-7 rounded-full border-2 cursor-pointer transition ${
+                                  active ? 'border-[var(--nuvio-accent)] scale-110' : 'border-white/25'
+                                }`}
+                                style={{ backgroundColor: c.hex }}
+                              />
+                            );
+                          })}
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdatePlayerSettings({
+                              subtitles: { ...subAppearance, bold: !subAppearance.bold },
+                            })
+                          }
+                          className="min-h-[34px] px-3.5 rounded-full text-[11.5px] font-semibold cursor-pointer transition"
+                          style={
+                            subAppearance.bold
+                              ? { backgroundColor: 'var(--nuvio-accent)', color: '#fff' }
+                              : { backgroundColor: 'rgba(255,255,255,0.1)', color: '#D1D1D6' }
+                          }
+                        >
+                          {subAppearance.bold ? 'Negrito ativo' : 'Texto normal'}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Sheet de Áudio e Reprodução */}
+            {sheet === 'audio' && (
+              <div className="space-y-3.5">
+                <div className="p-3.5 rounded-2xl bg-white/5 border border-white/8 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[12.5px] font-medium text-white">Volume</span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[12px] font-mono-num text-[#A3A3A8]">
+                        {muted ? 'Mudo' : `${Math.round(volume * 100)}%`}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleToggleMute}
+                        className="px-2.5 py-1 rounded-lg bg-white/10 text-[11px] text-white cursor-pointer"
+                      >
+                        {muted ? 'Ativar som' : 'Silenciar'}
+                      </button>
+                    </div>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={muted ? 0 : volume}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      setVolume(val);
+                      if (val > 0 && muted) setMuted(false);
+                    }}
+                    className="nuvio-slider w-full"
+                  />
+                </div>
+
+                {hlsAudioTracks.length > 0 && (
+                  <div className="space-y-2">
+                    <div className="text-[11.5px] text-[#A3A3A8]">Faixas de áudio do vídeo</div>
+                    {hlsAudioTracks.map((tr) => {
+                      const active = tr.index === activeHlsAudioIdx;
+                      return (
+                        <button
+                          key={tr.index}
+                          type="button"
+                          onClick={() => {
+                            if (hlsRef.current) {
+                              hlsRef.current.audioTrack = tr.index;
+                              setActiveHlsAudioIdx(tr.index);
+                            }
+                          }}
+                          className={`w-full min-h-[46px] px-3.5 py-2.5 rounded-2xl flex items-center justify-between text-left cursor-pointer transition ${
+                            active
+                              ? 'bg-white/15 border border-[var(--nuvio-accent)] text-white'
+                              : 'bg-white/5 border border-white/8 text-[#D1D1D6] hover:border-white/20'
+                          }`}
+                        >
+                          <span className="font-medium truncate">{tr.name}</span>
+                          {active && <Check className="w-4 h-4 text-[var(--nuvio-accent)] shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div className="p-3.5 rounded-2xl bg-white/5 border border-white/8 space-y-2.5">
+                  <div className="text-[12.5px] font-medium text-white">Proporção do vídeo</div>
+                  <div className="grid grid-cols-3 gap-2">
+                    {[
+                      { id: 'contain' as VideoFitMode, label: 'Ajustar' },
+                      { id: 'cover' as VideoFitMode, label: 'Preencher' },
+                      { id: 'zoom' as VideoFitMode, label: 'Zoom' },
+                    ].map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setFitMode(opt.id)}
+                        className="min-h-[38px] rounded-xl text-[12px] font-medium cursor-pointer transition"
+                        style={
+                          fitMode === opt.id
+                            ? { backgroundColor: 'var(--nuvio-accent)', color: '#fff' }
+                            : { backgroundColor: 'rgba(255,255,255,0.08)', color: '#D1D1D6' }
+                        }
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Lista real de transmissões dos Addons */}
+            {sheet === 'source' && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <span className="text-[11.5px] text-[#A3A3A8]">
+                    Transmissões encontradas ({allStreams.length}):
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void refreshStreams(true)}
+                    disabled={loadingStreams}
+                    className="min-h-[32px] px-3 rounded-lg bg-white/8 hover:bg-white/15 text-[11.5px] text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${loadingStreams ? 'animate-spin' : ''}`} />
+                    <span>Atualizar</span>
+                  </button>
+                </div>
+                {allStreams.map((st) => {
+                  const isCurrent = currentStream.url === st.url && currentStream.id === st.id;
+                  const isDub = `${st.title} ${st.subtitle}`.toLowerCase().includes('dublado');
+                  const isDual = `${st.title} ${st.subtitle}`.toLowerCase().includes('dual');
+                  return (
+                    <button
+                      key={st.id || st.url}
+                      type="button"
+                      onClick={() => handleSwitchStream(st)}
+                      className={`w-full p-3.5 rounded-2xl flex items-center justify-between gap-3 text-left transition cursor-pointer ${
+                        isCurrent
+                          ? 'bg-white/15 border border-[var(--nuvio-accent)] shadow-lg'
+                          : 'bg-white/5 border border-white/8 hover:border-white/20'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 mb-1">
+                          <span
+                            className="px-2 py-0.5 rounded text-[10px] font-bold text-white shrink-0"
+                            style={{ backgroundColor: 'var(--nuvio-accent)' }}
+                          >
+                            {st.quality}
+                          </span>
+                          {(isDub || isDual) && (
+                            <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-[#22c55e]/20 text-[#22c55e] shrink-0">
+                              {isDual ? 'Dual Áudio' : 'Dublado PT-BR'}
+                            </span>
+                          )}
+                          <span className="text-[11px] text-[#A3A3A8] truncate">{st.addonName}</span>
+                        </div>
+                        <div className="text-[13.5px] font-semibold text-white truncate">{st.title}</div>
+                        {st.subtitle && (
+                          <div className="text-[11px] text-[#A3A3A8] truncate mt-0.5">{st.subtitle}</div>
+                        )}
+                      </div>
+                      {isCurrent ? (
+                        <span className="text-[11.5px] font-semibold text-[var(--nuvio-accent)] shrink-0 flex items-center gap-1 whitespace-nowrap">
+                          <Check className="w-3.5 h-3.5" />
+                          Reproduzindo
+                        </span>
+                      ) : (
+                        <span className="text-[11.5px] text-white/70 shrink-0 whitespace-nowrap">Reproduzir</span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Episódios integrados com seletor de temporada */}
+            {sheet === 'episodes' && (
+              <div className="space-y-3">
+                {seasons.length > 1 && (
+                  <div className="flex gap-1.5 overflow-x-auto nuvio-scrollbar-hide pb-0.5">
+                    {seasons.map((sn) => {
+                      const active = sn === episodeSheetSeason;
+                      return (
+                        <button
+                          key={sn}
+                          type="button"
+                          onClick={() => setEpisodeSheetSeason(sn)}
+                          className="min-h-[34px] shrink-0 px-3.5 py-1 rounded-full text-[12px] font-semibold cursor-pointer transition"
+                          style={
+                            active
+                              ? { backgroundColor: 'var(--nuvio-accent)', color: '#fff' }
+                              : { backgroundColor: 'rgba(255,255,255,0.08)', color: '#A3A3A8' }
+                          }
+                        >
+                          T{sn}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {activeSeasonEpisodes.length > 0 ? (
+                  <div className="space-y-2">
+                    {activeSeasonEpisodes.map((ep) => {
+                      const isCurrent = episode?.id === ep.id;
+                      return (
+                        <button
+                          key={ep.id}
+                          type="button"
+                          onClick={() => {
+                            setSheet(null);
+                            onNextEpisode(ep);
+                          }}
+                          className={`w-full min-h-[48px] p-3.5 rounded-2xl text-left flex items-center justify-between gap-2 cursor-pointer transition ${
+                            isCurrent
+                              ? 'bg-white/15 border border-[var(--nuvio-accent)] text-white'
+                              : 'bg-white/5 border border-white/8 text-[#A3A3A8] hover:text-white'
+                          }`}
+                        >
+                          <span className="truncate font-medium">
+                            T{ep.season} E{ep.episode} · {ep.title}
+                          </span>
+                          <span className="text-[11px] font-mono-num shrink-0 text-[#A3A3A8]">
+                            {ep.runtimeMinutes ?? 24}m
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="p-4 rounded-2xl bg-white/5 text-[#A3A3A8] text-center">
+                    Filme de anime único ({meta.runtime ?? '1h 52m'}).
+                  </div>
+                )}
+              </div>
+            )}
+
+          </div>
+        </div>
+      )}
+      </div>
+
+      {/* Painel lateral acoplado à direita — Sessão em grupo estilo Nuvio */}
+      {isPartyDrawerOpen && (
+        <PlayerPartyDrawer
+          meta={meta}
+          signedIn={signedIn}
+          currentUserUid={currentUserUid}
+          partyRoom={partyRoom}
+          partyParticipants={partyParticipants}
+          partyMessages={partyMessages}
+          partyIsHost={partyIsHost}
+          partyCanControl={partyCanControl}
+          roomBusy={partyRoomBusy}
+          roomError={partyRoomError}
+          currentVideoSeconds={currentTime}
+          onSignIn={onPartySignIn}
+          onCreateRoom={onPartyCreateRoom}
+          onJoinRoom={onPartyJoinRoom}
+          onLeaveRoom={onPartyLeaveRoom}
+          onCloseRoom={onPartyCloseRoom}
+          onSetControlLock={onPartySetControlLock}
+          onResyncToHost={() => {
+            if (!partyRoom) return;
+            const elapsed =
+              partyRoom.playbackStatus === 'playing'
+                ? Math.max(0, (Date.now() - partyRoom.stateUpdatedAtMs) / 1000) *
+                  (partyRoom.playbackRate || 1)
+                : 0;
+            handleSeek(partyRoom.positionSeconds + elapsed);
+          }}
+          onSendMessage={onPartySendMessage}
+          onReact={onPartyReact}
+          onDeleteMessage={onPartyDeleteMessage}
+          onCopyInvite={onPartyCopyInvite}
+          onCopyCode={(code) => {
+            if (onPartyCopyCode) {
+              onPartyCopyCode(code);
+            } else {
+              navigator.clipboard?.writeText(code).catch(() => {});
+            }
+          }}
+          onTriggerFloatingEmoji={triggerFloatingEmoji}
+          onJumpToTimestamp={(sec) => {
+            handleSeek(sec);
+          }}
+          onClose={() => setSheet(null)}
+        />
+      )}
+    </div>
+  );
+};

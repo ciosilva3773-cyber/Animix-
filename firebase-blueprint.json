@@ -1,0 +1,818 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Private user account root document storing profiles, settings, watched episode IDs, and search history.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the account owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name of the authenticated user.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified email address of the authenticated user.",
+          "maxLength": 200
+        },
+        "photoUrl": {
+          "type": "string",
+          "description": "Avatar photo URL from Google Auth.",
+          "maxLength": 500
+        },
+        "activeProfileId": {
+          "type": "number",
+          "description": "Active sub-profile ID selected by the user."
+        },
+        "profiles": {
+          "type": "array",
+          "description": "Sub-profiles configured in the account (max 8)."
+        },
+        "settings": {
+          "type": "object",
+          "description": "Player, subtitle, and integration preferences."
+        },
+        "searchHistory": {
+          "type": "array",
+          "description": "Recent search queries (max 15)."
+        },
+        "watchedIds": {
+          "type": "array",
+          "description": "Watched episode and movie identifiers (max 1000)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the account document was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest account update."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "email",
+        "activeProfileId",
+        "profiles",
+        "settings",
+        "searchHistory",
+        "watchedIds",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LibraryEntry": {
+      "title": "LibraryEntry",
+      "description": "Saved anime or movie in the user's library (Salvos, Assistindo, Assistidos).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "profileId": {
+          "type": "number",
+          "description": "Sub-profile identifier owning this entry."
+        },
+        "metaId": {
+          "type": "string",
+          "description": "Canonical anime/movie ID (e.g. anilist:151807).",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "type": {
+          "type": "string",
+          "enum": ["movie", "series"],
+          "description": "Media type.",
+          "maxLength": 16
+        },
+        "name": {
+          "type": "string",
+          "description": "Title of the anime or movie.",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "year": {
+          "type": "string",
+          "description": "Release year.",
+          "maxLength": 16
+        },
+        "poster": {
+          "type": "string",
+          "description": "Poster image URL.",
+          "maxLength": 500
+        },
+        "background": {
+          "type": "string",
+          "description": "Backdrop image URL.",
+          "maxLength": 500
+        },
+        "imdbRating": {
+          "type": "number",
+          "description": "Numeric rating."
+        },
+        "genres": {
+          "type": "array",
+          "description": "List of genres (max 15)."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["watching", "plan_to_watch", "completed"],
+          "description": "Library list status.",
+          "maxLength": 32
+        },
+        "addedAt": {
+          "type": "number",
+          "description": "Client timestamp in milliseconds when added."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "metaId",
+        "type",
+        "name",
+        "year",
+        "genres",
+        "status",
+        "addedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ContinueWatchingDoc": {
+      "title": "ContinueWatchingDoc",
+      "description": "Playback progress entry for resuming an anime episode or movie.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "profileId": {
+          "type": "number",
+          "description": "Sub-profile identifier owning this playback entry."
+        },
+        "id": {
+          "type": "string",
+          "description": "Continue watching entry key.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "metaId": {
+          "type": "string",
+          "description": "Canonical anime/movie ID.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "type": {
+          "type": "string",
+          "enum": ["movie", "series"],
+          "description": "Media type.",
+          "maxLength": 16
+        },
+        "name": {
+          "type": "string",
+          "description": "Title name.",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "poster": {
+          "type": "string",
+          "description": "Poster image URL.",
+          "maxLength": 500
+        },
+        "background": {
+          "type": "string",
+          "description": "Backdrop image URL.",
+          "maxLength": 500
+        },
+        "seasonNumber": {
+          "type": "number",
+          "description": "Season number."
+        },
+        "episodeNumber": {
+          "type": "number",
+          "description": "Episode number."
+        },
+        "episodeTitle": {
+          "type": "string",
+          "description": "Episode title.",
+          "maxLength": 200
+        },
+        "positionSeconds": {
+          "type": "number",
+          "description": "Playback position in seconds."
+        },
+        "durationSeconds": {
+          "type": "number",
+          "description": "Total duration in seconds."
+        },
+        "lastUpdated": {
+          "type": "number",
+          "description": "Client update timestamp in milliseconds."
+        },
+        "providerName": {
+          "type": "string",
+          "description": "Stream provider label.",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "id",
+        "metaId",
+        "type",
+        "name",
+        "positionSeconds",
+        "durationSeconds",
+        "lastUpdated",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserAddon": {
+      "title": "UserAddon",
+      "description": "Stremio addon installed by the user and synced across devices.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "description": "Addon manifest ID.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "url": {
+          "type": "string",
+          "description": "Addon manifest URL.",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Whether the addon is enabled."
+        },
+        "isBuiltIn": {
+          "type": "boolean",
+          "description": "Whether the addon is built-in."
+        },
+        "installedAt": {
+          "type": "number",
+          "description": "Installation timestamp in milliseconds."
+        },
+        "manifest": {
+          "type": "object",
+          "description": "Parsed Stremio addon manifest object."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "id",
+        "url",
+        "enabled",
+        "installedAt",
+        "manifest",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserCollection": {
+      "title": "UserCollection",
+      "description": "Custom collection created by the user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "description": "Collection identifier.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "title": {
+          "type": "string",
+          "description": "Collection title.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "description": "Optional collection description.",
+          "maxLength": 400
+        },
+        "pinAboveCatalogs": {
+          "type": "boolean",
+          "description": "Pin collection above catalogs."
+        },
+        "showAllTab": {
+          "type": "boolean",
+          "description": "Show All tab."
+        },
+        "folders": {
+          "type": "array",
+          "description": "Collection folders (max 50)."
+        },
+        "createdAtMs": {
+          "type": "number",
+          "description": "Client creation timestamp in milliseconds."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "id",
+        "title",
+        "pinAboveCatalogs",
+        "showAllTab",
+        "folders",
+        "createdAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ProfileState": {
+      "title": "ProfileState",
+      "description": "Per-subprofile watched episode IDs and recent search history.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "profileId": {
+          "type": "number",
+          "description": "Sub-profile identifier."
+        },
+        "watchedIds": {
+          "type": "array",
+          "description": "Watched episode and movie identifiers for this sub-profile (max 1000)."
+        },
+        "searchHistory": {
+          "type": "array",
+          "description": "Recent search queries for this sub-profile (max 15)."
+        },
+        "watchTimeSeconds": {
+          "type": "number",
+          "description": "Total real active playback seconds accumulated for this sub-profile."
+        },
+        "genreWatchSeconds": {
+          "type": "object",
+          "description": "Map of normalized genre names to real active playback seconds (max 30 keys)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "profileId",
+        "watchedIds",
+        "searchHistory",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WatchRoom": {
+      "title": "WatchRoom",
+      "description": "Shared real-time Watch Party room coordinating synchronized anime playback and access control.",
+      "type": "object",
+      "properties": {
+        "roomCode": {
+          "type": "string",
+          "description": "Publicly shareable room code identifier.",
+          "minLength": 4,
+          "maxLength": 24,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hostUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the room host.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hostName": {
+          "type": "string",
+          "description": "Display name of the host profile.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "metaId": {
+          "type": "string",
+          "description": "Canonical anime or movie ID.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "metaType": {
+          "type": "string",
+          "enum": ["movie", "series"],
+          "description": "Media type currently loaded in the room.",
+          "maxLength": 16
+        },
+        "title": {
+          "type": "string",
+          "description": "Title of the anime or movie.",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "poster": {
+          "type": "string",
+          "description": "Poster image URL.",
+          "maxLength": 500
+        },
+        "background": {
+          "type": "string",
+          "description": "Backdrop image URL.",
+          "maxLength": 500
+        },
+        "episodeId": {
+          "type": "string",
+          "description": "Current episode identifier.",
+          "maxLength": 128
+        },
+        "seasonNumber": {
+          "type": "number",
+          "description": "Current season number."
+        },
+        "episodeNumber": {
+          "type": "number",
+          "description": "Current episode number."
+        },
+        "episodeTitle": {
+          "type": "string",
+          "description": "Current episode title.",
+          "maxLength": 200
+        },
+        "playbackStatus": {
+          "type": "string",
+          "enum": ["playing", "paused"],
+          "description": "Synchronized playback status.",
+          "maxLength": 16
+        },
+        "positionSeconds": {
+          "type": "number",
+          "description": "Synchronized playback position in seconds."
+        },
+        "playbackRate": {
+          "type": "number",
+          "description": "Playback speed multiplier."
+        },
+        "stateUpdatedAtMs": {
+          "type": "number",
+          "description": "Client epoch ms when playback state was last changed for drift compensation."
+        },
+        "controlLock": {
+          "type": "string",
+          "enum": ["host_only", "everyone"],
+          "description": "Whether only host or all room members may control playback.",
+          "maxLength": 16
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether the room is open and active."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "roomCode",
+        "hostUid",
+        "hostName",
+        "metaId",
+        "metaType",
+        "title",
+        "playbackStatus",
+        "positionSeconds",
+        "playbackRate",
+        "stateUpdatedAtMs",
+        "controlLock",
+        "active",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WatchRoomParticipant": {
+      "title": "WatchRoomParticipant",
+      "description": "Non-PII presence document for a user inside a Watch Party room.",
+      "type": "object",
+      "properties": {
+        "roomCode": {
+          "type": "string",
+          "description": "Parent Watch Party room code.",
+          "minLength": 4,
+          "maxLength": 24,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "description": "Participant Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name shown in the room.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "initials": {
+          "type": "string",
+          "description": "Avatar initials.",
+          "minLength": 1,
+          "maxLength": 4
+        },
+        "color": {
+          "type": "string",
+          "description": "Avatar background hex color.",
+          "minLength": 4,
+          "maxLength": 24
+        },
+        "role": {
+          "type": "string",
+          "enum": ["host", "guest"],
+          "description": "Member role in the room.",
+          "maxLength": 16
+        },
+        "ready": {
+          "type": "boolean",
+          "description": "Whether the participant is ready to watch."
+        },
+        "joinedAtMs": {
+          "type": "number",
+          "description": "Join epoch timestamp in milliseconds."
+        },
+        "lastSeenMs": {
+          "type": "number",
+          "description": "Last heartbeat timestamp in milliseconds."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "roomCode",
+        "uid",
+        "name",
+        "initials",
+        "color",
+        "role",
+        "ready",
+        "joinedAtMs",
+        "lastSeenMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WatchRoomMessage": {
+      "title": "WatchRoomMessage",
+      "description": "Real-time chat message, GIF, sticker, or system event in a Watch Party room.",
+      "type": "object",
+      "properties": {
+        "roomCode": {
+          "type": "string",
+          "description": "Parent Watch Party room code.",
+          "minLength": 4,
+          "maxLength": 24,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "description": "Message document identifier.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderUid": {
+          "type": "string",
+          "description": "Author Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "user": {
+          "type": "string",
+          "description": "Author display name.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "initials": {
+          "type": "string",
+          "description": "Author initials.",
+          "minLength": 1,
+          "maxLength": 4
+        },
+        "color": {
+          "type": "string",
+          "description": "Author avatar hex color.",
+          "minLength": 4,
+          "maxLength": 24
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["text", "gif", "sticker", "system"],
+          "description": "Message content kind.",
+          "maxLength": 16
+        },
+        "text": {
+          "type": "string",
+          "description": "Message text or caption.",
+          "maxLength": 600
+        },
+        "mediaUrl": {
+          "type": "string",
+          "description": "Safe external HTTPS URL for GIF or image stickers.",
+          "maxLength": 600
+        },
+        "stickerId": {
+          "type": "string",
+          "description": "Built-in anime sticker identifier.",
+          "maxLength": 64
+        },
+        "replyToId": {
+          "type": "string",
+          "description": "Quoted message ID.",
+          "maxLength": 128
+        },
+        "replyToUser": {
+          "type": "string",
+          "description": "Quoted message author.",
+          "maxLength": 60
+        },
+        "replyToPreview": {
+          "type": "string",
+          "description": "Quoted message snippet.",
+          "maxLength": 120
+        },
+        "reactions": {
+          "type": "object",
+          "description": "Map of reaction emoji to bounded array of responder UIDs."
+        },
+        "timeLabel": {
+          "type": "string",
+          "description": "Formatted clock label (HH:MM).",
+          "maxLength": 16
+        },
+        "videoTimestampSec": {
+          "type": "number",
+          "description": "Optional playback timestamp in seconds attached to the message."
+        },
+        "createdAtMs": {
+          "type": "number",
+          "description": "Client creation epoch ms for deterministic ordering."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "roomCode",
+        "id",
+        "senderUid",
+        "user",
+        "initials",
+        "color",
+        "kind",
+        "text",
+        "reactions",
+        "timeLabel",
+        "createdAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Root account document for a signed-in user containing profile list, settings, and fallback watched IDs/search history."
+    },
+    "/users/{userId}/profileStates/{profileDocId}": {
+      "schema": { "$ref": "#/entities/ProfileState" },
+      "description": "Per-subprofile watched episode IDs and search history."
+    },
+    "/users/{userId}/library/{itemId}": {
+      "schema": { "$ref": "#/entities/LibraryEntry" },
+      "description": "Sub-profile saved anime and movie entries in Minha lista."
+    },
+    "/users/{userId}/continueWatching/{entryId}": {
+      "schema": { "$ref": "#/entities/ContinueWatchingDoc" },
+      "description": "Sub-profile playback progress entries for Continuar assistindo."
+    },
+    "/users/{userId}/addons/{addonDocId}": {
+      "schema": { "$ref": "#/entities/UserAddon" },
+      "description": "User's installed Stremio addons."
+    },
+    "/users/{userId}/collections/{collectionId}": {
+      "schema": { "$ref": "#/entities/UserCollection" },
+      "description": "User's custom anime collections."
+    },
+    "/watchRooms/{roomCode}": {
+      "schema": { "$ref": "#/entities/WatchRoom" },
+      "description": "Live Watch Party rooms synced between friends via room code."
+    },
+    "/watchRooms/{roomCode}/participants/{memberUid}": {
+      "schema": { "$ref": "#/entities/WatchRoomParticipant" },
+      "description": "Active participants inside a Watch Party room."
+    },
+    "/watchRooms/{roomCode}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/WatchRoomMessage" },
+      "description": "Interactive live chat messages, GIFs, stickers, and reactions in a Watch Party room."
+    }
+  }
+}

@@ -1,11 +1,24 @@
-<div align="center">
+# Nuvio (Web)
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+A free, open-source media library and streaming client rewritten from **NuvioMobile** (Kotlin Multiplatform / Android) into **React + TypeScript + Vite + Tailwind CSS**.
 
-  <h1>Built with AI Studio</h2>
+Bring your own Stremio addons — Nuvio organizes catalogs, artwork, multi-source ratings, subtitles, collections, and saved watch progress right in your browser.
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+## Development
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+```bash
+npm install
+npm run dev
+```
 
-</div>
+The dev server listens on port `3000` (`0.0.0.0`).
+
+## Build
+
+```bash
+npm run build
+```
+
+## License
+
+[GNU General Public License v3.0](./LICENSE)
