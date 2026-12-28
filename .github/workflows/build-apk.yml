@@ -2,6 +2,12 @@ name: Build Animix Android APK
 
 on:
   workflow_dispatch:
+    inputs:
+      create_release:
+        description: 'Publicar também na aba Releases como v1.0.0?'
+        required: false
+        default: false
+        type: boolean
   push:
     tags:
       - 'v*'
@@ -17,20 +23,19 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 22
+      - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
-          cache: 'npm'
+          node-version: '20'
 
-      - name: Setup Java 21
+      - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '21'
+          java-version: '17'
 
       - name: Install dependencies
-        run: npm ci
+        run: npm install --no-audit --no-fund
 
       - name: Build web bundle
         run: npm run build
@@ -38,21 +43,17 @@ jobs:
       - name: Sync Capacitor Android project
         run: npx cap sync android
 
-      - name: Build Debug & Release APK
+      - name: Build Android APK
         working-directory: android
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug
-          ./gradlew assembleRelease
 
-      - name: Sign or rename APK artifact
+      - name: Prepare APK artifact
         run: |
           VERSION=$(node -p "require('./package.json').version")
           mkdir -p release-artifacts
           cp android/app/build/outputs/apk/debug/app-debug.apk "release-artifacts/Animix-v${VERSION}.apk"
-          if [ -f android/app/build/outputs/apk/release/app-release-unsigned.apk ]; then
-            cp android/app/build/outputs/apk/release/app-release-unsigned.apk "release-artifacts/Animix-v${VERSION}-unsigned.apk"
-          fi
 
       - name: Upload APK workflow artifact
         uses: actions/upload-artifact@v4
@@ -60,9 +61,10 @@ jobs:
           name: animix-android-apk
           path: release-artifacts/*.apk
 
-      - name: Publish GitHub Release (on version tags v*)
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.create_release == true
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.0.0' }}
           files: release-artifacts/*.apk
           generate_release_notes: true
