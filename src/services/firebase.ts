@@ -1,8 +1,10 @@
 import { initializeApp } from 'firebase/app';
 import {
+  browserLocalPersistence,
   getAuth,
   GoogleAuthProvider,
   onAuthStateChanged,
+  setPersistence,
   signInWithPopup,
   signOut,
   type User,
@@ -13,6 +15,7 @@ import firebaseConfig from '../../firebase-applet-config.json';
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
+void setPersistence(auth, browserLocalPersistence).catch(() => {});
 
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -84,6 +87,30 @@ testConnection();
 export async function signInWithGoogleAccount(): Promise<User> {
   const cred = await signInWithPopup(auth, googleProvider);
   return cred.user;
+}
+
+export function formatFirebaseAuthError(err: unknown): string {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code || '')
+      : '';
+  const message = err instanceof Error ? err.message : String(err || '');
+
+  if (code === 'auth/unauthorized-domain' || message.includes('unauthorized-domain')) {
+    return 'Domínio do app não autorizado no Firebase Auth. Adicione localhost nas configurações.';
+  }
+  if (code === 'auth/popup-blocked' || message.includes('popup-blocked')) {
+    return 'A janela de login Google foi bloqueada. Tente novamente.';
+  }
+  if (code === 'auth/network-request-failed' || message.includes('network-request-failed')) {
+    return 'Sem conexão com a internet para concluir o login Google.';
+  }
+  if (code === 'auth/operation-not-supported-in-this-environment') {
+    return 'Ambiente WebView sem suporte para este método de login.';
+  }
+  return code
+    ? `Não foi possível entrar com sua conta Google (${code.replace('auth/', '')}).`
+    : 'Não foi possível entrar com sua conta Google.';
 }
 
 export async function signOutAccount(): Promise<void> {

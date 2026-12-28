@@ -25,7 +25,7 @@ export const DownloadsModal: React.FC<DownloadsModalProps> = ({
 }) => {
   return (
     <div className="fixed inset-0 z-[72] bg-black/75 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-5">
-      <div className="w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl bg-[#171717] border border-white/12 p-5 sm:p-6 animate-nuvio-sheet max-h-[82vh] flex flex-col">
+      <div className="w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl bg-[#171717] border border-white/12 p-5 pb-[calc(1.25rem+var(--safe-bottom))] sm:p-6 animate-nuvio-sheet max-h-[82vh] flex flex-col">
         <div className="flex items-center justify-between gap-3 mb-4">
           <div className="flex items-center gap-2.5">
             <Download className="w-5 h-5" style={{ color: 'var(--nuvio-accent)' }} />

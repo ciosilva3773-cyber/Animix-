@@ -24,6 +24,14 @@
   --nuvio-font-display: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
   --nuvio-font-body: "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
   --nuvio-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --animix-safe-top: 0px;
+  --animix-safe-bottom: 0px;
+  --animix-safe-left: 0px;
+  --animix-safe-right: 0px;
+  --safe-top: max(env(safe-area-inset-top, 0px), var(--animix-safe-top, 0px));
+  --safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--animix-safe-bottom, 0px));
+  --safe-left: max(env(safe-area-inset-left, 0px), var(--animix-safe-left, 0px));
+  --safe-right: max(env(safe-area-inset-right, 0px), var(--animix-safe-right, 0px));
 }
 
 @layer base {

@@ -82,7 +82,7 @@ define(['./workbox-7b16fee0'], (function (workbox) { 'use strict';
    */
   workbox.precacheAndRoute([{
     "url": "version.json",
-    "revision": "4ece7a7f7cfdefde7189c8852a9f3322"
+    "revision": "c9a3389904b57b12f0d766ea6ea638d3"
   }, {
     "url": "pwa-maskable-512x512.png",
     "revision": "94d38d10f3241a6a124dfd9fb5e1f9c3"
@@ -94,12 +94,15 @@ define(['./workbox-7b16fee0'], (function (workbox) { 'use strict';
     "revision": "1134e3a14fb714150049ed85349a69c6"
   }, {
     "url": "index.html",
-    "revision": "b78b1da368194d5e1a8a80596c82573e"
+    "revision": "426bedc50631d7b62a1f87fcde49de98"
   }, {
     "url": "apple-touch-icon.png",
     "revision": "cbb7225bc9d29cbc3ae330781061fbaa"
   }, {
     "url": "assets/workbox-window.prod.es5-BBnX5xw4.js",
+    "revision": null
+  }, {
+    "url": "assets/web-DIOL1CPs.js",
     "revision": null
   }, {
     "url": "assets/sticker_anime_shock_1798452910039-BowYGfE7.jpg",
@@ -120,10 +123,10 @@ define(['./workbox-7b16fee0'], (function (workbox) { 'use strict';
     "url": "assets/sticker_anime_cinema_1798452910848-DeWw36Sw.jpg",
     "revision": null
   }, {
-    "url": "assets/index-Obna7-nP.js",
+    "url": "assets/index-Dh6na2-I.css",
     "revision": null
   }, {
-    "url": "assets/index-CfxA1uEq.css",
+    "url": "assets/index-DKn82uLq.js",
     "revision": null
   }, {
     "url": "assets/avatar_shadow_shinobi_1798459485611-Anko2yc3.jpg",
@@ -303,6 +306,30 @@ define(['./workbox-7b16fee0'], (function (workbox) { 'use strict';
     "url": "assets/aistudio/file_00000000f9d4920ebf0b1ba1de5dec3f_ced96e4f.png",
     "revision": null
   }, {
+    "url": "assets/aistudio/Screenshot_20261228-193334_764ff68b.jpg",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/Screenshot_20261228-193222_fd0a7369.jpg",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/Screenshot_20261228-193200_55a6dcde.jpg",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/Screenshot_20261228-185657_e885105a.jpg",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/Screenshot_20261228-185654_9dc9b256.jpg",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/Screenshot_20261228-094632_4b3aa554.jpg",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/Screenshot_20261228-094628_4b90b41d.jpg",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/Screenshot_20261228-094246_83be0268.jpg",
+    "revision": null
+  }, {
     "url": "assets/aistudio/Screenshot_20261228-080603_bc1e1c1f.jpg",
     "revision": null
   }, {
@@ -346,7 +373,7 @@ define(['./workbox-7b16fee0'], (function (workbox) { 'use strict';
     "revision": "94d38d10f3241a6a124dfd9fb5e1f9c3"
   }, {
     "url": "version.json",
-    "revision": "4ece7a7f7cfdefde7189c8852a9f3322"
+    "revision": "c9a3389904b57b12f0d766ea6ea638d3"
   }, {
     "url": "manifest.webmanifest",
     "revision": "d3e2abf65afa67d0983d266bb91d9a8f"

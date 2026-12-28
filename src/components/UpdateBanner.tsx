@@ -25,7 +25,7 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({
   if (dismissed || (!webUpdateReady && !hasApkUpdate)) return null;
 
   return (
-    <div className="fixed bottom-20 md:bottom-6 right-4 left-4 sm:left-auto sm:max-w-sm z-[65] animate-nuvio-sheet">
+    <div className="fixed bottom-[calc(5.25rem+var(--safe-bottom))] md:bottom-6 right-4 left-4 sm:left-auto sm:max-w-sm z-[65] animate-nuvio-sheet">
       <div className="rounded-2xl bg-[#16161A]/95 backdrop-blur-xl border border-white/15 p-3.5 shadow-2xl flex items-start gap-3">
         <div
           className="w-9 h-9 rounded-xl flex items-center justify-center text-white shrink-0"
@@ -114,7 +114,7 @@ export const OfflineIndicator: React.FC = () => {
   if (isOnline) return null;
 
   return (
-    <div className="fixed bottom-20 md:bottom-5 left-4 z-[64] flex items-center gap-2 rounded-full bg-amber-500/95 px-3 py-1.5 text-[11.5px] font-semibold text-black shadow-lg">
+    <div className="fixed bottom-[calc(5.25rem+var(--safe-bottom))] md:bottom-5 left-4 z-[64] flex items-center gap-2 rounded-full bg-amber-500/95 px-3 py-1.5 text-[11.5px] font-semibold text-black shadow-lg">
       <WifiOff className="w-3.5 h-3.5" />
       Modo offline · Usando cache e downloads locais
     </div>

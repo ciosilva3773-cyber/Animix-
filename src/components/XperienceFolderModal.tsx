@@ -134,7 +134,7 @@ export const XperienceFolderModal: React.FC<XperienceFolderModalProps> = ({
         </div>
 
         {/* Grade real */}
-        <div className="p-5 sm:p-6 overflow-y-auto nuvio-scrollbar-hide flex-1">
+        <div className="p-5 pb-[calc(1.25rem+var(--safe-bottom))] sm:p-6 overflow-y-auto nuvio-scrollbar-hide flex-1">
           {loading ? (
             <div className="space-y-5">
               <div className="flex items-center justify-between gap-3">

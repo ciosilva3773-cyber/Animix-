@@ -160,9 +160,9 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
   }, [meta.ratings]);
 
   return (
-    <div className="min-h-screen bg-[#090909] pb-24 animate-nuvio-sheet">
+    <div className="min-h-screen bg-[#090909] pb-[calc(7.5rem+var(--safe-bottom))] md:pb-16 animate-nuvio-sheet">
       {/* Hero com Prévia HD animada */}
-      <div className="relative overflow-hidden min-h-[380px] sm:min-h-[460px] flex flex-col justify-end">
+      <div className="relative overflow-hidden min-h-[360px] sm:min-h-[460px] flex flex-col justify-end">
         <div className="absolute inset-0 nuvio-grain preview-zoom">
           <MediaImage
             src={meta.background || meta.poster}
@@ -180,7 +180,7 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
         />
 
         {/* Botões superiores */}
-        <div className="relative z-10 max-w-5xl w-full mx-auto px-4 sm:px-8 pt-20 mb-auto flex items-center justify-between gap-2">
+        <div className="relative z-10 max-w-5xl w-full mx-auto px-4 sm:px-8 pt-[calc(4.75rem+var(--safe-top))] mb-auto flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={onBack}
@@ -204,7 +204,7 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
         </div>
 
         {/* Título e metadados */}
-        <div className="relative z-10 max-w-5xl w-full mx-auto px-4 sm:px-8 pb-4 pt-24">
+        <div className="relative z-10 max-w-5xl w-full mx-auto px-4 sm:px-8 pb-4 pt-16 sm:pt-24">
           <div className="flex flex-wrap items-center gap-1.5 mb-2.5">
             <AgeRatingBadge rating={resolveAnimeAgeRating(meta)} size="sm" />
             {(meta.audioTags ?? []).map((tag) => (
@@ -226,7 +226,7 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
             ))}
           </div>
 
-          <h1 className="font-display text-[32px] sm:text-[44px] leading-[1.04] font-bold tracking-tight text-white">
+          <h1 className="font-display text-[26px] sm:text-[42px] leading-[1.05] font-bold tracking-tight text-white">
             {meta.name}
           </h1>
 

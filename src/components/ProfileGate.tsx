@@ -167,7 +167,7 @@ export const ProfileSwitcherModal: React.FC<ProfileSwitcherModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[70] bg-[#090909] flex flex-col justify-between px-6 py-6 sm:py-8 overflow-y-auto animate-nuvio-fade"
+      className="fixed inset-0 z-[70] bg-[#090909] flex flex-col justify-between px-5 sm:px-6 pt-[calc(1rem+var(--safe-top))] pb-[calc(1.5rem+var(--safe-bottom))] sm:py-8 overflow-y-auto animate-nuvio-fade"
       style={{
         background:
           'radial-gradient(80% 50% at 50% 0%, rgba(229,35,56,0.18) 0%, #090909 70%)',

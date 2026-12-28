@@ -42,7 +42,7 @@ export const PersonView: React.FC<PersonViewProps> = ({
   return (
     <div className="fixed inset-0 z-[55] bg-[#090909] overflow-y-auto animate-nuvio-sheet">
       <div
-        className="px-5 sm:px-8 pt-6 pb-8"
+        className="px-5 sm:px-8 pt-[calc(1.25rem+var(--safe-top))] pb-8"
         style={{
           background: `radial-gradient(85% 80% at 50% 0%, ${person.tone} 0%, #090909 85%)`,
         }}
@@ -85,7 +85,7 @@ export const PersonView: React.FC<PersonViewProps> = ({
         </div>
       </div>
 
-      <div className="max-w-3xl mx-auto px-5 sm:px-8 pb-16">
+      <div className="max-w-3xl mx-auto px-5 sm:px-8 pb-[calc(3.5rem+var(--safe-bottom))]">
         <section>
           <h2 className="text-[16px] font-semibold text-white mb-2">Biografia</h2>
           <p className="text-[14px] leading-relaxed text-[#D1D1D6]">{person.bio}</p>

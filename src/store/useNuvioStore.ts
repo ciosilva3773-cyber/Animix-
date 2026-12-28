@@ -12,6 +12,7 @@ import {
 import { applyNuvioTheme } from '../data/themes';
 import {
   auth,
+  formatFirebaseAuthError,
   onAuthStateChanged,
   signInWithGoogleAccount,
   signOutAccount,
@@ -712,10 +713,19 @@ export function useNuvioStore() {
       await signInWithGoogleAccount();
     } catch (err) {
       setCloudSyncing(false);
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
       const msg = err instanceof Error ? err.message : '';
-      if (!/popup-closed-by-user/i.test(msg)) {
-        showToast('Não foi possível entrar com sua conta Google.');
+      if (
+        code === 'auth/popup-closed-by-user' ||
+        code === 'auth/cancelled-popup-request' ||
+        /popup-closed-by-user|cancelled-popup-request/i.test(msg)
+      ) {
+        return;
       }
+      showToast(formatFirebaseAuthError(err));
     }
   }, [showToast]);
 
@@ -1341,7 +1351,7 @@ export function useNuvioStore() {
           providerName: stream?.quality
             ? `${stream.providerTag ?? stream.addonName} · ${stream.quality}`
             : undefined,
-          sampleVideoUrl: stream?.url ?? meta.sampleVideoUrl,
+          sampleVideoUrl: undefined,
         };
         setContinueWatchingByProfile((prev) => {
           const current = prev[profileKey] ?? [];

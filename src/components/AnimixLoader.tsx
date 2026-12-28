@@ -148,7 +148,7 @@ export const TopProgressBar: React.FC<{ active: boolean }> = ({ active }) => {
   if (!active) return null;
   return (
     <div
-      className="fixed top-0 inset-x-0 z-[80] h-[2.5px] overflow-hidden pointer-events-none"
+      className="fixed top-[var(--safe-top)] inset-x-0 z-[80] h-[2.5px] overflow-hidden pointer-events-none"
       aria-hidden="true"
     >
       <div

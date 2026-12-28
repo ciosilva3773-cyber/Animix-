@@ -14,20 +14,18 @@ export interface AppReleaseInfo {
 export const APP_RELEASE: AppReleaseInfo = {
   appId: 'app.animix.mobile',
   appName: 'Animix',
-  version: '1.0.0',
-  versionCode: 1,
+  version: '1.0.1',
+  versionCode: 2,
   channel: 'stable',
   releaseDate: '2026-12-28',
-  releaseTitle: 'Animix v1.0.0 · Primeira versão Android & PWA',
+  releaseTitle: 'Animix v1.0.1 · Correções Android APK',
   minAndroidSdk: 24,
   targetAndroidSdk: 35,
   changelog: [
-    'Primeira versão empacotável para Android (APK v1.0.0) e PWA instalável',
-    'Sistema de verificação de atualizações para web e releases APK',
-    'Logo oficial Animix e seleção de imagens/avatares para perfis',
-    'Feed organizado com recomendações personalizadas pelo seu perfil',
-    'Calendário de próximos episódios baseado na sua lista e histórico',
-    'Pulo real de abertura, recap e encerramento via AniSkip',
+    'Rotação horizontal nativa real no player com modo tela cheia imersivo',
+    'Respeito às áreas seguras da barra de status, câmera frontal e barra de gestos no Android 15',
+    'Popup interno na WebView para login com conta Google funcionar diretamente no APK',
+    'Retomada rápida de Continuar Assistindo com busca paralela de fontes e watchdog contra travamentos',
   ],
 };
 

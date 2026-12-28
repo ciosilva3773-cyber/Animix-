@@ -378,7 +378,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   if (!hero) {
     return (
-      <div className="min-h-screen pt-24 pb-28 px-4 sm:px-6 lg:px-10 max-w-[1440px] mx-auto animate-nuvio-fade">
+      <div className="min-h-screen pt-[calc(5.25rem+var(--safe-top))] pb-[calc(7.5rem+var(--safe-bottom))] px-4 sm:px-6 lg:px-10 max-w-[1440px] mx-auto animate-nuvio-fade">
         {isLoading ? (
           <HomeSkeleton />
         ) : (
@@ -806,10 +806,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
   };
 
   return (
-    <div className="min-h-screen pb-28 md:pb-16 animate-nuvio-fade">
+    <div className="min-h-screen pb-[calc(7.5rem+var(--safe-bottom))] md:pb-16 animate-nuvio-fade">
       {/* Hero Carrossel (Rolagem Manual e Automática) */}
       <section
-        className="relative overflow-hidden min-h-[540px] sm:min-h-[580px] lg:min-h-[620px] flex flex-col justify-end select-none"
+        className="relative overflow-hidden min-h-[470px] sm:min-h-[560px] lg:min-h-[620px] flex flex-col justify-end select-none"
         onMouseEnter={() => setHeroPausedByUser(true)}
         onMouseLeave={() => setHeroPausedByUser(false)}
         onTouchStart={handleHeroTouchStart}
@@ -874,7 +874,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         )}
 
         {/* Conteúdo principal do Hero */}
-        <div className="relative z-10 max-w-[1440px] w-full mx-auto px-4 sm:px-14 lg:px-20 pb-7 pt-28 sm:pt-36">
+        <div className="relative z-10 max-w-[1440px] w-full mx-auto px-4 sm:px-14 lg:px-20 pb-6 pt-[calc(5.25rem+var(--safe-top))] sm:pt-[calc(8.5rem+var(--safe-top))]">
           <div className="max-w-xl">
             <div className="flex flex-wrap items-center gap-2 mb-2.5">
               <span
@@ -889,7 +889,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </span>
             </div>
 
-            <h1 className="font-display text-[36px] sm:text-[48px] lg:text-[56px] leading-[1.03] font-bold tracking-tight text-white">
+            <h1 className="font-display text-[28px] sm:text-[46px] lg:text-[56px] leading-[1.04] font-bold tracking-tight text-white">
               {hero.name}
             </h1>
 

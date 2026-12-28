@@ -203,7 +203,7 @@ export async function fetchAddonStreams(
     streamAddons.map(async (addon) => {
       const base = addonBaseUrl(addon.url);
       const endpoint = `${base}/stream/${encodeURIComponent(type)}/${encodeURIComponent(videoId)}.json`;
-      const res = await fetch(endpoint, { signal: AbortSignal.timeout(7000) });
+      const res = await fetch(endpoint, { signal: AbortSignal.timeout(5500) });
       if (!res.ok) return [] as StreamItem[];
       const data = (await res.json()) as { streams?: Array<Record<string, unknown>> };
       if (!Array.isArray(data.streams)) return [];
@@ -621,10 +621,43 @@ export async function resolveImdbIdForAnime(
   return null;
 }
 
+const STREAM_CACHE_TTL_MS = 5 * 60 * 1000;
+const streamResolutionCache = new Map<string, { ts: number; streams: StreamItem[] }>();
+
+function makeStreamCacheKey(
+  addons: InstalledAddon[],
+  type: MediaType,
+  metaId: string,
+  season: number,
+  episodeNum: number,
+): string {
+  const activeAddonIds = addons
+    .filter((a) => a.enabled)
+    .map((a) => a.id)
+    .sort()
+    .join(',');
+  return `${activeAddonIds}::${type}:${metaId}:${season}:${episodeNum}`;
+}
+
+export function clearStreamCacheForEpisode(
+  type: MediaType,
+  metaId: string,
+  season = 1,
+  episodeNum = 1,
+): void {
+  const suffix = `::${type}:${metaId}:${season}:${episodeNum}`;
+  for (const key of Array.from(streamResolutionCache.keys())) {
+    if (key.endsWith(suffix)) {
+      streamResolutionCache.delete(key);
+    }
+  }
+}
+
 export async function resolveStreamsForAnime(
   addons: InstalledAddon[],
   meta: MetaPreview,
   episode?: EpisodeVideo,
+  forceRefresh = false,
 ): Promise<StreamItem[]> {
   const streamAddons = addons.filter(
     (a) =>
@@ -636,6 +669,14 @@ export async function resolveStreamsForAnime(
   const season = episode?.season ?? 1;
   const episodeNum = episode?.episode ?? 1;
   const isSeries = meta.type === 'series';
+  const cacheKey = makeStreamCacheKey(streamAddons, meta.type, meta.id, season, episodeNum);
+
+  if (!forceRefresh) {
+    const cached = streamResolutionCache.get(cacheKey);
+    if (cached && Date.now() - cached.ts < STREAM_CACHE_TTL_MS && cached.streams.length > 0) {
+      return cached.streams;
+    }
+  }
 
   // Coleta formatos de ID verificados para consultar addons
   const targetIds: string[] = [];
@@ -689,17 +730,19 @@ export async function resolveStreamsForAnime(
   const allFoundStreams: StreamItem[] = [];
   const seenUrls = new Set<string>();
 
-  // Consulta dos IDs prioritários nos addons e filtra conteúdos que não são animes
-  for (const tid of uniqueIds) {
-    const batch = await fetchAddonStreams(streamAddons, meta.type, tid);
-    for (const st of batch) {
+  // Consulta todos os IDs candidatos em paralelo para reduzir drasticamente o tempo de abertura
+  const settledBatches = await Promise.allSettled(
+    uniqueIds.map((tid) => fetchAddonStreams(streamAddons, meta.type, tid)),
+  );
+  settledBatches.forEach((res) => {
+    if (res.status !== 'fulfilled') return;
+    for (const st of res.value) {
       if (!st.url || seenUrls.has(st.url)) continue;
       if (isNonAnimeStream(st, meta)) continue;
       seenUrls.add(st.url);
       allFoundStreams.push(st);
     }
-    if (allFoundStreams.length >= 8) break;
-  }
+  });
 
   // Ordena streams priorizando Dual Áudio / Dublado PT-BR e resolução 1080p
   allFoundStreams.sort((a, b) => {
@@ -719,6 +762,10 @@ export async function resolveStreamsForAnime(
     };
     return rankQuality(b.quality) - rankQuality(a.quality);
   });
+
+  if (allFoundStreams.length > 0) {
+    streamResolutionCache.set(cacheKey, { ts: Date.now(), streams: allFoundStreams });
+  }
 
   return allFoundStreams;
 }

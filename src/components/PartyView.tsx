@@ -114,7 +114,7 @@ export const PartyView: React.FC<PartyViewProps> = ({
   return (
     <div className="fixed inset-0 z-[58] bg-[#090909] flex flex-col overflow-y-auto animate-nuvio-sheet">
       {/* Cabeçalho — posição original do Nuvio */}
-      <div className="sticky top-0 z-20 bg-[#090909]/92 backdrop-blur-xl border-b border-white/10">
+      <div className="sticky top-0 z-20 pt-[var(--safe-top)] bg-[#090909]/92 backdrop-blur-xl border-b border-white/10">
         <div className="max-w-3xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
           <button
             type="button"
@@ -162,7 +162,7 @@ export const PartyView: React.FC<PartyViewProps> = ({
       </div>
 
       {/* Coluna única centralizada — preservando exatamente a posição do Nuvio */}
-      <div className="max-w-3xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6 pb-12">
+      <div className="max-w-3xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6 pb-[calc(3rem+var(--safe-bottom))]">
         {!signedIn ? (
           <div className="rounded-2xl bg-[#171717] border border-white/10 p-6 sm:p-8 text-center space-y-4">
             <div className="w-12 h-12 mx-auto rounded-2xl bg-[var(--nuvio-accent-soft)] flex items-center justify-center text-[var(--nuvio-accent-hover)]">

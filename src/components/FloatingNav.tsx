@@ -49,8 +49,8 @@ export const FloatingNav: React.FC<FloatingNavProps> = ({
   return (
     <>
       {/* Top Bar minimalista com logo Crimson e acesso único a Perfil e Configurações */}
-      <header className="fixed top-0 inset-x-0 z-40 pointer-events-none">
-        <div className="mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-10 h-16 flex items-center justify-between gap-4">
+      <header className="fixed top-0 inset-x-0 z-40 pointer-events-none pt-[var(--safe-top)] bg-gradient-to-b from-[#090909]/88 via-[#090909]/40 to-transparent">
+        <div className="mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-10 h-14 sm:h-16 flex items-center justify-between gap-4">
           <button
             type="button"
             onClick={() => onSelectTab('home')}
@@ -129,7 +129,7 @@ export const FloatingNav: React.FC<FloatingNavProps> = ({
       {isClassic && (
         <nav
           aria-label="Navegação clássica"
-          className="hidden md:flex fixed top-0 inset-x-0 z-30 h-16 bg-[#090909]/92 backdrop-blur-xl border-b border-white/10 items-center justify-center gap-2"
+          className="hidden md:flex fixed top-0 inset-x-0 z-30 pt-[var(--safe-top)] h-[calc(4rem+var(--safe-top))] bg-[#090909]/92 backdrop-blur-xl border-b border-white/10 items-center justify-center gap-2"
         >
           {NAV_ITEMS.map((item) => {
             const active = selectedTab === item.id;
@@ -155,7 +155,7 @@ export const FloatingNav: React.FC<FloatingNavProps> = ({
       {/* Dock flutuante em vidro no mobile (4 abas) */}
       <nav
         aria-label="Navegação mobile"
-        className="md:hidden fixed bottom-4 inset-x-0 z-40 px-3 flex justify-center pointer-events-none"
+        className="md:hidden fixed bottom-[calc(0.75rem+var(--safe-bottom))] inset-x-0 z-40 px-3 flex justify-center pointer-events-none"
       >
         <div
           className={`pointer-events-auto nuvio-glass rounded-full flex items-center justify-between gap-0.5 transition-all duration-300 ${

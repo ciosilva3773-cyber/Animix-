@@ -56,6 +56,7 @@ import {
 import { AgeRatingBadge } from './AgeRatingBadge';
 import { AnimixLoader } from './AnimixLoader';
 import { PlayerPartyDrawer } from './PlayerPartyDrawer';
+import { enterPlayerLandscape, exitPlayerLandscape } from '../utils/nativeBridge';
 
 interface PlayerViewProps {
   launch: PlayerLaunchData;
@@ -206,6 +207,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   const [bufferedEnd, setBufferedEnd] = useState(0);
   const [videoReady, setVideoReady] = useState(false);
   const [buffering, setBuffering] = useState(true);
+  const [autoplayBlocked, setAutoplayBlocked] = useState(false);
   const [streamError, setStreamError] = useState<string | null>(null);
 
   // Legendas & faixas de áudio
@@ -227,12 +229,9 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   // Episódios por temporada dentro do player
   const [episodeSheetSeason, setEpisodeSheetSeason] = useState<number>(episode?.season ?? 1);
 
-  // Controles HUD & orientação
+  // Controles HUD & travamento
   const [showControls, setShowControls] = useState(true);
   const [screenLocked, setScreenLocked] = useState(false);
-  const [isLandscape, setIsLandscape] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth > window.innerHeight : true,
-  );
   const [sheet, setSheet] = useState<PlayerSheet>(null);
   const [rippleAnim, setRippleAnim] = useState<{ side: 'left' | 'right'; label: string } | null>(null);
   const [nowTick, setNowTick] = useState(0);
@@ -244,6 +243,9 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   const currentTimeRef = useRef(initialPositionSeconds);
   const durationRef = useRef(fallbackDurationSec);
   const currentStreamRef = useRef(initialStream);
+  const allStreamsRef = useRef(allStreams);
+  const speedRef = useRef(speed);
+  const initialPositionRef = useRef(initialPositionSeconds);
   const streamErrorRef = useRef<string | null>(null);
   const onProgressRef = useRef(onProgress);
   const onWatchTimeRef = useRef(onWatchTime);
@@ -260,6 +262,9 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   currentTimeRef.current = currentTime;
   durationRef.current = duration;
   currentStreamRef.current = currentStream;
+  allStreamsRef.current = allStreams;
+  speedRef.current = speed;
+  initialPositionRef.current = initialPositionSeconds;
   streamErrorRef.current = streamError;
   onProgressRef.current = onProgress;
   onWatchTimeRef.current = onWatchTime;
@@ -385,67 +390,36 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     onProgressRef.current(pos, dur, currentStreamRef.current, immediate);
   }, []);
 
-  // Monitora orientação da janela
+  // Abre automaticamente na horizontal real (Android Activity + Fullscreen API fallback) ao iniciar o player
   useEffect(() => {
-    const checkOrientation = () => {
-      setIsLandscape(window.innerWidth > window.innerHeight);
-    };
-    checkOrientation();
-    window.addEventListener('resize', checkOrientation);
-    window.addEventListener('orientationchange', checkOrientation);
-    return () => {
-      window.removeEventListener('resize', checkOrientation);
-      window.removeEventListener('orientationchange', checkOrientation);
-    };
-  }, []);
-
-  // Abre automaticamente na horizontal ao iniciar o player
-  useEffect(() => {
-    const lockLandscape = async () => {
-      try {
-        if (!document.fullscreenElement && containerRef.current?.requestFullscreen) {
-          await containerRef.current.requestFullscreen().catch(() => {});
-        }
-        const orientation = screen.orientation as unknown as {
-          lock?: (mode: string) => Promise<void>;
-          unlock?: () => void;
-        } | undefined;
-        if (orientation?.lock) {
-          await orientation.lock('landscape').catch(() => {});
-        }
-      } catch {
-        // Fallback automático via CSS rotacionado
-      }
-    };
-    void lockLandscape();
+    void enterPlayerLandscape(containerRef.current);
 
     return () => {
       lastWatchTickMsRef.current = null;
       flushWatchTime(true);
       if (tapTimeoutRef.current) window.clearTimeout(tapTimeoutRef.current);
       if (controlsTimeoutRef.current) window.clearTimeout(controlsTimeoutRef.current);
-      try {
-        const orientation = screen.orientation as unknown as { unlock?: () => void } | undefined;
-        orientation?.unlock?.();
-        if (document.fullscreenElement) {
-          void document.exitFullscreen().catch(() => {});
-        }
-      } catch {
-        // ignora erro ao liberar tela cheia
-      }
+      exitPlayerLandscape();
     };
   }, [flushWatchTime]);
 
-  // Busca fontes reais dos addons se houver poucas fontes ou placeholder
+  // Busca fontes reais dos addons em segundo plano sem reiniciar o vídeo se já estiver reproduzindo uma fonte válida
   const refreshStreams = useCallback(
     async (force = false) => {
-      if (!force && allStreams.length > 1 && !isPlaceholderStream(currentStream)) return;
+      if (!force && allStreamsRef.current.length > 1 && !isPlaceholderStream(currentStreamRef.current)) {
+        return;
+      }
       setLoadingStreams(true);
       try {
-        const resolved = await resolveStreamsForAnime(addons, meta, episode);
+        const resolved = await resolveStreamsForAnime(addons, meta, episode, force);
         if (resolved.length > 0) {
-          setAllStreams(resolved);
-          if (isPlaceholderStream(currentStreamRef.current) && resolved[0]) {
+          const active = currentStreamRef.current;
+          const merged =
+            active.url && !isPlaceholderStream(active) && !resolved.some((r) => r.url === active.url)
+              ? [active, ...resolved]
+              : resolved;
+          setAllStreams(merged);
+          if (isPlaceholderStream(active) || streamErrorRef.current) {
             setCurrentStream(resolved[0]);
             setStreamError(null);
           }
@@ -464,7 +438,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
         setLoadingStreams(false);
       }
     },
-    [addons, meta, episode, allStreams.length, currentStream],
+    [addons, meta, episode],
   );
 
   useEffect(() => {
@@ -658,23 +632,21 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   }, [selectedSubId, videoReady]);
 
   // Tenta alternar automaticamente para a próxima transmissão jogável em caso de erro de stream
-  const tryNextAvailableStream = useCallback(
-    (failedUrl?: string): boolean => {
-      if (failedUrl) failedUrlsRef.current.add(failedUrl);
-      const next = allStreams.find(
-        (st) => st.url && st.isDirectPlayable && !failedUrlsRef.current.has(st.url),
-      );
-      if (!next) return false;
-      setStreamError(null);
-      setBuffering(true);
-      setVideoReady(false);
-      setCurrentStream(next);
-      return true;
-    },
-    [allStreams],
-  );
+  const tryNextAvailableStream = useCallback((failedUrl?: string): boolean => {
+    if (failedUrl) failedUrlsRef.current.add(failedUrl);
+    const next = allStreamsRef.current.find(
+      (st) => st.url && st.isDirectPlayable && !failedUrlsRef.current.has(st.url),
+    );
+    if (!next) return false;
+    setStreamError(null);
+    setAutoplayBlocked(false);
+    setBuffering(true);
+    setVideoReady(false);
+    setCurrentStream(next);
+    return true;
+  }, []);
 
-  // Motor real de vídeo (HTML5 direto + HLS.js para .m3u8)
+  // Motor real de vídeo (HTML5 direto + HLS.js para .m3u8) — estabilizado por refs para nunca reiniciar à toa
   const attachStreamToVideo = useCallback(
     (url: string, forceHls = false) => {
       const video = videoRef.current;
@@ -689,15 +661,33 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
       setActiveHlsAudioIdx(-1);
       setEmbeddedSubTracks([]);
       setVideoReady(false);
+      setAutoplayBlocked(false);
       setBuffering(true);
       setStreamError(null);
       initialSeekAppliedRef.current = false;
+
+      const tryPlayVideo = () => {
+        const p = video.play();
+        if (p && typeof p.catch === 'function') {
+          p.catch((err: unknown) => {
+            const name =
+              typeof err === 'object' && err !== null && 'name' in err
+                ? String((err as { name?: unknown }).name || '')
+                : '';
+            if (name === 'NotAllowedError') {
+              setAutoplayBlocked(true);
+              setBuffering(false);
+              setPlaying(false);
+            }
+          });
+        }
+      };
 
       const useHls = (forceHls || isHlsUrl(url)) && Hls.isSupported();
 
       if (useHls) {
         hlsTriedFallbackRef.current.add(url);
-        const startPos = Math.max(0, currentTimeRef.current || initialPositionSeconds || 0);
+        const startPos = Math.max(0, currentTimeRef.current || initialPositionRef.current || 0);
         const hls = new Hls({
           enableWorker: true,
           lowLatencyMode: false,
@@ -726,8 +716,8 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
             })),
           );
           hls.subtitleTrack = -1;
-          video.playbackRate = speed;
-          video.play().catch(() => {});
+          video.playbackRate = speedRef.current;
+          tryPlayVideo();
         });
 
         hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, (_evt, data) => {
@@ -756,17 +746,14 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
       } else {
         video.src = url;
         video.load();
-        video.play().catch(() => {});
+        tryPlayVideo();
       }
     },
-    [initialPositionSeconds, speed, tryNextAvailableStream],
+    [tryNextAvailableStream],
   );
 
   useEffect(() => {
-    if (!currentStream.url) {
-      setBuffering(loadingStreams);
-      return;
-    }
+    if (!currentStream.url) return;
     attachStreamToVideo(currentStream.url, false);
     return () => {
       if (hlsRef.current) {
@@ -774,7 +761,46 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
         hlsRef.current = null;
       }
     };
-  }, [currentStream.url, attachStreamToVideo, loadingStreams]);
+  }, [currentStream.url, attachStreamToVideo]);
+
+  useEffect(() => {
+    if (!currentStream.url) {
+      setBuffering(loadingStreams);
+    }
+  }, [currentStream.url, loadingStreams]);
+
+  // Watchdog contra travamento silencioso (tenta HLS aos 7.5s se proxy ocultar extensão e troca fonte aos 15s)
+  useEffect(() => {
+    const activeUrl = currentStream.url;
+    if (!activeUrl || videoReady || streamError || autoplayBlocked) return;
+
+    const hlsFallbackTimer = window.setTimeout(() => {
+      if (Hls.isSupported() && !hlsTriedFallbackRef.current.has(activeUrl)) {
+        attachStreamToVideo(activeUrl, true);
+      }
+    }, 7500);
+
+    const stallTimer = window.setTimeout(() => {
+      if (!tryNextAvailableStream(activeUrl)) {
+        setBuffering(false);
+        setStreamError(
+          'O servidor desta transmissão demorou muito para responder. Escolha outra opção em Fontes ou toque em Buscar de novo.',
+        );
+      }
+    }, 15000);
+
+    return () => {
+      window.clearTimeout(hlsFallbackTimer);
+      window.clearTimeout(stallTimer);
+    };
+  }, [
+    currentStream.url,
+    videoReady,
+    streamError,
+    autoplayBlocked,
+    attachStreamToVideo,
+    tryNextAvailableStream,
+  ]);
 
   // Atualiza relógio de término a cada 20s
   useEffect(() => {
@@ -979,15 +1005,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   };
 
   const handleClose = useCallback(() => {
-    try {
-      const orientation = screen.orientation as unknown as { unlock?: () => void } | undefined;
-      orientation?.unlock?.();
-      if (document.fullscreenElement) {
-        void document.exitFullscreen().catch(() => {});
-      }
-    } catch {
-      // ignora erro ao liberar tela cheia
-    }
+    exitPlayerLandscape();
     lastWatchTickMsRef.current = null;
     flushWatchTime(true);
     commitProgress(true);
@@ -1041,9 +1059,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     }
 
     const rect = e.currentTarget.getBoundingClientRect();
-    const relX = isLandscape
-      ? (e.clientX - rect.left) / Math.max(1, rect.width)
-      : (e.clientY - rect.top) / Math.max(1, rect.height);
+    const relX = (e.clientX - rect.left) / Math.max(1, rect.width);
     const zone: 'left' | 'center' | 'right' =
       relX < 0.34 ? 'left' : relX > 0.66 ? 'right' : 'center';
 
@@ -1176,11 +1192,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
       onMouseMove={() => {
         if (showControls) resetControlsTimer();
       }}
-      className={`fixed z-[65] bg-black flex flex-row overflow-hidden select-none touch-manipulation ${
-        isLandscape
-          ? 'inset-0 w-full h-full'
-          : 'top-0 left-full w-[100dvh] h-[100dvw] rotate-90 origin-top-left'
-      }`}
+      className="fixed inset-0 w-full h-full z-[65] bg-black flex flex-row overflow-hidden select-none touch-manipulation"
     >
       <div className="relative flex-1 min-w-0 h-full flex flex-col justify-between overflow-hidden">
       <input
@@ -1191,12 +1203,21 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
         className="hidden"
       />
 
+      {/* Backdrop suave enquanto o stream ainda está preparando (evita ícone cinza gigante da WebView) */}
+      {(!videoReady || !currentStream.url) && (
+        <div
+          className="absolute inset-0 nuvio-grain bg-cover bg-center opacity-30 pointer-events-none"
+          style={{ backgroundImage: `url(${meta.background || meta.poster || ''})` }}
+        />
+      )}
+
       {/* Vídeo HTML5 / HLS real conectado diretamente ao stream do addon */}
-      {currentStream.url ? (
+      {currentStream.url && (
         <video
           ref={videoRef}
           autoPlay
           playsInline
+          preload="auto"
           muted={muted}
           onLoadedMetadata={(e) => {
             const v = e.currentTarget;
@@ -1216,6 +1237,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
             syncNativeTextTracks();
             setVideoReady(true);
             setBuffering(false);
+            setAutoplayBlocked(false);
             setPlaying(!v.paused);
             setStreamError(null);
           }}
@@ -1235,10 +1257,15 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
           onPlaying={() => {
             hasPlayedRef.current = true;
             lastWatchTickMsRef.current = Date.now();
+            setVideoReady(true);
+            setAutoplayBlocked(false);
             setBuffering(false);
             setPlaying(true);
           }}
-          onCanPlay={() => setBuffering(false)}
+          onCanPlay={() => {
+            setVideoReady(true);
+            setBuffering(false);
+          }}
           onTimeUpdate={(e) => {
             const v = e.currentTarget;
             const t = v.currentTime;
@@ -1319,18 +1346,15 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
               'Esta transmissão não pôde ser reproduzida no navegador. Escolha outra fonte em Fontes.',
             );
           }}
-          className={`absolute inset-0 w-full h-full bg-black transition-transform duration-200 ${
+          className={`absolute inset-0 w-full h-full bg-black transition-all duration-200 ${
+            videoReady ? 'opacity-100' : 'opacity-0'
+          } ${
             fitMode === 'contain'
               ? 'object-contain'
               : fitMode === 'cover'
                 ? 'object-cover'
                 : 'object-cover scale-[1.12]'
           }`}
-        />
-      ) : (
-        <div
-          className="absolute inset-0 nuvio-grain bg-cover bg-center opacity-30"
-          style={{ backgroundImage: `url(${meta.background || meta.poster || ''})` }}
         />
       )}
 
@@ -1407,13 +1431,35 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
       )}
 
       {/* Indicador de carregamento / buffering */}
-      {buffering && !streamError && (
+      {buffering && !streamError && !autoplayBlocked && (
         <div className="absolute inset-0 z-10 flex flex-col items-center justify-center pointer-events-none animate-nuvio-fade">
           <AnimixLoader
             variant="section"
             label={videoReady ? undefined : `Carregando ${currentStream.addonName || 'transmissão'}...`}
             sublabel={videoReady ? undefined : `${currentStream.quality} · ${currentStream.title || meta.name}`}
           />
+        </div>
+      )}
+
+      {/* Botão de início manual caso a WebView bloqueie autoplay sem toque */}
+      {autoplayBlocked && !streamError && (
+        <div className="absolute inset-0 z-[22] flex items-center justify-center bg-black/55 backdrop-blur-sm animate-nuvio-fade">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setAutoplayBlocked(false);
+              const v = videoRef.current;
+              if (v) {
+                v.play().catch(() => {});
+                setPlaying(true);
+              }
+            }}
+            className="px-6 py-3.5 rounded-full bg-white text-[#090909] font-semibold text-[14px] flex items-center gap-2.5 shadow-2xl active:scale-95 transition cursor-pointer"
+          >
+            <Play className="w-5 h-5 fill-current" />
+            <span>Toque para reproduzir</span>
+          </button>
         </div>
       )}
 
@@ -1469,7 +1515,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
 
       {/* Botão de desbloqueio quando a tela está travada */}
       {screenLocked && (
-        <div className="absolute top-4 left-5 z-30 animate-nuvio-fade">
+        <div className="absolute top-[max(1rem,var(--safe-top))] left-[max(1.25rem,var(--safe-left))] z-30 animate-nuvio-fade">
           <button
             type="button"
             onClick={(e) => {
@@ -1488,7 +1534,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
       {/* Topo do Player */}
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`relative z-20 flex items-center justify-between gap-2.5 px-4 sm:px-8 pt-3 sm:pt-5 transition-all duration-200 ${
+        className={`relative z-20 flex items-center justify-between gap-2.5 pl-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] sm:px-8 pt-[max(0.75rem,var(--safe-top))] sm:pt-5 transition-all duration-200 ${
           showControls && !screenLocked
             ? 'opacity-100 translate-y-0'
             : 'opacity-0 -translate-y-4 pointer-events-none'
@@ -1653,7 +1699,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
       {/* Base: Timeline com buffer + Termina às + Dock de ações (Legendas, Áudio, Fontes, Episódios, Próximo) */}
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`relative z-20 max-w-5xl w-full mx-auto px-4 sm:px-8 pb-3 sm:pb-6 transition-all duration-200 ${
+        className={`relative z-20 max-w-5xl w-full mx-auto pl-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] sm:px-8 pb-[max(0.75rem,var(--safe-bottom))] sm:pb-6 transition-all duration-200 ${
           showControls && !screenLocked
             ? 'opacity-100 translate-y-0'
             : 'opacity-0 translate-y-4 pointer-events-none'

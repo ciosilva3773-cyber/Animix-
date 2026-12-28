@@ -36,6 +36,7 @@ import { ToastHost } from './components/ToastHost';
 import { AnimixLoader, TopProgressBar } from './components/AnimixLoader';
 import { OfflineIndicator, UpdateBanner } from './components/UpdateBanner';
 import { useAppUpdater } from './hooks/useAppUpdater';
+import { App as CapApp } from '@capacitor/app';
 
 export default function App() {
   const store = useNuvioStore();
@@ -66,6 +67,64 @@ export default function App() {
       setSettingsPanelRequest(undefined);
     }
   }, [selectedTab, settingsPanelRequest]);
+
+  useEffect(() => {
+    const handleBack = () => {
+      if (playerLaunch) {
+        setPlayerLaunch(null);
+      } else if (partyMeta) {
+        setPartyMeta(null);
+      } else if (streamsTarget) {
+        setStreamsTarget(null);
+      } else if (activeFolder) {
+        setActiveFolder(null);
+      } else if (showCalendar) {
+        setShowCalendar(false);
+      } else if (showDownloads) {
+        setShowDownloads(false);
+      } else if (showProfileSwitcher) {
+        setShowProfileSwitcher(false);
+      } else if (selectedPersonId) {
+        setSelectedPersonId(null);
+      } else if (selectedMeta) {
+        setSelectedMeta(null);
+      } else if (selectedTab !== 'home') {
+        setSelectedTab('home');
+      } else {
+        try {
+          void CapApp.exitApp();
+        } catch {
+          window.history.back();
+        }
+      }
+    };
+
+    const listenerPromise = CapApp.addListener('backButton', () => {
+      handleBack();
+    });
+
+    const onPopState = () => {
+      handleBack();
+    };
+
+    window.addEventListener('popstate', onPopState);
+
+    return () => {
+      listenerPromise.then((l) => l.remove()).catch(() => {});
+      window.removeEventListener('popstate', onPopState);
+    };
+  }, [
+    playerLaunch,
+    partyMeta,
+    streamsTarget,
+    activeFolder,
+    showCalendar,
+    showDownloads,
+    showProfileSwitcher,
+    selectedPersonId,
+    selectedMeta,
+    selectedTab,
+  ]);
 
   const heroItems = useMemo(() => {
     const pinned = HERO_IDS.map((id) => store.allKnownMeta.find((m) => m.id === id)).filter(
@@ -116,47 +175,115 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const isPlayableDirectUrl = (url?: string): boolean =>
+    Boolean(
+      url &&
+        /^https?:\/\//i.test(url) &&
+        !/commondatastorage\.googleapis\.com\/gtv-videos-bucket|storage\.googleapis\.com\/gtv-videos-bucket/i.test(
+          url,
+        ),
+    );
+
   const quickPlay = async (meta: MetaPreview, episode?: EpisodeVideo, initialPos = 0) => {
-    setResolvingMeta(true);
-    try {
-      const realStreams = await resolveStreamsForAnime(store.addons, meta, episode);
-      const chosen = realStreams[0] ?? buildDemoStreamsForMeta(meta)[0];
-      setPartyMeta(null);
-      setPlayerLaunch({
-        meta,
-        episode: episode ?? meta.videos?.[0],
-        stream: chosen,
-        availableStreams: realStreams,
-        initialPositionSeconds: initialPos,
-      });
-    } catch {
-      const fallback = buildDemoStreamsForMeta(meta)[0];
-      setPartyMeta(null);
-      setPlayerLaunch({
-        meta,
-        episode: episode ?? meta.videos?.[0],
-        stream: fallback,
-        initialPositionSeconds: initialPos,
-      });
-    } finally {
-      setResolvingMeta(false);
-    }
+    const targetEpisode = episode ?? meta.videos?.[0];
+    setPartyMeta(null);
+    const placeholder = buildDemoStreamsForMeta(meta)[0];
+    setPlayerLaunch({
+      meta,
+      episode: targetEpisode,
+      stream: placeholder,
+      availableStreams: [],
+      initialPositionSeconds: initialPos,
+    });
   };
 
-  const resumeItem = async (item: ContinueWatchingItem) => {
-    setResolvingMeta(true);
-    try {
-      const resolved = await store.resolveMeta(item.type, item.metaId);
-      if (!resolved) return;
-      const ep =
-        item.seasonNumber && item.episodeNumber
-          ? resolved.videos?.find(
-              (v) => v.season === item.seasonNumber && v.episode === item.episodeNumber,
-            )
-          : undefined;
-      quickPlay(resolved, ep, item.positionSeconds);
-    } finally {
-      setResolvingMeta(false);
+  const resumeItem = (item: ContinueWatchingItem) => {
+    const localMeta = store.allKnownMeta.find((m) => m.id === item.metaId);
+    const parsedAnilistId = item.metaId.startsWith('anilist:')
+      ? Number(item.metaId.replace('anilist:', ''))
+      : localMeta?.anilistId;
+
+    const baseMeta: MetaPreview = localMeta ?? {
+      id: item.metaId,
+      type: item.type,
+      name: item.name,
+      year: '',
+      poster: item.poster,
+      background: item.background ?? item.poster,
+      description: '',
+      genres: [],
+      addonId: 'animix',
+      anilistId: Number.isFinite(parsedAnilistId) ? parsedAnilistId : undefined,
+    };
+
+    const fallbackEpisode: EpisodeVideo | undefined =
+      item.seasonNumber && item.episodeNumber
+        ? {
+            id: `${item.metaId}:${item.seasonNumber}:${item.episodeNumber}`,
+            season: item.seasonNumber,
+            episode: item.episodeNumber,
+            title: item.episodeTitle || `Episódio ${item.episodeNumber}`,
+            overview: '',
+            released: '',
+            thumbnail: item.background || item.poster,
+          }
+        : undefined;
+
+    const localEpisode =
+      (item.seasonNumber && item.episodeNumber
+        ? baseMeta.videos?.find(
+            (v) => v.season === item.seasonNumber && v.episode === item.episodeNumber,
+          )
+        : baseMeta.videos?.[0]) ?? fallbackEpisode;
+
+    setPartyMeta(null);
+
+    if (item.positionSeconds > 0 && isPlayableDirectUrl(item.sampleVideoUrl)) {
+      const resumeStream: StreamItem = {
+        id: `resume:${item.metaId}:${item.seasonNumber ?? 1}:${item.episodeNumber ?? 1}`,
+        addonId: 'resume-cache',
+        addonName: item.providerName?.split('·')[0]?.trim() || 'Fonte anterior',
+        title: item.providerName || item.name,
+        subtitle: 'Retomando episódio',
+        url: item.sampleVideoUrl,
+        quality: item.providerName?.includes('4K')
+          ? '4K'
+          : item.providerName?.includes('720p')
+            ? '720p'
+            : '1080p',
+        isDirectPlayable: true,
+      };
+      setPlayerLaunch({
+        meta: baseMeta,
+        episode: localEpisode,
+        stream: resumeStream,
+        availableStreams: [resumeStream],
+        initialPositionSeconds: item.positionSeconds,
+      });
+    } else {
+      void quickPlay(baseMeta, localEpisode, item.positionSeconds);
+    }
+
+    // Enriquece metadados e lista completa de episódios em segundo plano sem bloquear o player
+    if (!localMeta?.videos || localMeta.videos.length === 0) {
+      void store.resolveMeta(item.type, item.metaId, baseMeta).then((resolved) => {
+        if (!resolved) return;
+        const matchedEp =
+          (item.seasonNumber && item.episodeNumber
+            ? resolved.videos?.find(
+                (v) => v.season === item.seasonNumber && v.episode === item.episodeNumber,
+              )
+            : resolved.videos?.[0]) ?? fallbackEpisode;
+        setPlayerLaunch((curr) =>
+          curr && curr.meta.id === item.metaId
+            ? {
+                ...curr,
+                meta: resolved,
+                episode: matchedEp ?? curr.episode,
+              }
+            : curr,
+        );
+      });
     }
   };
 

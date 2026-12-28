@@ -44,9 +44,9 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
   }, [allKnownMeta, filter, ageFilter, currentYear]);
 
   return (
-    <div className="min-h-screen pt-20 pb-28 md:pb-16 px-4 sm:px-6 lg:px-10 max-w-[1440px] mx-auto animate-nuvio-fade">
+    <div className="min-h-screen pt-[calc(4.75rem+var(--safe-top))] pb-[calc(7.5rem+var(--safe-bottom))] md:pb-16 px-4 sm:px-6 lg:px-10 max-w-[1440px] mx-auto animate-nuvio-fade">
       <div className="mb-5">
-        <h1 className="font-display text-[28px] sm:text-[34px] font-bold tracking-tight text-white">
+        <h1 className="font-display text-[26px] sm:text-[34px] font-bold tracking-tight text-white">
           Descobrir
         </h1>
         <p className="text-[13px] text-[#A3A3A8] mt-1">
