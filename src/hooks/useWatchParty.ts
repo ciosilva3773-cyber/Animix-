@@ -10,23 +10,15 @@ import {
   WatchRoomParticipant,
 } from '../types/nuvio';
 import {
-  createWatchRoom,
-  deleteRoomMessage,
-  endWatchRoom,
-  joinWatchRoom,
-  leaveWatchRoom,
-  sendRoomMessage,
-  subscribeWatchRoom,
-  toggleMessageReaction,
-  toggleParticipantReady,
-  touchParticipantHeartbeat,
-  updateRoomControlLock,
-  updateRoomMedia,
-  updateRoomPlayback,
+  buildMemberIdentity,
+  checkPartyServerHealth,
+  getCustomPartyServerUrl,
+  resolvePartyEndpoints,
+  setCustomPartyServerUrl,
+  WatchPartyClient,
   type SendMessageInput,
+  type WatchPartyHealth,
 } from '../services/watchParty';
-
-const ACTIVE_ROOM_KEY = 'animix_active_watch_room_v1';
 
 export interface UseWatchPartyOptions {
   cloudUser: User | null;
@@ -35,20 +27,17 @@ export interface UseWatchPartyOptions {
 }
 
 export function useWatchParty({ cloudUser, activeProfile, showToast }: UseWatchPartyOptions) {
-  const [activeRoomCode, setActiveRoomCode] = useState<string | null>(() => {
-    try {
-      const fromUrl = new URLSearchParams(window.location.search).get('sala');
-      if (fromUrl) return null; // wait for explicit join / auto-open in App
-      return window.localStorage.getItem(ACTIVE_ROOM_KEY) || null;
-    } catch {
-      return null;
-    }
-  });
   const [room, setRoom] = useState<WatchRoomDoc | null>(null);
   const [participants, setParticipants] = useState<WatchRoomParticipant[]>([]);
   const [messages, setMessages] = useState<PartyMessage[]>([]);
+  const [myUid, setMyUid] = useState<string>('');
   const [roomBusy, setRoomBusy] = useState(false);
   const [roomError, setRoomError] = useState<string | null>(null);
+  const [connectionStatus, setConnectionStatus] = useState<
+    'disconnected' | 'connecting' | 'connected' | 'reconnecting'
+  >('disconnected');
+  const [serverHealth, setServerHealth] = useState<WatchPartyHealth | null>(null);
+  const [customServerUrl, setCustomServerUrlState] = useState<string>(() => getCustomPartyServerUrl());
   const [pendingInviteCode, setPendingInviteCode] = useState<string | null>(() => {
     try {
       const raw = new URLSearchParams(window.location.search).get('sala');
@@ -60,120 +49,163 @@ export function useWatchParty({ cloudUser, activeProfile, showToast }: UseWatchP
     }
   });
 
-  const lastHeartbeatRef = useRef<number>(0);
+  const clientRef = useRef<WatchPartyClient | null>(null);
+  const showToastRef = useRef(showToast);
+  showToastRef.current = showToast;
 
-  // Persist active room code so page refresh can reconnect cleanly
+  const memberIdentity = useMemo(
+    () => buildMemberIdentity(activeProfile, cloudUser),
+    [activeProfile, cloudUser],
+  );
+
+  // Initialize singleton WebSocket client
   useEffect(() => {
-    try {
-      if (activeRoomCode) {
-        window.localStorage.setItem(ACTIVE_ROOM_KEY, activeRoomCode);
-      } else {
-        window.localStorage.removeItem(ACTIVE_ROOM_KEY);
-      }
-    } catch {
-      // ignore storage errors
-    }
-  }, [activeRoomCode]);
-
-  // Real-time Firestore listener when signed in and inside a room
-  useEffect(() => {
-    if (!cloudUser || !cloudUser.emailVerified || !activeRoomCode) {
-      setRoom(null);
-      setParticipants([]);
-      setMessages([]);
-      return;
-    }
-
-    const unsub = subscribeWatchRoom(activeRoomCode, {
-      onRoom: (nextRoom) => {
-        if (!nextRoom) {
-          setRoom(null);
-          setActiveRoomCode(null);
-          setRoomError('Esta sala não está mais disponível.');
-          return;
-        }
+    const client = new WatchPartyClient({
+      onConnectionChange: (status) => {
+        setConnectionStatus(status);
+      },
+      onRoomInit: ({ room: nextRoom, participants: nextMembers, messages: nextMsgs, memberUid }) => {
+        setRoom(nextRoom);
+        setParticipants(nextMembers);
+        setMessages(nextMsgs);
+        setMyUid(memberUid);
+        setRoomError(null);
+      },
+      onRoomUpdate: (nextRoom) => {
         setRoom(nextRoom);
         setRoomError(null);
+      },
+      onRoomClosed: () => {
+        setRoom(null);
+        setParticipants([]);
+        setMessages([]);
+        setRoomError('A sala foi encerrada pelo anfitrião.');
+        showToastRef.current('A sala foi encerrada pelo anfitrião.');
       },
       onParticipants: (nextMembers) => {
         setParticipants(nextMembers);
       },
-      onMessages: (nextMsgs) => {
-        setMessages(nextMsgs);
+      onMessage: (newMsg) => {
+        // Idempotent message append guarded by message ID
+        setMessages((prev) => {
+          if (prev.some((m) => m.id === newMsg.id)) return prev;
+          return [...prev, newMsg];
+        });
       },
-      onError: () => {
-        setRoomError('Não foi possível sincronizar com a sala. Entre novamente usando o código.');
+      onMessageReactions: (messageId, reactions) => {
+        setMessages((prev) =>
+          prev.map((m) => (m.id === messageId ? { ...m, reactions } : m)),
+        );
+      },
+      onMessageDeleted: (messageId) => {
+        setMessages((prev) => prev.filter((m) => m.id !== messageId));
+      },
+      onError: (errMsg) => {
+        setRoomError(errMsg);
+        showToastRef.current(errMsg);
       },
     });
-
-    // Gentle presence heartbeat every 45s only when tab is visible
-    const hb = window.setInterval(() => {
-      if (document.visibilityState !== 'visible') return;
-      if (Date.now() - lastHeartbeatRef.current < 40000) return;
-      lastHeartbeatRef.current = Date.now();
-      touchParticipantHeartbeat(activeRoomCode, cloudUser.uid).catch(() => {});
-    }, 45000);
+    clientRef.current = client;
 
     return () => {
-      unsub();
-      window.clearInterval(hb);
+      client.destroy();
+      clientRef.current = null;
     };
-  }, [cloudUser, activeRoomCode]);
+  }, []);
+
+  const refreshServerHealth = useCallback(async () => {
+    const health = await checkPartyServerHealth();
+    setServerHealth(health);
+    return health;
+  }, []);
+
+  useEffect(() => {
+    void refreshServerHealth();
+  }, [refreshServerHealth, customServerUrl]);
+
+  const updateServerUrl = useCallback(
+    async (rawUrl: string) => {
+      try {
+        const cleaned = setCustomPartyServerUrl(rawUrl);
+        setCustomServerUrlState(cleaned);
+        const health = await checkPartyServerHealth();
+        setServerHealth(health);
+        clientRef.current?.reconnectNow();
+        showToast(
+          cleaned
+            ? health.ok
+              ? 'Servidor personalizado conectado!'
+              : 'Servidor salvo, mas não respondeu ao teste.'
+            : 'Usando o servidor integrado do Animix.',
+        );
+        return health;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Endereço de servidor inválido.';
+        showToast(msg);
+        throw err;
+      }
+    },
+    [showToast],
+  );
+
+  const activeRoomCode = room?.active ? room.roomCode : null;
+  const effectiveUid = myUid || memberIdentity.uid;
 
   const isHost = useMemo(
-    () => Boolean(room && cloudUser && room.hostUid === cloudUser.uid),
-    [room, cloudUser],
+    () => Boolean(room && room.active && effectiveUid && room.hostUid === effectiveUid),
+    [room, effectiveUid],
   );
 
   const canControlPlayback = useMemo(
-    () => Boolean(room && cloudUser && (room.hostUid === cloudUser.uid || room.controlLock === 'everyone')),
-    [room, cloudUser],
+    () =>
+      Boolean(
+        room &&
+          room.active &&
+          (room.hostUid === effectiveUid || room.controlLock === 'everyone'),
+      ),
+    [room, effectiveUid],
   );
 
   const myParticipant = useMemo(
-    () => (cloudUser ? participants.find((p) => p.uid === cloudUser.uid) ?? null : null),
-    [participants, cloudUser],
+    () => participants.find((p) => p.uid === effectiveUid) ?? null,
+    [participants, effectiveUid],
   );
 
   const createRoom = useCallback(
-    async (meta: MetaPreview, episode?: EpisodeVideo, controlLock: PartyControlLock = 'host_only') => {
-      if (!cloudUser || !cloudUser.emailVerified) {
-        showToast('Entre com Google para criar uma sala.');
-        return null;
-      }
+    async (
+      meta: MetaPreview,
+      episode?: EpisodeVideo,
+      controlLock: PartyControlLock = 'host_only',
+    ) => {
+      const client = clientRef.current;
+      if (!client) return null;
       setRoomBusy(true);
       setRoomError(null);
       try {
-        const created = await createWatchRoom(cloudUser, activeProfile, meta, episode, controlLock);
-        setRoom(created);
-        setActiveRoomCode(created.roomCode);
+        const created = await client.createRoom(memberIdentity, meta, episode, controlLock);
         setPendingInviteCode(null);
         showToast(`Sala ${created.roomCode} criada!`);
         return created;
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Erro ao criar sala.';
+        const msg = err instanceof Error ? err.message : 'Não foi possível criar a sala.';
         setRoomError(msg);
-        showToast('Não foi possível criar a sala.');
+        showToast(msg);
         return null;
       } finally {
         setRoomBusy(false);
       }
     },
-    [cloudUser, activeProfile, showToast],
+    [memberIdentity, showToast],
   );
 
   const joinRoom = useCallback(
     async (code: string) => {
-      if (!cloudUser || !cloudUser.emailVerified) {
-        showToast('Entre com Google para entrar em uma sala.');
-        return null;
-      }
+      const client = clientRef.current;
+      if (!client) return null;
       setRoomBusy(true);
       setRoomError(null);
       try {
-        const joined = await joinWatchRoom(code, cloudUser, activeProfile);
-        setRoom(joined);
-        setActiveRoomCode(joined.roomCode);
+        const joined = await client.joinRoom(code, memberIdentity);
         setPendingInviteCode(null);
         try {
           const url = new URL(window.location.href);
@@ -182,143 +214,101 @@ export function useWatchParty({ cloudUser, activeProfile, showToast }: UseWatchP
             window.history.replaceState({}, '', url.toString());
           }
         } catch {
-          // ignore history error
+          // ignore history errors
         }
         showToast(`Você entrou na sala ${joined.roomCode}!`);
         return joined;
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Erro ao entrar na sala.';
+        const msg = err instanceof Error ? err.message : 'Código de sala inválido ou encerrado.';
         setRoomError(msg);
-        showToast(msg.includes('Sala ') ? msg : 'Código de sala inválido ou encerrado.');
+        showToast(msg);
         return null;
       } finally {
         setRoomBusy(false);
       }
     },
-    [cloudUser, activeProfile, showToast],
+    [memberIdentity, showToast],
   );
 
   const leaveRoom = useCallback(async () => {
-    if (!activeRoomCode || !cloudUser) {
-      setActiveRoomCode(null);
-      setRoom(null);
-      return;
-    }
-    const code = activeRoomCode;
-    setActiveRoomCode(null);
+    clientRef.current?.leaveRoom();
     setRoom(null);
     setParticipants([]);
     setMessages([]);
-    try {
-      await leaveWatchRoom(code, cloudUser, activeProfile);
-      showToast('Você saiu da sala.');
-    } catch {
-      // ignore error when leaving
-    }
-  }, [activeRoomCode, cloudUser, activeProfile, showToast]);
+    setRoomError(null);
+    showToast('Você saiu da sala.');
+  }, [showToast]);
 
   const closeRoom = useCallback(async () => {
     if (!activeRoomCode || !isHost) return;
     const code = activeRoomCode;
-    setActiveRoomCode(null);
+    clientRef.current?.closeRoom();
     setRoom(null);
     setParticipants([]);
     setMessages([]);
-    try {
-      await endWatchRoom(code);
-      showToast(`Sala ${code} encerrada.`);
-    } catch {
-      showToast('Não foi possível encerrar a sala.');
-    }
+    setRoomError(null);
+    showToast(`Sala ${code} encerrada.`);
   }, [activeRoomCode, isHost, showToast]);
 
   const syncPlayback = useCallback(
-    async (patch: { playbackStatus: 'playing' | 'paused'; positionSeconds: number; playbackRate?: number }) => {
+    (patch: { playbackStatus: 'playing' | 'paused'; positionSeconds: number; playbackRate?: number }) => {
       if (!activeRoomCode || !canControlPlayback) return;
-      try {
-        await updateRoomPlayback(activeRoomCode, patch);
-      } catch {
-        // ignore transient sync errors
-      }
+      clientRef.current?.syncPlayback(patch);
     },
     [activeRoomCode, canControlPlayback],
   );
 
   const changeRoomMedia = useCallback(
-    async (meta: MetaPreview, episode?: EpisodeVideo) => {
+    (meta: MetaPreview, episode?: EpisodeVideo) => {
       if (!activeRoomCode || !isHost) return;
-      try {
-        await updateRoomMedia(activeRoomCode, meta, episode);
-      } catch {
-        showToast('Erro ao atualizar o episódio da sala.');
-      }
+      clientRef.current?.changeMedia(meta, episode);
     },
-    [activeRoomCode, isHost, showToast],
+    [activeRoomCode, isHost],
   );
 
   const setControlLock = useCallback(
-    async (next: PartyControlLock) => {
+    (next: PartyControlLock) => {
       if (!activeRoomCode || !isHost) return;
-      try {
-        await updateRoomControlLock(activeRoomCode, next);
-        showToast(next === 'everyone' ? 'Todos podem controlar o player.' : 'Apenas o anfitrião controla.');
-      } catch {
-        showToast('Erro ao alterar permissão da sala.');
-      }
+      clientRef.current?.setControlLock(next);
+      showToast(next === 'everyone' ? 'Todos podem controlar o player.' : 'Apenas o anfitrião controla.');
     },
     [activeRoomCode, isHost, showToast],
   );
 
   const setReady = useCallback(
-    async (ready: boolean) => {
-      if (!activeRoomCode || !cloudUser) return;
-      try {
-        await toggleParticipantReady(activeRoomCode, cloudUser.uid, ready);
-      } catch {
-        // ignore
-      }
+    (ready: boolean) => {
+      if (!activeRoomCode) return;
+      clientRef.current?.setReady(ready);
     },
-    [activeRoomCode, cloudUser],
+    [activeRoomCode],
   );
 
   const sendMessage = useCallback(
     async (input: SendMessageInput) => {
-      if (!activeRoomCode || !cloudUser || !cloudUser.emailVerified) {
-        showToast('Entre na sala para enviar mensagens.');
-        return;
-      }
       try {
-        await sendRoomMessage(activeRoomCode, cloudUser, activeProfile, input);
+        clientRef.current?.sendMessage(input);
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Erro ao enviar mensagem.';
         showToast(msg);
       }
     },
-    [activeRoomCode, cloudUser, activeProfile, showToast],
+    [showToast],
   );
 
   const reactToMessage = useCallback(
-    async (message: PartyMessage, emoji: string) => {
-      if (!activeRoomCode || !cloudUser) return;
-      try {
-        await toggleMessageReaction(activeRoomCode, message, emoji, cloudUser.uid);
-      } catch {
-        // ignore
-      }
+    (message: PartyMessage, emoji: string) => {
+      if (!activeRoomCode) return;
+      clientRef.current?.reactToMessage(message.id, emoji);
     },
-    [activeRoomCode, cloudUser],
+    [activeRoomCode],
   );
 
   const removeMessage = useCallback(
-    async (messageId: string) => {
+    (messageId: string) => {
       if (!activeRoomCode) return;
-      try {
-        await deleteRoomMessage(activeRoomCode, messageId);
-      } catch {
-        showToast('Não foi possível apagar a mensagem.');
-      }
+      clientRef.current?.deleteMessage(messageId);
     },
-    [activeRoomCode, showToast],
+    [activeRoomCode],
   );
 
   const copyInviteLink = useCallback(
@@ -339,6 +329,8 @@ export function useWatchParty({ cloudUser, activeProfile, showToast }: UseWatchP
     [activeRoomCode, showToast],
   );
 
+  const activeServerEndpoint = useMemo(() => resolvePartyEndpoints().wsUrl, [customServerUrl]);
+
   return {
     activeRoomCode,
     room,
@@ -349,8 +341,15 @@ export function useWatchParty({ cloudUser, activeProfile, showToast }: UseWatchP
     isHost,
     canControlPlayback,
     myParticipant,
+    currentUserUid: effectiveUid,
+    connectionStatus,
+    serverHealth,
+    customServerUrl,
+    activeServerEndpoint,
     pendingInviteCode,
     clearPendingInviteCode: () => setPendingInviteCode(null),
+    refreshServerHealth,
+    updateServerUrl,
     createRoom,
     joinRoom,
     leaveRoom,

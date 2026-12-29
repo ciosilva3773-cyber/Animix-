@@ -443,8 +443,8 @@ export default function App() {
           partyParticipants={watchParty.participants}
           partyIsHost={watchParty.isHost}
           partyCanControl={watchParty.canControlPlayback}
-          currentUserUid={store.cloudUser?.uid}
-          signedIn={Boolean(store.cloudUser && store.cloudUser.emailVerified)}
+          currentUserUid={watchParty.currentUserUid}
+          signedIn
           partyRoomBusy={watchParty.roomBusy}
           partyRoomError={watchParty.roomError}
           onPartySignIn={store.signInCloud}
@@ -698,8 +698,8 @@ export default function App() {
       {partyMeta && (
         <PartyView
           meta={partyMeta}
-          signedIn={Boolean(store.cloudUser && store.cloudUser.emailVerified)}
-          currentUserUid={store.cloudUser?.uid}
+          signedIn
+          currentUserUid={watchParty.currentUserUid}
           room={watchParty.room}
           participants={watchParty.participants}
           messages={watchParty.messages}
@@ -708,6 +708,11 @@ export default function App() {
           roomError={watchParty.roomError}
           myParticipant={watchParty.myParticipant}
           initialJoinCode={watchParty.pendingInviteCode}
+          serverHealth={watchParty.serverHealth}
+          customServerUrl={watchParty.customServerUrl}
+          activeServerEndpoint={watchParty.activeServerEndpoint}
+          onUpdateServerUrl={watchParty.updateServerUrl}
+          onRefreshServerHealth={watchParty.refreshServerHealth}
           onSignIn={store.signInCloud}
           onClose={() => setPartyMeta(null)}
           onCreateRoom={(meta, lock) => watchParty.createRoom(meta, meta.videos?.[0], lock)}

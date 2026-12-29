@@ -1,3 +1,4 @@
+import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
@@ -25,6 +26,10 @@ import {
   resolveRemoteVersionCode,
   type VersionCheckResponse,
 } from './src/data/appVersion.ts';
+import {
+  attachWatchPartyWebSocket,
+  registerWatchPartyRoutes,
+} from './server/watchPartyServer.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -554,6 +559,8 @@ app.get('/api/app/version', async (req, res) => {
   }
 });
 
+registerWatchPartyRoutes(app);
+
 async function startServer() {
   if (!isProduction) {
     // Desativa e limpa qualquer Service Worker antigo já instalado no navegador/WebView de preview
@@ -604,7 +611,10 @@ self.addEventListener('activate', (event) => {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const httpServer = http.createServer(app);
+  attachWatchPartyWebSocket(httpServer);
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Animix server running on port ${PORT}`);
   });
 }

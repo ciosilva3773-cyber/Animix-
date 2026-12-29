@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Copy, Lock, LogIn, LogOut, Plus, RefreshCw, Unlock } from 'lucide-react';
+import { Check, Copy, Lock, LogOut, Plus, RefreshCw, Unlock } from 'lucide-react';
 import {
   MetaPreview,
   PartyControlLock,
@@ -43,7 +43,7 @@ interface PlayerPartyDrawerProps {
 }
 
 export const PlayerPartyDrawer: React.FC<PlayerPartyDrawerProps> = ({
-  signedIn,
+  signedIn: _signedIn,
   currentUserUid,
   partyRoom,
   partyParticipants,
@@ -52,7 +52,7 @@ export const PlayerPartyDrawer: React.FC<PlayerPartyDrawerProps> = ({
   roomBusy,
   roomError,
   currentVideoSeconds,
-  onSignIn,
+  onSignIn: _onSignIn,
   onCreateRoom,
   onJoinRoom,
   onLeaveRoom,
@@ -174,28 +174,7 @@ export const PlayerPartyDrawer: React.FC<PlayerPartyDrawerProps> = ({
 
       {/* Conteúdo */}
       <div className="flex-1 min-h-0 mt-5 flex flex-col">
-        {!signedIn ? (
-          <div className="flex-1 flex flex-col items-center justify-center text-center px-3 space-y-3">
-            <div className="text-[14.5px] font-semibold text-white">
-              Entre para assistir em grupo
-            </div>
-            <p className="text-[12.5px] text-[#A3A3A8] leading-relaxed">
-              Use sua conta Google para criar uma sala com código, sincronizar o player e conversar
-              em tempo real.
-            </p>
-            {onSignIn && (
-              <button
-                type="button"
-                onClick={onSignIn}
-                className="h-10 px-5 rounded-xl text-[13px] font-semibold text-white inline-flex items-center gap-2 cursor-pointer transition hover:opacity-92"
-                style={{ backgroundColor: 'var(--nuvio-accent)' }}
-              >
-                <LogIn className="w-4 h-4" />
-                Entrar com Google
-              </button>
-            )}
-          </div>
-        ) : !partyRoom || !partyRoom.active ? (
+        {!partyRoom || !partyRoom.active ? (
           /* Criar ou entrar em sessão direto do player */
           <div className="flex-1 overflow-y-auto nuvio-scrollbar-hide space-y-5 pr-0.5">
             <div className="space-y-3">

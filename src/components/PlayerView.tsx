@@ -21,6 +21,7 @@ import {
   Users,
   Volume2,
   VolumeX,
+  Wifi,
   X,
 } from 'lucide-react';
 import {
@@ -57,6 +58,18 @@ import { AgeRatingBadge } from './AgeRatingBadge';
 import { AnimixLoader } from './AnimixLoader';
 import { PlayerPartyDrawer } from './PlayerPartyDrawer';
 import { enterPlayerLandscape, exitPlayerLandscape } from '../utils/nativeBridge';
+import {
+  buildHlsQualityOptions,
+  buildStreamQualityOptions,
+  formatNetworkSpeedLabel,
+  mapDefaultQualityToHeight,
+  pickTargetHeightForNetwork,
+  resolveNetworkSpeedSnapshot,
+  selectQualityOptionForHeight,
+  smoothBandwidthMbps,
+  type HlsLevelSummary,
+  type QualityOption,
+} from '../utils/streamQuality';
 
 interface PlayerViewProps {
   launch: PlayerLaunchData;
@@ -217,6 +230,19 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   const [hlsAudioTracks, setHlsAudioTracks] = useState<Array<{ index: number; name: string; lang?: string }>>([]);
   const [activeHlsAudioIdx, setActiveHlsAudioIdx] = useState<number>(-1);
 
+  // Qualidade adaptativa (Automática por rede / Manual HLS ou por fonte)
+  const [sourceSheetTab, setSourceSheetTab] = useState<'quality' | 'sources'>('quality');
+  const [hlsLevels, setHlsLevels] = useState<HlsLevelSummary[]>([]);
+  const [activeHlsLevelIdx, setActiveHlsLevelIdx] = useState<number>(-1);
+  const [qualityMode, setQualityMode] = useState<string>(() =>
+    playerSettings.defaultQuality === 'auto'
+      ? 'auto'
+      : `default:${playerSettings.defaultQuality}`,
+  );
+  const [measuredMbps, setMeasuredMbps] = useState<number | null>(null);
+  const [hlsBandwidthBps, setHlsBandwidthBps] = useState<number | null>(null);
+  const [netTick, setNetTick] = useState(0);
+
   const [loadingSubtitles, setLoadingSubtitles] = useState(false);
   const [selectedSubId, setSelectedSubId] = useState<string>('off');
   const [subtitleLoadingId, setSubtitleLoadingId] = useState<string | null>(null);
@@ -258,6 +284,15 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   const lastMsgCountRef = useRef(partyMessages.length);
   const skipSegmentsRef = useRef<EpisodeSkipSegments | null>(null);
   const autoSkippedTypesRef = useRef<Set<string>>(new Set());
+  const qualityModeRef = useRef(qualityMode);
+  const resumeOnStreamSwapRef = useRef<number | null>(null);
+  const lastAutoStreamSwapAtRef = useRef(0);
+  const measuredMbpsRef = useRef<number | null>(null);
+  const hlsBandwidthBpsRef = useRef<number | null>(null);
+
+  qualityModeRef.current = qualityMode;
+  measuredMbpsRef.current = measuredMbps;
+  hlsBandwidthBpsRef.current = hlsBandwidthBps;
 
   currentTimeRef.current = currentTime;
   durationRef.current = duration;
@@ -659,6 +694,8 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
 
       setHlsAudioTracks([]);
       setActiveHlsAudioIdx(-1);
+      setHlsLevels([]);
+      setActiveHlsLevelIdx(-1);
       setEmbeddedSubTracks([]);
       setVideoReady(false);
       setAutoplayBlocked(false);
@@ -687,7 +724,10 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
 
       if (useHls) {
         hlsTriedFallbackRef.current.add(url);
-        const startPos = Math.max(0, currentTimeRef.current || initialPositionRef.current || 0);
+        const startPos = Math.max(
+          0,
+          resumeOnStreamSwapRef.current ?? currentTimeRef.current ?? initialPositionRef.current ?? 0,
+        );
         const hls = new Hls({
           enableWorker: true,
           lowLatencyMode: false,
@@ -697,6 +737,42 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
 
         let recoveredMedia = false;
         hls.on(Hls.Events.MANIFEST_PARSED, () => {
+          const parsedLevels: HlsLevelSummary[] = hls.levels.map((lvl, index) => ({
+            index,
+            height: lvl.height,
+            width: lvl.width,
+            bitrate: lvl.bitrate,
+            name: lvl.name,
+          }));
+          setHlsLevels(parsedLevels);
+          setActiveHlsLevelIdx(hls.currentLevel);
+
+          if (parsedLevels.length > 1) {
+            const mode = qualityModeRef.current;
+            const opts = buildHlsQualityOptions(parsedLevels);
+            if (mode === 'auto') {
+              const snap = resolveNetworkSpeedSnapshot(
+                hls.bandwidthEstimate,
+                measuredMbpsRef.current,
+              );
+              const targetH = pickTargetHeightForNetwork(snap);
+              const picked = selectQualityOptionForHeight(opts, targetH);
+              hls.currentLevel = -1;
+              if (picked?.hlsLevelIndex !== undefined && snap.mbps !== null) {
+                hls.startLevel = picked.hlsLevelIndex;
+              }
+            } else if (mode.startsWith('default:')) {
+              const defH = mapDefaultQualityToHeight(
+                mode.replace('default:', '') as '4K' | '1080p' | '720p',
+              );
+              const picked = defH ? selectQualityOptionForHeight(opts, defH) : null;
+              if (picked?.hlsLevelIndex !== undefined) {
+                hls.currentLevel = picked.hlsLevelIndex;
+                setQualityMode(picked.id);
+              }
+            }
+          }
+
           setHlsAudioTracks(
             hls.audioTracks.map((tr, index) => ({
               index,
@@ -720,6 +796,25 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
           tryPlayVideo();
         });
 
+        hls.on(Hls.Events.LEVEL_SWITCHED, (_evt, data) => {
+          setActiveHlsLevelIdx(data.level);
+        });
+
+        hls.on(Hls.Events.FRAG_LOADED, (_evt, data) => {
+          const stats = data.frag?.stats;
+          const totalBytes = stats?.total ?? stats?.loaded ?? 0;
+          const startMs = stats?.loading?.start ?? 0;
+          const endMs = stats?.loading?.end ?? 0;
+          const durSec = (endMs - startMs) / 1000;
+          if (totalBytes > 4096 && durSec > 0.04) {
+            const sampleMbps = (totalBytes * 8) / durSec / 1_000_000;
+            setMeasuredMbps((prev) => smoothBandwidthMbps(prev, sampleMbps));
+          }
+          if (typeof hls.bandwidthEstimate === 'number' && hls.bandwidthEstimate > 50_000) {
+            setHlsBandwidthBps(hls.bandwidthEstimate);
+          }
+        });
+
         hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, (_evt, data) => {
           setActiveHlsAudioIdx(data.id);
         });
@@ -736,7 +831,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
           if (!tryNextAvailableStream(url)) {
             setBuffering(false);
             setStreamError(
-              'Esta transmissão HLS não pôde ser carregada. Escolha outra qualidade ou fonte em Fontes.',
+              'Esta transmissão HLS não pôde ser carregada. Escolha outra qualidade ou fonte em Qualidade e fontes.',
             );
           }
         });
@@ -807,6 +902,98 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     const id = window.setInterval(() => setNowTick((n) => n + 1), 20000);
     return () => window.clearInterval(id);
   }, []);
+
+  // Monitora velocidade de rede em tempo real (Network Information API + HLS bandwidth)
+  useEffect(() => {
+    const pollId = window.setInterval(() => setNetTick((t) => t + 1), 4000);
+    const nav = navigator as unknown as {
+      connection?: { addEventListener?: (e: string, fn: () => void) => void; removeEventListener?: (e: string, fn: () => void) => void };
+    };
+    const onNetChange = () => setNetTick((t) => t + 1);
+    nav.connection?.addEventListener?.('change', onNetChange);
+    return () => {
+      window.clearInterval(pollId);
+      nav.connection?.removeEventListener?.('change', onNetChange);
+    };
+  }, []);
+
+  const networkSnapshot = useMemo(() => {
+    void netTick;
+    return resolveNetworkSpeedSnapshot(hlsBandwidthBps, measuredMbps);
+  }, [hlsBandwidthBps, measuredMbps, netTick]);
+
+  const hlsQualityOptions = useMemo(() => buildHlsQualityOptions(hlsLevels), [hlsLevels]);
+  const streamQualityOptions = useMemo(
+    () => buildStreamQualityOptions(allStreams, currentStream),
+    [allStreams, currentStream],
+  );
+  const usingHlsLevels = hlsQualityOptions.length > 1;
+  const availableQualityOptions: QualityOption[] = usingHlsLevels
+    ? hlsQualityOptions
+    : streamQualityOptions;
+
+  const activeQualityOption = useMemo<QualityOption | null>(() => {
+    if (availableQualityOptions.length === 0) return null;
+    if (usingHlsLevels) {
+      if (activeHlsLevelIdx >= 0) {
+        const byExact = availableQualityOptions.find((o) => o.hlsLevelIndex === activeHlsLevelIdx);
+        if (byExact) return byExact;
+        const lvl = hlsLevels.find((l) => l.index === activeHlsLevelIdx);
+        if (lvl?.height) {
+          return selectQualityOptionForHeight(availableQualityOptions, lvl.height);
+        }
+      }
+      return selectQualityOptionForHeight(
+        availableQualityOptions,
+        pickTargetHeightForNetwork(networkSnapshot),
+      );
+    }
+    return (
+      availableQualityOptions.find((o) => o.stream?.url === currentStream.url) ??
+      availableQualityOptions.find((o) => o.shortLabel === currentStream.quality) ??
+      availableQualityOptions[0]
+    );
+  }, [
+    availableQualityOptions,
+    usingHlsLevels,
+    activeHlsLevelIdx,
+    hlsLevels,
+    networkSnapshot,
+    currentStream.url,
+    currentStream.quality,
+  ]);
+
+  const isAutoQuality = qualityMode === 'auto' || qualityMode.startsWith('default:');
+  const activeQualityDisplay = useMemo(() => {
+    const res = activeQualityOption?.shortLabel || currentStream.quality || 'HD';
+    return isAutoQuality ? `Auto (${res})` : res;
+  }, [activeQualityOption, currentStream.quality, isAutoQuality]);
+
+  // Controle automático de qualidade para streams não-HLS quando há múltiplas resoluções disponíveis
+  useEffect(() => {
+    if (!isAutoQuality || usingHlsLevels) return;
+    if (streamQualityOptions.length <= 1) return;
+    if (networkSnapshot.mbps === null && !networkSnapshot.saveData && !networkSnapshot.effectiveType) return;
+    const now = Date.now();
+    if (now - lastAutoStreamSwapAtRef.current < 8000) return;
+
+    const targetHeight = pickTargetHeightForNetwork(networkSnapshot);
+    const desired = selectQualityOptionForHeight(streamQualityOptions, targetHeight);
+    if (!desired?.stream?.url || desired.stream.url === currentStream.url) return;
+    if (failedUrlsRef.current.has(desired.stream.url)) return;
+    if (!hasPlayedRef.current && videoReady) return;
+
+    lastAutoStreamSwapAtRef.current = now;
+    resumeOnStreamSwapRef.current = currentTimeRef.current;
+    setCurrentStream(desired.stream);
+  }, [
+    isAutoQuality,
+    usingHlsLevels,
+    streamQualityOptions,
+    networkSnapshot,
+    currentStream.url,
+    videoReady,
+  ]);
 
   // Sincroniza velocidade e volume no vídeo
   useEffect(() => {
@@ -1087,13 +1274,69 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     }, 220);
   };
 
-  const handleSwitchStream = (nextStream: StreamItem) => {
+  const handleSwitchStream = (nextStream: StreamItem, nextQualityMode?: string) => {
     if (nextStream.url) failedUrlsRef.current.delete(nextStream.url);
+    resumeOnStreamSwapRef.current = currentTimeRef.current > 1 ? currentTimeRef.current : null;
+    if (nextQualityMode) setQualityMode(nextQualityMode);
     setStreamError(null);
     setBuffering(true);
     setCurrentStream(nextStream);
     setSheet(null);
     resetControlsTimer();
+  };
+
+  const handleSelectQualityOption = (option: 'auto' | QualityOption) => {
+    const persistDefault = (height?: number) => {
+      if (option === 'auto') {
+        onUpdatePlayerSettings({ defaultQuality: 'auto' });
+        return;
+      }
+      if (!height) return;
+      const mapped =
+        height >= 2000 ? '4K' : height >= 1000 ? '1080p' : height <= 720 ? '720p' : 'auto';
+      onUpdatePlayerSettings({ defaultQuality: mapped });
+    };
+
+    if (option === 'auto') {
+      setQualityMode('auto');
+      persistDefault();
+      if (hlsRef.current && usingHlsLevels) {
+        hlsRef.current.currentLevel = -1;
+        hlsRef.current.nextLevel = -1;
+      } else if (streamQualityOptions.length > 1) {
+        const targetH = pickTargetHeightForNetwork(networkSnapshot);
+        const best = selectQualityOptionForHeight(streamQualityOptions, targetH);
+        if (best?.stream?.url && best.stream.url !== currentStream.url) {
+          handleSwitchStream(best.stream, 'auto');
+          return;
+        }
+      }
+      setSheet(null);
+      resetControlsTimer();
+      return;
+    }
+
+    if (option.kind === 'hls' && option.hlsLevelIndex !== undefined && hlsRef.current) {
+      hlsRef.current.nextLevel = option.hlsLevelIndex;
+      hlsRef.current.currentLevel = option.hlsLevelIndex;
+      setActiveHlsLevelIdx(option.hlsLevelIndex);
+      setQualityMode(option.id);
+      persistDefault(option.height);
+      setSheet(null);
+      resetControlsTimer();
+      return;
+    }
+
+    if (option.kind === 'stream' && option.stream) {
+      persistDefault(option.height);
+      if (option.stream.url !== currentStream.url) {
+        handleSwitchStream(option.stream, option.id);
+      } else {
+        setQualityMode(option.id);
+        setSheet(null);
+        resetControlsTimer();
+      }
+    }
   };
 
   const handleLocalSubtitleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1225,7 +1468,9 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
               setDuration(v.duration);
               if (!initialSeekAppliedRef.current) {
                 initialSeekAppliedRef.current = true;
-                const startAt = Math.min(initialPositionSeconds || 0, Math.max(0, v.duration - 5));
+                const desiredStart = resumeOnStreamSwapRef.current ?? initialPositionSeconds ?? 0;
+                resumeOnStreamSwapRef.current = null;
+                const startAt = Math.min(desiredStart, Math.max(0, v.duration - 5));
                 if (startAt > 0 && Math.abs(v.currentTime - startAt) > 2) {
                   v.currentTime = startAt;
                   setCurrentTime(startAt);
@@ -1253,6 +1498,9 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
           }}
           onSeeking={() => {
             lastWatchTickMsRef.current = null;
+          }}
+          onSeeked={() => {
+            setBuffering(false);
           }}
           onPlaying={() => {
             hasPlayedRef.current = true;
@@ -1430,13 +1678,14 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
         </div>
       )}
 
-      {/* Indicador de carregamento / buffering */}
+      {/* Indicador de carregamento / buffering — sempre isolado no centro sem botão de play/pause por cima */}
       {buffering && !streamError && !autoplayBlocked && (
-        <div className="absolute inset-0 z-10 flex flex-col items-center justify-center pointer-events-none animate-nuvio-fade">
+        <div className="absolute inset-0 z-[19] flex flex-col items-center justify-center pointer-events-none px-6 animate-nuvio-fade">
           <AnimixLoader
             variant="section"
+            className="!py-0"
             label={videoReady ? undefined : `Carregando ${currentStream.addonName || 'transmissão'}...`}
-            sublabel={videoReady ? undefined : `${currentStream.quality} · ${currentStream.title || meta.name}`}
+            sublabel={videoReady ? undefined : `${activeQualityDisplay} · ${currentStream.title || meta.name}`}
           />
         </div>
       )}
@@ -1477,11 +1726,14 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
             <div className="flex flex-wrap gap-2.5 pt-1">
               <button
                 type="button"
-                onClick={() => setSheet('source')}
+                onClick={() => {
+                  setSourceSheetTab('sources');
+                  setSheet('source');
+                }}
                 className="flex-1 min-w-[160px] h-11 px-4 rounded-xl text-[13px] font-semibold text-white cursor-pointer whitespace-nowrap"
                 style={{ backgroundColor: 'var(--nuvio-accent)' }}
               >
-                Escolher fonte ({allStreams.length})
+                Qualidade e fontes ({allStreams.length})
               </button>
               <button
                 type="button"
@@ -1556,7 +1808,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
           <div className="text-[11px] sm:text-[12px] text-white/75 truncate inline-flex items-center justify-center gap-1.5 max-w-full">
             <AgeRatingBadge rating={resolveAnimeAgeRating(meta)} size="xs" />
             <span className="truncate">
-              {subtitleLabel} · <strong className="text-white font-medium">{currentStream.quality}</strong>
+              {subtitleLabel} · <strong className="text-white font-medium">{activeQualityDisplay}</strong>
               {currentStream.addonName ? ` (${currentStream.addonName})` : ''}
             </span>
           </div>
@@ -1605,11 +1857,13 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
         </div>
       </div>
 
-      {/* Controles centrais */}
+      {/* Controles centrais — ocultos durante carregamento/buffering para nunca sobrepor o loop de carregamento */}
       <div
         onClick={(e) => e.stopPropagation()}
         className={`relative z-20 flex flex-col items-center gap-2.5 sm:gap-4 my-auto transition-all duration-200 ${
-          showControls && !screenLocked ? 'opacity-100 scale-100' : 'opacity-0 scale-95 pointer-events-none'
+          showControls && !screenLocked && !(buffering && !streamError && !autoplayBlocked)
+            ? 'opacity-100 scale-100'
+            : 'opacity-0 scale-95 pointer-events-none'
         }`}
       >
         <div className="flex items-center justify-center gap-7 sm:gap-12">
@@ -1849,12 +2103,21 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
 
           <button
             type="button"
-            onClick={() => setSheet(sheet === 'source' ? null : 'source')}
-            title="Fontes"
-            className="min-h-[42px] px-2 rounded-xl glass-chip text-[11px] sm:text-[12px] font-medium text-white hover:bg-white/15 transition cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap"
+            onClick={() => {
+              if (sheet === 'source') {
+                setSheet(null);
+              } else {
+                setSourceSheetTab('quality');
+                setSheet('source');
+              }
+            }}
+            title="Qualidade e fontes"
+            className="min-h-[42px] px-2 rounded-xl glass-chip text-[10.5px] sm:text-[11.5px] font-medium text-white hover:bg-white/15 transition cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0"
           >
             <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
-            <span className={isPartyDrawerOpen ? 'hidden lg:inline' : ''}>Fontes</span>
+            <span className={`truncate ${isPartyDrawerOpen ? 'hidden lg:inline' : ''}`}>
+              Qualidade e fontes
+            </span>
           </button>
 
           {episode && meta.videos && (
@@ -1913,7 +2176,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                 : sheet === 'audio'
                   ? 'Áudio e Reprodução'
                   : sheet === 'source'
-                    ? 'Fontes de Transmissão'
+                    ? 'Qualidade e fontes'
                     : 'Episódios'}
             </h3>
             <button
@@ -2332,69 +2595,191 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
               </div>
             )}
 
-            {/* Lista real de transmissões dos Addons */}
+            {/* Painel unificado: Qualidade (Automática por rede + Manual) e Fontes dos Addons */}
             {sheet === 'source' && (
-              <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2 mb-1">
-                  <span className="text-[11.5px] text-[#A3A3A8]">
-                    Transmissões encontradas ({allStreams.length}):
-                  </span>
+              <div className="space-y-3.5">
+                <div className="flex items-center gap-1.5 p-1 rounded-xl bg-white/6 border border-white/8">
                   <button
                     type="button"
-                    onClick={() => void refreshStreams(true)}
-                    disabled={loadingStreams}
-                    className="min-h-[32px] px-3 rounded-lg bg-white/8 hover:bg-white/15 text-[11.5px] text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    onClick={() => setSourceSheetTab('quality')}
+                    className={`flex-1 min-h-[36px] rounded-lg text-[12px] font-semibold cursor-pointer transition whitespace-nowrap ${
+                      sourceSheetTab === 'quality'
+                        ? 'bg-white text-[#090909]'
+                        : 'text-[#A3A3A8] hover:text-white'
+                    }`}
                   >
-                    <RefreshCw className={`w-3.5 h-3.5 ${loadingStreams ? 'animate-spin' : ''}`} />
-                    <span>Atualizar</span>
+                    Qualidade · {activeQualityDisplay}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSourceSheetTab('sources')}
+                    className={`flex-1 min-h-[36px] rounded-lg text-[12px] font-semibold cursor-pointer transition whitespace-nowrap ${
+                      sourceSheetTab === 'sources'
+                        ? 'bg-white text-[#090909]'
+                        : 'text-[#A3A3A8] hover:text-white'
+                    }`}
+                  >
+                    Fontes ({allStreams.length})
                   </button>
                 </div>
-                {allStreams.map((st) => {
-                  const isCurrent = currentStream.url === st.url && currentStream.id === st.id;
-                  const isDub = `${st.title} ${st.subtitle}`.toLowerCase().includes('dublado');
-                  const isDual = `${st.title} ${st.subtitle}`.toLowerCase().includes('dual');
-                  return (
+
+                {sourceSheetTab === 'quality' ? (
+                  <div className="space-y-2.5">
+                    {/* Leitura real da velocidade da rede */}
+                    <div className="px-3.5 py-2.5 rounded-2xl bg-white/[0.04] border border-white/8 flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2 text-[12px] text-[#D1D1D6] min-w-0">
+                        <Wifi className="w-4 h-4 text-[#22c55e] shrink-0" />
+                        <span className="truncate">
+                          Rede:{' '}
+                          <strong className="text-white font-mono-num">
+                            {formatNetworkSpeedLabel(networkSnapshot.mbps)}
+                          </strong>
+                          {networkSnapshot.saveData ? ' · Economia de dados' : ''}
+                        </span>
+                      </div>
+                      <span className="text-[11px] font-medium text-[#A3A3A8] shrink-0 whitespace-nowrap">
+                        {usingHlsLevels ? 'Adaptativo (HLS)' : 'Por fonte'}
+                      </span>
+                    </div>
+
+                    {/* Opção Automática baseada na velocidade da rede */}
                     <button
-                      key={st.id || st.url}
                       type="button"
-                      onClick={() => handleSwitchStream(st)}
+                      onClick={() => handleSelectQualityOption('auto')}
                       className={`w-full p-3.5 rounded-2xl flex items-center justify-between gap-3 text-left transition cursor-pointer ${
-                        isCurrent
+                        isAutoQuality
                           ? 'bg-white/15 border border-[var(--nuvio-accent)] shadow-lg'
                           : 'bg-white/5 border border-white/8 hover:border-white/20'
                       }`}
                     >
                       <div className="min-w-0">
-                        <div className="flex items-center gap-2 mb-1">
-                          <span
-                            className="px-2 py-0.5 rounded text-[10px] font-bold text-white shrink-0"
-                            style={{ backgroundColor: 'var(--nuvio-accent)' }}
-                          >
-                            {st.quality}
+                        <div className="flex items-center gap-2">
+                          <span className="text-[13.5px] font-semibold text-white">
+                            Automática
                           </span>
-                          {(isDub || isDual) && (
-                            <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-[#22c55e]/20 text-[#22c55e] shrink-0">
-                              {isDual ? 'Dual Áudio' : 'Dublado PT-BR'}
-                            </span>
-                          )}
-                          <span className="text-[11px] text-[#A3A3A8] truncate">{st.addonName}</span>
+                          <span className="text-[11px] font-medium text-[#22c55e]">
+                            Recomendada
+                          </span>
                         </div>
-                        <div className="text-[13.5px] font-semibold text-white truncate">{st.title}</div>
-                        {st.subtitle && (
-                          <div className="text-[11px] text-[#A3A3A8] truncate mt-0.5">{st.subtitle}</div>
-                        )}
+                        <div className="text-[11.5px] text-[#A3A3A8] mt-0.5">
+                          Ajusta a qualidade automaticamente conforme a velocidade da rede
+                          {activeQualityOption ? ` · agora em ${activeQualityOption.shortLabel}` : ''}
+                        </div>
                       </div>
-                      {isCurrent ? (
-                        <span className="text-[11.5px] font-semibold text-[var(--nuvio-accent)] shrink-0 flex items-center gap-1 whitespace-nowrap">
-                          <Check className="w-3.5 h-3.5" />
-                          Reproduzindo
-                        </span>
-                      ) : (
-                        <span className="text-[11.5px] text-white/70 shrink-0 whitespace-nowrap">Reproduzir</span>
+                      {isAutoQuality && (
+                        <Check className="w-4 h-4 text-[var(--nuvio-accent)] shrink-0" />
                       )}
                     </button>
-                  );
-                })}
+
+                    {/* Opções manuais reais (níveis HLS ou resoluções das fontes) */}
+                    {availableQualityOptions.map((opt) => {
+                      const active =
+                        !isAutoQuality &&
+                        (qualityMode === opt.id ||
+                          (usingHlsLevels && opt.hlsLevelIndex === activeHlsLevelIdx));
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => handleSelectQualityOption(opt)}
+                          className={`w-full min-h-[50px] px-3.5 py-2.5 rounded-2xl flex items-center justify-between gap-3 text-left transition cursor-pointer ${
+                            active
+                              ? 'bg-white/15 border border-[var(--nuvio-accent)] shadow-lg'
+                              : 'bg-white/5 border border-white/8 hover:border-white/20'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="text-[13.5px] font-semibold text-white truncate">
+                              {opt.label}
+                            </div>
+                            {opt.sublabel && (
+                              <div className="text-[11px] text-[#A3A3A8] truncate mt-0.5">
+                                {opt.sublabel}
+                              </div>
+                            )}
+                          </div>
+                          {active ? (
+                            <Check className="w-4 h-4 text-[var(--nuvio-accent)] shrink-0" />
+                          ) : (
+                            <span className="text-[11px] text-white/65 shrink-0 whitespace-nowrap">
+                              Selecionar
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+
+                    {availableQualityOptions.length === 0 && (
+                      <div className="p-3.5 rounded-2xl bg-white/5 border border-white/8 text-[12px] text-[#A3A3A8] text-center">
+                        A fonte atual possui resolução única ({currentStream.quality}). Toque em{' '}
+                        <strong className="text-white">Fontes</strong> para trocar de servidor.
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <span className="text-[11.5px] text-[#A3A3A8]">
+                        Transmissões encontradas ({allStreams.length}):
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void refreshStreams(true)}
+                        disabled={loadingStreams}
+                        className="min-h-[32px] px-3 rounded-lg bg-white/8 hover:bg-white/15 text-[11.5px] text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${loadingStreams ? 'animate-spin' : ''}`} />
+                        <span>Atualizar</span>
+                      </button>
+                    </div>
+                    {allStreams.map((st) => {
+                      const isCurrent = currentStream.url === st.url && currentStream.id === st.id;
+                      const isDub = `${st.title} ${st.subtitle}`.toLowerCase().includes('dublado');
+                      const isDual = `${st.title} ${st.subtitle}`.toLowerCase().includes('dual');
+                      return (
+                        <button
+                          key={st.id || st.url}
+                          type="button"
+                          onClick={() => handleSwitchStream(st)}
+                          className={`w-full p-3.5 rounded-2xl flex items-center justify-between gap-3 text-left transition cursor-pointer ${
+                            isCurrent
+                              ? 'bg-white/15 border border-[var(--nuvio-accent)] shadow-lg'
+                              : 'bg-white/5 border border-white/8 hover:border-white/20'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 mb-1">
+                              <span
+                                className="px-2 py-0.5 rounded text-[10px] font-bold text-white shrink-0"
+                                style={{ backgroundColor: 'var(--nuvio-accent)' }}
+                              >
+                                {st.quality}
+                              </span>
+                              {(isDub || isDual) && (
+                                <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-[#22c55e]/20 text-[#22c55e] shrink-0">
+                                  {isDual ? 'Dual Áudio' : 'Dublado PT-BR'}
+                                </span>
+                              )}
+                              <span className="text-[11px] text-[#A3A3A8] truncate">{st.addonName}</span>
+                            </div>
+                            <div className="text-[13.5px] font-semibold text-white truncate">{st.title}</div>
+                            {st.subtitle && (
+                              <div className="text-[11px] text-[#A3A3A8] truncate mt-0.5">{st.subtitle}</div>
+                            )}
+                          </div>
+                          {isCurrent ? (
+                            <span className="text-[11.5px] font-semibold text-[var(--nuvio-accent)] shrink-0 flex items-center gap-1 whitespace-nowrap">
+                              <Check className="w-3.5 h-3.5" />
+                              Reproduzindo
+                            </span>
+                          ) : (
+                            <span className="text-[11.5px] text-white/70 shrink-0 whitespace-nowrap">Reproduzir</span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
 

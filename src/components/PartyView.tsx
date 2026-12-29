@@ -6,13 +6,13 @@ import {
   Crown,
   Link2,
   Lock,
-  LogIn,
   LogOut,
   Pause,
   Play,
+  RefreshCw,
+  Server,
   ShieldCheck,
   Unlock,
-  Users,
 } from 'lucide-react';
 import {
   MetaPreview,
@@ -21,7 +21,7 @@ import {
   WatchRoomDoc,
   WatchRoomParticipant,
 } from '../types/nuvio';
-import type { SendMessageInput } from '../services/watchParty';
+import type { SendMessageInput, WatchPartyHealth } from '../services/watchParty';
 import { extractRoomCodeFromInput } from '../data/partyStickers';
 import { resolveAnimeAgeRating } from '../utils/ageRating';
 import { formatMmSs } from '../utils/endsAt';
@@ -41,6 +41,11 @@ interface PartyViewProps {
   roomError: string | null;
   myParticipant: WatchRoomParticipant | null;
   initialJoinCode?: string | null;
+  serverHealth?: WatchPartyHealth | null;
+  customServerUrl?: string;
+  activeServerEndpoint?: string;
+  onUpdateServerUrl?: (url: string) => Promise<WatchPartyHealth>;
+  onRefreshServerHealth?: () => Promise<WatchPartyHealth>;
   onSignIn: () => void;
   onClose: () => void;
   onCreateRoom: (meta: MetaPreview, controlLock: PartyControlLock) => Promise<WatchRoomDoc | null>;
@@ -60,7 +65,7 @@ interface PartyViewProps {
 
 export const PartyView: React.FC<PartyViewProps> = ({
   meta,
-  signedIn,
+  signedIn: _signedIn,
   currentUserUid,
   room,
   participants,
@@ -70,7 +75,12 @@ export const PartyView: React.FC<PartyViewProps> = ({
   roomError,
   myParticipant,
   initialJoinCode,
-  onSignIn,
+  serverHealth,
+  customServerUrl = '',
+  activeServerEndpoint,
+  onUpdateServerUrl,
+  onRefreshServerHealth,
+  onSignIn: _onSignIn,
   onClose,
   onCreateRoom,
   onJoinRoom,
@@ -89,6 +99,14 @@ export const PartyView: React.FC<PartyViewProps> = ({
   const [joinInput, setJoinInput] = useState(initialJoinCode || '');
   const [createLock, setCreateLock] = useState<PartyControlLock>('host_only');
   const [copiedInvite, setCopiedInvite] = useState(false);
+  const [showServerConfig, setShowServerConfig] = useState(false);
+  const [serverDraft, setServerDraft] = useState(customServerUrl);
+  const [serverError, setServerError] = useState<string | null>(null);
+  const [savingServer, setSavingServer] = useState(false);
+
+  useEffect(() => {
+    setServerDraft(customServerUrl);
+  }, [customServerUrl]);
 
   useEffect(() => {
     if (initialJoinCode) {
@@ -163,29 +181,7 @@ export const PartyView: React.FC<PartyViewProps> = ({
 
       {/* Coluna única centralizada — preservando exatamente a posição do Nuvio */}
       <div className="max-w-3xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6 pb-[calc(3rem+var(--safe-bottom))]">
-        {!signedIn ? (
-          <div className="rounded-2xl bg-[#171717] border border-white/10 p-6 sm:p-8 text-center space-y-4">
-            <div className="w-12 h-12 mx-auto rounded-2xl bg-[var(--nuvio-accent-soft)] flex items-center justify-center text-[var(--nuvio-accent-hover)]">
-              <Users className="w-6 h-6" />
-            </div>
-            <h1 className="font-display text-[20px] font-bold text-white">
-              Assista em tempo real com amigos
-            </h1>
-            <p className="text-[13.5px] text-[#A3A3A8] leading-relaxed max-w-md mx-auto">
-              Entre com sua conta Google para criar uma sala, convidar amigos por código ou link e
-              conversar com GIFs e figurinhas de anime.
-            </p>
-            <button
-              type="button"
-              onClick={onSignIn}
-              className="h-11 px-6 rounded-xl text-[13.5px] font-semibold text-white inline-flex items-center justify-center gap-2 cursor-pointer transition hover:opacity-92 active:scale-[0.98]"
-              style={{ backgroundColor: 'var(--nuvio-accent)' }}
-            >
-              <LogIn className="w-4 h-4" />
-              Entrar com Google
-            </button>
-          </div>
-        ) : !room ? (
+        {!room ? (
           <>
             {/* Criar sala */}
             <section className="rounded-2xl overflow-hidden border border-white/10 bg-[#171717]">
@@ -281,6 +277,108 @@ export const PartyView: React.FC<PartyViewProps> = ({
                 <ShieldCheck className="w-3.5 h-3.5 text-[#22c55e] shrink-0" />
                 <span>Play, pause, tempo, GIFs, figurinhas e reações sincronizados ao vivo.</span>
               </div>
+            </section>
+
+            {/* Servidor Watch Party (padrão integrado do Animix ou servidor personalizado estilo Nuvio) */}
+            <section className="rounded-2xl bg-[#141416] border border-white/10 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setShowServerConfig((v) => !v)}
+                className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-white/[0.03] transition"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Server className="w-4 h-4 text-[#A3A3A8] shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-[12.5px] font-semibold text-white truncate">
+                      Servidor de salas
+                    </div>
+                    <div className="text-[11px] text-[#A3A3A8] flex items-center gap-1.5 truncate">
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                          serverHealth?.ok ? 'bg-[#22c55e]' : 'bg-[#E8B552]'
+                        }`}
+                      />
+                      <span className="truncate">
+                        {customServerUrl
+                          ? `Personalizado · ${serverHealth?.ok ? 'Conectado' : 'Verificar endereço'}`
+                          : serverHealth?.ok
+                            ? 'Servidor integrado Animix ativo'
+                            : 'Verificando servidor integrado...'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+                <span className="text-[11.5px] text-[#A3A3A8] shrink-0">
+                  {showServerConfig ? 'Ocultar' : 'Configurar'}
+                </span>
+              </button>
+
+              {showServerConfig && (
+                <div className="px-4 pb-4 pt-2 border-t border-white/8 space-y-2.5">
+                  <div className="text-[11.5px] text-[#A3A3A8] leading-relaxed">
+                    Por padrão o app usa o servidor WebSocket integrado. Se quiser usar um servidor
+                    compatível externo (estilo Nuvio), informe o endereço abaixo.
+                  </div>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={serverDraft}
+                      onChange={(e) => {
+                        setServerDraft(e.target.value);
+                        setServerError(null);
+                      }}
+                      placeholder={activeServerEndpoint || 'https://meu-servidor.com'}
+                      className="flex-1 h-9 px-3 rounded-xl bg-black/55 border border-white/10 text-[12px] font-mono-num text-white placeholder-[#6E6E73] outline-none focus:border-[var(--nuvio-accent)] min-w-0"
+                    />
+                    <button
+                      type="button"
+                      disabled={savingServer || !onUpdateServerUrl}
+                      onClick={async () => {
+                        if (!onUpdateServerUrl) return;
+                        setSavingServer(true);
+                        setServerError(null);
+                        try {
+                          await onUpdateServerUrl(serverDraft);
+                        } catch (err) {
+                          setServerError(
+                            err instanceof Error ? err.message : 'Endereço inválido.',
+                          );
+                        } finally {
+                          setSavingServer(false);
+                        }
+                      }}
+                      className="h-9 px-3.5 rounded-xl bg-white text-[#090909] text-[12px] font-semibold cursor-pointer shrink-0 disabled:opacity-45"
+                    >
+                      {savingServer ? 'Salvando...' : 'Salvar'}
+                    </button>
+                  </div>
+                  {serverError && (
+                    <div className="text-[11.5px] text-[#FF4D5A]">{serverError}</div>
+                  )}
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => void onRefreshServerHealth?.()}
+                      className="h-8 px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-[11.5px] text-white inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                      Testar conexão
+                    </button>
+                    {customServerUrl && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setServerDraft('');
+                          void onUpdateServerUrl?.('');
+                        }}
+                        className="h-8 px-3 rounded-lg text-[11.5px] text-[#A3A3A8] hover:text-white cursor-pointer"
+                      >
+                        Usar servidor padrão
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
             </section>
           </>
         ) : (
