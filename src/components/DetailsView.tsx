@@ -20,6 +20,7 @@ import {
   translateBatchToPtBr,
   translateToPtBr,
 } from '../services/translatePt';
+import { peekCachedArtwork } from '../services/artworkEnrichment';
 import {
   FORMAT_PT_MAP,
   GENRE_PT_MAP,
@@ -216,13 +217,14 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
         <div className="absolute inset-0 nuvio-grain">
           <MediaImage
             src={
-              meta.posterHd ||
-              resolveHighResCoverUrl(meta.poster) ||
+              peekCachedArtwork(meta)?.metahubPoster ||
+              peekCachedArtwork(meta)?.kitsuPoster ||
+              resolveHighResCoverUrl(meta.posterHd || meta.poster) ||
+              resolveHighResCoverUrl(meta.background) ||
               meta.poster ||
               meta.background
             }
-            previewSrc={meta.poster || meta.background}
-            fallbackSrc={meta.background || meta.poster}
+            fallbackSrc={resolveHighResCoverUrl(meta.posterHd || meta.background) || meta.poster}
             alt={meta.name}
             priority
             className="w-full h-full object-cover object-[center_20%]"

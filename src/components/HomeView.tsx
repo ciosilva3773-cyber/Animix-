@@ -32,6 +32,7 @@ import {
   XperienceFolder,
 } from '../types/nuvio';
 import { getCachedPt, isLikelyPortuguese, translateToPtBr } from '../services/translatePt';
+import { peekCachedArtwork } from '../services/artworkEnrichment';
 import {
   FORMAT_PT_MAP,
   GENRE_PT_MAP,
@@ -485,30 +486,41 @@ export const HomeView: React.FC<HomeViewProps> = ({
     </button>
   );
 
-  const renderRankedCard = (item: MetaPreview, idx: number) => (
-    <button
-      key={item.id}
-      type="button"
-      onClick={() => onOpenMeta(item)}
-      className="relative shrink-0 flex flex-col cursor-pointer group text-left w-[142px] sm:w-[160px]"
-    >
-      <div className="relative flex items-end">
-        <span className="rank-num -mr-4 pb-1 z-0">{idx + 1}</span>
-        <PosterCover
-          item={item}
-          className="z-10 !w-[118px] sm:!w-[132px] aspect-[2/3] rounded-xl group-hover:scale-[1.03]"
-        />
-      </div>
-      <div className="mt-2 pl-6 pr-0.5 text-[12px] font-semibold text-white leading-snug line-clamp-2">
-        {item.name}
-      </div>
-      {item.year && (
-        <div className="pl-6 text-[10.5px] text-[#A3A3A8] mt-0.5 truncate tabular-nums">
-          {item.year}
+  const renderRankedCard = (item: MetaPreview, idx: number) => {
+    const rank = idx + 1;
+    const isDoubleDigit = rank >= 10;
+    return (
+      <button
+        key={item.id}
+        type="button"
+        onClick={() => onOpenMeta(item)}
+        className="relative shrink-0 flex flex-col cursor-pointer group text-left w-[170px] sm:w-[192px]"
+      >
+        <div className="relative w-full pl-[46px] sm:pl-[52px]">
+          <span
+            aria-hidden="true"
+            className={`rank-num pointer-events-none absolute left-0 bottom-0 z-0 w-[46px] sm:w-[52px] pr-1 text-right whitespace-nowrap ${
+              isDoubleDigit ? 'rank-num--double' : ''
+            }`}
+          >
+            {rank}
+          </span>
+          <PosterCover
+            item={item}
+            className="z-10 shrink-0 !w-[124px] sm:!w-[140px] h-[186px] sm:h-[210px] rounded-xl group-hover:scale-[1.03]"
+          />
         </div>
-      )}
-    </button>
-  );
+        <div className="mt-2 pl-[46px] sm:pl-[52px] pr-0.5 text-[12px] font-semibold text-white leading-snug line-clamp-2">
+          {item.name}
+        </div>
+        {item.year && (
+          <div className="pl-[46px] sm:pl-[52px] text-[10.5px] text-[#A3A3A8] mt-0.5 truncate tabular-nums">
+            {item.year}
+          </div>
+        )}
+      </button>
+    );
+  };
 
   const renderSection = (section: HomeCatalogSection) => {
     if (section.kind === 'continue_watching') {
@@ -816,12 +828,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
         {heroSlides.map((slide, idx) => {
           const active = idx === heroIndex;
           const isNext = slideCount > 1 && idx === (heroIndex + 1) % slideCount;
-          const fastPreview = slide.poster || slide.background;
-          const hdCover =
-            slide.posterHd ||
-            resolveHighResCoverUrl(slide.poster) ||
-            slide.poster ||
-            slide.background;
+          const cachedArt = peekCachedArtwork(slide);
+          const hdBg = resolveHighResCoverUrl(cachedArt?.metahubBackground || slide.background);
+          const hdPoster =
+            cachedArt?.metahubPoster ||
+            cachedArt?.kitsuPoster ||
+            resolveHighResCoverUrl(slide.posterHd || slide.poster);
+          const hdCover = hdPoster || hdBg;
           return (
             <div
               key={slide.id}
@@ -832,8 +845,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             >
               <MediaImage
                 src={hdCover}
-                previewSrc={fastPreview}
-                fallbackSrc={slide.background || slide.poster}
+                fallbackSrc={resolveHighResCoverUrl(slide.posterHd || slide.poster) || hdBg}
                 alt={slide.name}
                 priority={active || isNext}
                 className="w-full h-full object-cover object-[50%_22%]"

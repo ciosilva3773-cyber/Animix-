@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Film } from 'lucide-react';
 import {
+  ArtworkEnrichmentResult,
   isMetahubPosterUrl,
   peekCachedArtwork,
   resolveOfficialArtwork,
 } from '../services/artworkEnrichment';
+import { resolveHighResCoverUrl } from '../services/xperienceAnime';
 import { MetaPreview } from '../types/nuvio';
 
 interface PosterCoverProps {
@@ -12,15 +14,15 @@ interface PosterCoverProps {
   className?: string;
   imageClassName?: string;
   priority?: boolean;
-  /** Permite buscar logo / pôster oficial com título na arte em segundo plano quando faltar */
   enrichArtwork?: boolean;
 }
 
 /**
- * Capa oficial no estilo Nuvio:
- * 1) Prioriza pôster oficial com título/logo já integrado na arte (Metahub).
- * 2) Caso a capa base seja limpa sem texto, aplica o logo oficial transparente da obra (Fanart.tv / Metahub).
- * 3) Exibe a onda de carregamento somente enquanto a imagem está baixando e remove imediatamente ao concluir.
+ * Capa oficial HD no estilo Nuvio com barreira atômica:
+ * 1) Resolve metadados de arte e logo (via cache ou Promise controlada) ANTES de baixar a imagem — evitando baixar duas capas.
+ * 2) Baixa 1 única capa em alta definição (Metahub large / Kitsu original / AniList extraLarge).
+ * 3) Se for pôster limpo com logo PNG oficial, mantém a onda de carregamento até a capa E o logo terminarem juntos.
+ * 4) Revela tudo de uma só vez e remove a onda imediatamente após carregar.
  */
 export const PosterCover: React.FC<PosterCoverProps> = ({
   item,
@@ -31,16 +33,26 @@ export const PosterCover: React.FC<PosterCoverProps> = ({
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
+  const logoImgRef = useRef<HTMLImageElement | null>(null);
 
-  const initialCache = useMemo(() => peekCachedArtwork(item), [item.id, item.kitsuId, item.logo, item.background, item.poster, item.name]);
-  const [enriched, setEnriched] = useState(() => initialCache);
-  const [isVisible, setIsVisible] = useState(priority);
+  const initialCache = useMemo(
+    () => peekCachedArtwork(item),
+    [item.id, item.kitsuId, item.logo, item.background, item.poster, item.name],
+  );
+
+  // Só precisa esperar resolução se não houver cache e nem logo/IMDb já disponíveis
+  const needsRemoteResolve = Boolean(enrichArtwork && !initialCache);
+
+  const [enriched, setEnriched] = useState<ArtworkEnrichmentResult | null>(() => initialCache);
+  const [resolved, setResolved] = useState<boolean>(() => !needsRemoteResolve);
+  const [isVisible, setIsVisible] = useState<boolean>(priority);
 
   useEffect(() => {
-    setEnriched(peekCachedArtwork(item));
-  }, [item.id, item.kitsuId, item.logo]);
+    const cached = peekCachedArtwork(item);
+    setEnriched(cached);
+    setResolved(!(enrichArtwork && !cached));
+  }, [item.id, item.kitsuId, item.logo, enrichArtwork]);
 
-  // Só dispara busca de logo/pôster oficial quando o card se aproxima da viewport
   useEffect(() => {
     if (priority || isVisible) return;
     const node = containerRef.current;
@@ -55,49 +67,67 @@ export const PosterCover: React.FC<PosterCoverProps> = ({
           observer.disconnect();
         }
       },
-      { rootMargin: '260px 0px' },
+      { rootMargin: '320px 0px' },
     );
     observer.observe(node);
     return () => observer.disconnect();
   }, [priority, isVisible]);
 
+  // Resolve 1 única vez quando entra próximo da viewport (mantendo a onda até resolver)
   useEffect(() => {
-    if (!enrichArtwork || !isVisible) return;
-    const hasMetahub = Boolean(enriched?.metahubPoster || isMetahubPosterUrl(item.poster) || isMetahubPosterUrl(item.posterHd));
-    const hasLogo = Boolean(enriched?.logo || item.logo);
-    if (hasMetahub && hasLogo) return;
+    if (!enrichArtwork || !isVisible || resolved) return;
 
     let cancelled = false;
-    void resolveOfficialArtwork(item).then((res) => {
-      if (!cancelled && res) {
-        setEnriched(res);
-      }
-    });
+    const safetyTimer = window.setTimeout(() => {
+      if (!cancelled) setResolved(true);
+    }, 3200);
+
+    void resolveOfficialArtwork(item)
+      .then((res) => {
+        if (cancelled) return;
+        if (res) setEnriched(res);
+      })
+      .finally(() => {
+        window.clearTimeout(safetyTimer);
+        if (!cancelled) setResolved(true);
+      });
+
     return () => {
       cancelled = true;
+      window.clearTimeout(safetyTimer);
     };
-  }, [enrichArtwork, isVisible, item.id, item.kitsuId, item.logo, item.poster, item.posterHd, enriched?.metahubPoster, enriched?.logo]);
+  }, [enrichArtwork, isVisible, resolved, item]);
 
+  // Lista ordenada de fallback em HD — somente o primeiro candidato é baixado inicialmente
   const candidates = useMemo(() => {
     const list: string[] = [];
     const push = (url?: string) => {
-      const trimmed = url?.trim();
-      if (trimmed && !list.includes(trimmed)) list.push(trimmed);
+      const upgraded = resolveHighResCoverUrl(url);
+      if (upgraded && !list.includes(upgraded)) list.push(upgraded);
     };
-    // Prioridade 1: pôster oficial com título/logo na arte (Metahub)
     push(enriched?.metahubPoster);
-    // Prioridade 2: capa oficial HD / padrão
     push(item.posterHd);
     push(item.poster);
     push(enriched?.kitsuPoster);
+    push(enriched?.metahubPosterFallback);
     push(item.background);
     return list;
-  }, [enriched?.metahubPoster, enriched?.kitsuPoster, item.posterHd, item.poster, item.background]);
+  }, [
+    enriched?.metahubPoster,
+    enriched?.metahubPosterFallback,
+    enriched?.kitsuPoster,
+    item.posterHd,
+    item.poster,
+    item.background,
+  ]);
 
   const [candidateIdx, setCandidateIdx] = useState(0);
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
   const [failedAll, setFailedAll] = useState(false);
+
+  const [loadedLogoSrc, setLoadedLogoSrc] = useState<string | null>(null);
   const [logoFailed, setLogoFailed] = useState(false);
+  const [logoTimedOut, setLogoTimedOut] = useState(false);
 
   const candidatesSignature = candidates.join('|');
   useEffect(() => {
@@ -105,18 +135,28 @@ export const PosterCover: React.FC<PosterCoverProps> = ({
     setFailedAll(false);
   }, [item.id, candidatesSignature]);
 
-  const activeSrc = candidates[candidateIdx];
-  const isLoaded = Boolean(activeSrc && loadedSrc === activeSrc);
-  const activeIsMetahub = isMetahubPosterUrl(activeSrc);
-  const logoUrl = !logoFailed ? enriched?.logo || item.logo : undefined;
-  const shouldOverlayLogo = Boolean(isLoaded && !activeIsMetahub && logoUrl);
-
   useEffect(() => {
     setLogoFailed(false);
+    setLogoTimedOut(false);
   }, [item.id, enriched?.logo, item.logo]);
 
-  // Reconhece imagens já cacheadas pelo navegador para remover a onda na hora
+  const activeSrc = resolved ? candidates[candidateIdx] : undefined;
+  const posterReady = Boolean(activeSrc && loadedSrc === activeSrc);
+  const activeIsMetahub = isMetahubPosterUrl(activeSrc);
+  const rawLogoUrl = !logoFailed ? enriched?.logo || item.logo : undefined;
+  const needsLogoOverlay = Boolean(resolved && activeSrc && !activeIsMetahub && rawLogoUrl);
+  const logoReady = !needsLogoOverlay || logoFailed || logoTimedOut || Boolean(rawLogoUrl && loadedLogoSrc === rawLogoUrl);
+
+  // Timeout de segurança para logo externa lenta não segurar o pôster indefinidamente
   useEffect(() => {
+    if (!needsLogoOverlay || logoReady) return;
+    const t = window.setTimeout(() => setLogoTimedOut(true), 2800);
+    return () => window.clearTimeout(t);
+  }, [needsLogoOverlay, logoReady, rawLogoUrl]);
+
+  // Detecta imagens já em cache do navegador imediatamente
+  useEffect(() => {
+    if (!resolved) return;
     if (!activeSrc) {
       setFailedAll(true);
       return;
@@ -131,9 +171,22 @@ export const PosterCover: React.FC<PosterCoverProps> = ({
         setFailedAll(true);
       }
     }
-  }, [activeSrc, candidateIdx, candidates.length]);
+  }, [resolved, activeSrc, candidateIdx, candidates.length]);
 
-  const showShimmer = !isLoaded && !failedAll && Boolean(activeSrc);
+  useEffect(() => {
+    if (!needsLogoOverlay || !rawLogoUrl) return;
+    const img = logoImgRef.current;
+    if (img && img.complete) {
+      if (img.naturalWidth > 0) {
+        setLoadedLogoSrc(rawLogoUrl);
+      } else {
+        setLogoFailed(true);
+      }
+    }
+  }, [needsLogoOverlay, rawLogoUrl]);
+
+  const bothReady = posterReady && logoReady;
+  const showShimmer = !failedAll && (!resolved || !bothReady);
 
   return (
     <div
@@ -142,7 +195,7 @@ export const PosterCover: React.FC<PosterCoverProps> = ({
         showShimmer ? 'animix-shimmer' : ''
       } ${className}`}
     >
-      {failedAll || !activeSrc ? (
+      {resolved && (failedAll || !activeSrc) ? (
         <div
           className="absolute inset-0 flex flex-col items-center justify-center bg-gradient-to-br from-[#1f1f24] via-[#17171b] to-[#111114] text-center p-3 select-none"
           aria-label={item.name}
@@ -152,7 +205,7 @@ export const PosterCover: React.FC<PosterCoverProps> = ({
             {item.name}
           </span>
         </div>
-      ) : (
+      ) : resolved && activeSrc ? (
         <>
           <img
             ref={imgRef}
@@ -171,24 +224,32 @@ export const PosterCover: React.FC<PosterCoverProps> = ({
               }
             }}
             className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-200 ease-out ${
-              isLoaded ? 'opacity-100' : 'opacity-0'
+              bothReady ? 'opacity-100' : 'opacity-0'
             } ${imageClassName}`}
           />
 
-          {shouldOverlayLogo && logoUrl && (
+          {needsLogoOverlay && rawLogoUrl && (
             <>
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-x-0 bottom-0 h-[52%] bg-gradient-to-t from-black/85 via-black/35 to-transparent"
+                className={`pointer-events-none absolute inset-x-0 bottom-0 h-[52%] bg-gradient-to-t from-black/85 via-black/35 to-transparent transition-opacity duration-200 ease-out ${
+                  bothReady ? 'opacity-100' : 'opacity-0'
+                }`}
               />
-              <div className="pointer-events-none absolute inset-x-2 bottom-2 flex items-end justify-center">
+              <div
+                className={`pointer-events-none absolute inset-x-2 bottom-2 flex items-end justify-center transition-opacity duration-200 ease-out ${
+                  bothReady ? 'opacity-100' : 'opacity-0'
+                }`}
+              >
                 <img
-                  src={logoUrl}
+                  ref={logoImgRef}
+                  src={rawLogoUrl}
                   alt=""
                   aria-hidden="true"
-                  loading="lazy"
+                  loading={priority ? 'eager' : 'lazy'}
                   decoding="async"
                   referrerPolicy="no-referrer"
+                  onLoad={() => setLoadedLogoSrc(rawLogoUrl)}
                   onError={() => setLogoFailed(true)}
                   className="max-h-[44px] sm:max-h-[52px] w-auto max-w-[92%] object-contain drop-shadow-[0_2px_6px_rgba(0,0,0,0.92)]"
                 />
@@ -196,7 +257,7 @@ export const PosterCover: React.FC<PosterCoverProps> = ({
             </>
           )}
         </>
-      )}
+      ) : null}
     </div>
   );
 };

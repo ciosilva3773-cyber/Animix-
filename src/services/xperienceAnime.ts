@@ -654,7 +654,13 @@ export function resolveHighResCoverUrl(url?: string | null): string | undefined 
     return trimmed.replace(/\/cover\/(?:small|medium)\//i, '/cover/large/');
   }
   if (trimmed.includes('media.kitsu.') && trimmed.includes('/poster_images/')) {
-    return trimmed.replace(/\/(?:tiny|small|medium)\.jpg$/i, '/large.jpg');
+    return trimmed.replace(/\/(?:tiny|small|medium|large)\.jpg$/i, '/original.jpg');
+  }
+  if (trimmed.includes('metahub.space/poster/')) {
+    return trimmed.replace(/\/poster\/(?:small|medium)\//i, '/poster/large/');
+  }
+  if (trimmed.includes('metahub.space/background/')) {
+    return trimmed.replace(/\/background\/(?:small|medium)\//i, '/background/large/');
   }
   return trimmed;
 }
@@ -866,10 +872,32 @@ export function unifyAnimeSeriesList(rawItems: MetaPreview[]): MetaPreview[] {
       new Set(sorted.flatMap((c) => c.relatedSeasonIds ?? (c.anilistId ? [c.anilistId] : []))),
     );
     const mergedKitsuId = primary.kitsuId ?? sorted.find((c) => c.kitsuId !== undefined)?.kitsuId;
-    const mergedPoster = primary.poster ?? sorted.find((c) => Boolean(c.poster))?.poster;
-    const mergedPosterHd = primary.posterHd ?? sorted.find((c) => Boolean(c.posterHd))?.posterHd;
-    const mergedBg = primary.background ?? sorted.find((c) => Boolean(c.background))?.background;
-    const mergedLogo = primary.logo ?? sorted.find((c) => Boolean(c.logo))?.logo;
+    // Seleciona a capa oficial da temporada MAIS RECENTE (maior ano com arte disponível)
+    const latestFirst = [...sorted].sort((a, b) => {
+      const yearA = parseInt(a.year || '0', 10) || 0;
+      const yearB = parseInt(b.year || '0', 10) || 0;
+      if (yearA !== yearB) return yearB - yearA;
+      const hdA = a.posterHd ? 1 : 0;
+      const hdB = b.posterHd ? 1 : 0;
+      return hdB - hdA;
+    });
+    const latestWithPoster = latestFirst.find((c) => Boolean(c.posterHd || c.poster));
+    const latestWithBg = latestFirst.find((c) => Boolean(c.background));
+
+    const mergedPoster =
+      latestWithPoster?.poster ?? primary.poster ?? sorted.find((c) => Boolean(c.poster))?.poster;
+    const mergedPosterHd =
+      resolveHighResCoverUrl(latestWithPoster?.posterHd ?? latestWithPoster?.poster) ??
+      resolveHighResCoverUrl(primary.posterHd ?? primary.poster) ??
+      sorted.find((c) => Boolean(c.posterHd))?.posterHd;
+    const mergedBg =
+      resolveHighResCoverUrl(latestWithBg?.background) ??
+      resolveHighResCoverUrl(primary.background) ??
+      sorted.find((c) => Boolean(c.background))?.background;
+    const mergedLogo =
+      latestFirst.find((c) => Boolean(c.logo))?.logo ??
+      primary.logo ??
+      sorted.find((c) => Boolean(c.logo))?.logo;
     const mergedDesc = primary.description || sorted.find((c) => Boolean(c.description))?.description || '';
     const mergedGenres = primary.genres.length > 0 ? primary.genres : sorted.find((c) => c.genres.length > 0)?.genres ?? [];
     const mergedRating = primary.imdbRating ?? sorted.find((c) => typeof c.imdbRating === 'number')?.imdbRating;
@@ -2125,12 +2153,14 @@ function mapKitsuToMeta(node: KitsuAnimeNode, forcedAgeRating: string): MetaPrev
   const avgNum = attr.averageRating ? parseFloat(attr.averageRating) : NaN;
   const score10 = Number.isFinite(avgNum) && avgNum > 0 ? Number((avgNum / 10).toFixed(1)) : undefined;
   const poster =
-    attr.posterImage?.large ||
     attr.posterImage?.original ||
+    attr.posterImage?.large ||
     attr.posterImage?.medium ||
     attr.posterImage?.small;
+  const posterHd =
+    resolveHighResCoverUrl(attr.posterImage?.original || attr.posterImage?.large || poster);
   const background =
-    attr.coverImage?.large || attr.coverImage?.original || poster;
+    attr.coverImage?.original || attr.coverImage?.large || posterHd;
   const year = attr.startDate ? attr.startDate.slice(0, 4) : '';
   const desc = cleanSourceMetaText(stripPlainText(attr.synopsis || ''));
 
@@ -2142,7 +2172,7 @@ function mapKitsuToMeta(node: KitsuAnimeNode, forcedAgeRating: string): MetaPrev
     altTitles: altTitles.length > 0 ? altTitles : undefined,
     year,
     poster,
-    posterHd: poster,
+    posterHd,
     background,
     description: desc,
     genres: [],

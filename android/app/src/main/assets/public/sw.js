@@ -94,12 +94,12 @@ define(['./workbox-7b16fee0'], (function (workbox) { 'use strict';
     "revision": "4983ea1d9914771503d1e94288af2969"
   }, {
     "url": "index.html",
-    "revision": "c52aaf3dcc4fa2e44090c23df94b6065"
+    "revision": "32dd263854cb1a92a4ccc23a9b621441"
   }, {
     "url": "apple-touch-icon.png",
     "revision": "dd77463cb28ee2b0a66edac6eccfa72f"
   }, {
-    "url": "assets/web-SDdzf4n4.js",
+    "url": "assets/web-Bw7OJfIh.js",
     "revision": null
   }, {
     "url": "assets/sticker_anime_shock_1798452910039-BowYGfE7.jpg",
@@ -120,10 +120,10 @@ define(['./workbox-7b16fee0'], (function (workbox) { 'use strict';
     "url": "assets/sticker_anime_cinema_1798452910848-DeWw36Sw.jpg",
     "revision": null
   }, {
-    "url": "assets/index-D1OTc724.css",
+    "url": "assets/index-D4VDuQEB.js",
     "revision": null
   }, {
-    "url": "assets/index-CcnYESG4.js",
+    "url": "assets/index-BiD0bv9W.css",
     "revision": null
   }, {
     "url": "assets/avatar_shadow_shinobi_1798459485611-Anko2yc3.jpg",
@@ -307,6 +307,9 @@ define(['./workbox-7b16fee0'], (function (workbox) { 'use strict';
     "revision": null
   }, {
     "url": "assets/aistudio/file_0000000098b4920e81a3879a2456664b_0c8eb628.png",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/Screenshot_20261229-131853_222be0d1.jpg",
     "revision": null
   }, {
     "url": "assets/aistudio/Screenshot_20261229-110047_af6c1b5b.jpg",
