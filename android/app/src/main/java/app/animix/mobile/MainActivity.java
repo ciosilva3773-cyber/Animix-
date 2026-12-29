@@ -462,5 +462,48 @@ public class MainActivity extends BridgeActivity {
                 pushInsetsToWebView();
             });
         }
+        @JavascriptInterface
+        public void downloadAndInstallApk(final String fileUrl) {
+            if (fileUrl == null || fileUrl.isEmpty()) return;
+            new Thread(() -> {
+                try {
+                    java.net.URL url = new java.net.URL(fileUrl);
+                    java.net.HttpURLConnection conn = (java.net.HttpURLConnection) url.openConnection();
+                    conn.setInstanceFollowRedirects(true);
+                    conn.connect();
+                    if (conn.getResponseCode() != 200) {
+                        return;
+                    }
+                    java.io.File file = new java.io.File(getExternalCacheDir(), "Animix-Update.apk");
+                    try (java.io.InputStream in = conn.getInputStream();
+                         java.io.FileOutputStream out = new java.io.FileOutputStream(file)) {
+                        byte[] buffer = new byte[8192];
+                        int read;
+                        while ((read = in.read(buffer)) != -1) {
+                            out.write(buffer, 0, read);
+                        }
+                    }
+
+                    runOnUiThread(() -> {
+                        try {
+                            Uri apkUri = androidx.core.content.FileProvider.getUriForFile(
+                                MainActivity.this,
+                                getPackageName() + ".fileprovider",
+                                file
+                            );
+                            Intent intent = new Intent(Intent.ACTION_VIEW);
+                            intent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+                            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                            startActivity(intent);
+                        } catch (Exception e) {
+                            Intent browserIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(fileUrl));
+                            startActivity(browserIntent);
+                        }
+                    });
+                } catch (Exception ignored) {
+                }
+            }).start();
+        }
     }
 }

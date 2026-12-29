@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { APP_RELEASE, VersionCheckResponse } from '../data/appVersion';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import { installApkNative } from '../utils/nativeBridge';
 
 interface UpdateCenterViewProps {
   isNativeAndroid: boolean;
@@ -47,6 +48,7 @@ export const UpdateCenterView: React.FC<UpdateCenterViewProps> = ({
   const [showIOSGuide, setShowIOSGuide] = useState(false);
   const [copiedCmd, setCopiedCmd] = useState<string | null>(null);
   const [statusFeedback, setStatusFeedback] = useState<string>('');
+  const [downloadingApk, setDownloadingApk] = useState(false);
 
   const handleCheck = async (force = true) => {
     setStatusFeedback('');
@@ -73,6 +75,20 @@ export const UpdateCenterView: React.FC<UpdateCenterViewProps> = ({
       window.setTimeout(() => setCopiedCmd(null), 2000);
     } catch {
       // ignore clipboard errors
+    }
+  };
+
+  const handleUpdateClick = (url: string) => {
+    if (isNativeAndroid) {
+      setDownloadingApk(true);
+      setStatusFeedback('Baixando APK e abrindo instalador...');
+      try {
+        installApkNative(url);
+      } finally {
+        window.setTimeout(() => setDownloadingApk(false), 3000);
+      }
+    } else {
+      window.open(url, '_blank');
     }
   };
 
@@ -164,16 +180,16 @@ export const UpdateCenterView: React.FC<UpdateCenterViewProps> = ({
             </div>
             <div className="flex items-center gap-2 shrink-0">
               {remoteInfo.apkUrl && (
-                <a
-                  href={remoteInfo.apkUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="h-9 px-3.5 rounded-xl text-[12.5px] font-semibold text-white inline-flex items-center gap-1.5"
+                <button
+                  type="button"
+                  disabled={downloadingApk}
+                  onClick={() => handleUpdateClick(remoteInfo.apkUrl!)}
+                  className="h-9 px-4 rounded-xl text-[12.5px] font-semibold text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 shadow-lg"
                   style={{ backgroundColor: 'var(--nuvio-accent)' }}
                 >
-                  <Download className="w-3.5 h-3.5" />
-                  Baixar APK
-                </a>
+                  <Download className={`w-3.5 h-3.5 ${downloadingApk ? 'animate-bounce' : ''}`} />
+                  {downloadingApk ? 'Baixando...' : 'Atualizar no app'}
+                </button>
               )}
               {remoteInfo.releaseUrl && (
                 <a

@@ -2,6 +2,7 @@ interface AnimixNativeBridge {
   isNativeApp?: () => boolean;
   getSafeAreaInsetsJson?: () => string;
   setLandscapeMode?: (landscape: boolean) => void;
+  downloadAndInstallApk?: (url: string) => void;
 }
 
 declare global {
@@ -116,3 +117,17 @@ export function exitPlayerLandscape(): void {
     // ignora erro ao sair da tela cheia
   }
 }
+
+export function installApkNative(url: string): void {
+  if (typeof window === 'undefined' || !url) return;
+  if (window.AnimixNative?.downloadAndInstallApk) {
+    try {
+      window.AnimixNative.downloadAndInstallApk(url);
+      return;
+    } catch {
+      // fallback
+    }
+  }
+  window.open(url, '_blank');
+}
+
