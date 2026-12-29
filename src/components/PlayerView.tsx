@@ -622,7 +622,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     for (let i = 0; i < v.textTracks.length; i++) {
       v.textTracks[i].addEventListener('cuechange', readActive);
     }
-    const pollId = window.setInterval(readActive, 350);
+    const pollId = window.setInterval(readActive, 1000);
     return () => {
       window.clearInterval(pollId);
       for (let i = 0; i < v.textTracks.length; i++) {

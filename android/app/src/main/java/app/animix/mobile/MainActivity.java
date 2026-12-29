@@ -256,6 +256,12 @@ public class MainActivity extends BridgeActivity {
 
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setLayoutParams(
+            new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        );
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setBackgroundColor(Color.parseColor("#141416"));
         int padH = Math.round(16 * density);
@@ -264,9 +270,11 @@ public class MainActivity extends BridgeActivity {
         header.setPadding(padH, topInset + padV / 2, padH, padV);
 
         TextView titleView = new TextView(this);
-        titleView.setText("Login seguro · Conta Google");
+        titleView.setText("Login seguro · Google");
+        titleView.setSingleLine(true);
+        titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
         titleView.setTextColor(Color.parseColor("#F5F5F7"));
-        titleView.setTextSize(15);
+        titleView.setTextSize(14.5f);
         LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
             0,
             ViewGroup.LayoutParams.WRAP_CONTENT,

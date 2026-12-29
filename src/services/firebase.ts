@@ -3,9 +3,11 @@ import {
   browserLocalPersistence,
   getAuth,
   GoogleAuthProvider,
+  getRedirectResult,
   onAuthStateChanged,
   setPersistence,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   type User,
 } from 'firebase/auth';
@@ -16,6 +18,7 @@ const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 void setPersistence(auth, browserLocalPersistence).catch(() => {});
+void getRedirectResult(auth).catch(() => {});
 
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -85,8 +88,27 @@ async function testConnection() {
 testConnection();
 
 export async function signInWithGoogleAccount(): Promise<User> {
-  const cred = await signInWithPopup(auth, googleProvider);
-  return cred.user;
+  try {
+    const cred = await signInWithPopup(auth, googleProvider);
+    return cred.user;
+  } catch (err: unknown) {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code || '')
+        : '';
+    if (
+      code === 'auth/popup-blocked' ||
+      code === 'auth/operation-not-supported-in-this-environment' ||
+      code === 'auth/cancelled-popup-request' ||
+      code === 'auth/unauthorized-domain'
+    ) {
+      await signInWithRedirect(auth, googleProvider);
+      const res = await getRedirectResult(auth);
+      if (res?.user) return res.user;
+      if (auth.currentUser) return auth.currentUser;
+    }
+    throw err;
+  }
 }
 
 export function formatFirebaseAuthError(err: unknown): string {
