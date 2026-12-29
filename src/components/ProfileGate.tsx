@@ -177,7 +177,7 @@ export const ProfileSwitcherModal: React.FC<ProfileSwitcherModalProps> = ({
       <div className="max-w-3xl w-full mx-auto flex items-center justify-between">
         <div className="flex items-center">
           <img
-            src="/assets/aistudio/file_00000000f9d4920ebf0b1ba1de5dec3f_ced96e4f.png"
+            src="/assets/brand/animix-logo.png"
             alt="Animix"
             className="h-8 sm:h-9 w-auto object-contain drop-shadow-[0_2px_12px_rgba(0,0,0,0.75)]"
           />

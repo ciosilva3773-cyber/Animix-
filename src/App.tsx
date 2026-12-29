@@ -476,6 +476,7 @@ export default function App() {
         glowEnabled
         themeId="crimson"
         activeProfile={store.activeProfile}
+        showBrandLogo={selectedTab === 'home' && !selectedMeta}
       />
 
       <main>

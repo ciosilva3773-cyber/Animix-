@@ -106,11 +106,6 @@ export const AnimixLoader: React.FC<AnimixLoaderProps> = ({
         aria-live="polite"
       >
         <div className="rounded-3xl nuvio-glass px-7 py-6 flex flex-col items-center text-center gap-3 max-w-xs shadow-2xl">
-          <img
-            src="/assets/aistudio/file_00000000f9d4920ebf0b1ba1de5dec3f_ced96e4f.png"
-            alt="Animix"
-            className="h-8 w-auto object-contain mb-0.5 drop-shadow-[0_2px_10px_rgba(0,0,0,0.65)]"
-          />
           {orb}
           <div>
             <p className="font-display text-[14.5px] font-semibold text-white">
@@ -171,7 +166,7 @@ export const HomeSkeleton: React.FC = () => (
       <div className="relative z-10 h-full flex flex-col justify-between p-6 sm:p-10">
         <div className="flex flex-col items-center gap-2 pt-3 sm:pt-6">
           <img
-            src="/assets/aistudio/file_00000000f9d4920ebf0b1ba1de5dec3f_ced96e4f.png"
+            src="/assets/brand/animix-logo.png"
             alt="Animix"
             className="h-9 sm:h-11 w-auto object-contain drop-shadow-[0_4px_14px_rgba(0,0,0,0.75)]"
           />

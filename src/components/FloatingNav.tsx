@@ -10,6 +10,7 @@ interface FloatingNavProps {
   glowEnabled: boolean;
   themeId: ThemeId;
   activeProfile: NuvioProfile;
+  showBrandLogo?: boolean;
 }
 
 const NAV_ITEMS: Array<{ id: AppScreenTab; label: string }> = [
@@ -25,6 +26,7 @@ export const FloatingNav: React.FC<FloatingNavProps> = ({
   navBarStyle,
   glowEnabled,
   activeProfile,
+  showBrandLogo = selectedTab === 'home',
 }) => {
   const isCompact = navBarStyle === 'compact';
   const isClassic = navBarStyle === 'classic';
@@ -51,18 +53,22 @@ export const FloatingNav: React.FC<FloatingNavProps> = ({
       {/* Top Bar minimalista com logo Crimson e acesso único a Perfil e Configurações */}
       <header className="fixed top-0 inset-x-0 z-40 pointer-events-none pt-[var(--safe-top)] bg-gradient-to-b from-[#090909]/88 via-[#090909]/40 to-transparent">
         <div className="mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-10 h-14 sm:h-16 flex items-center justify-between gap-4">
-          <button
-            type="button"
-            onClick={() => onSelectTab('home')}
-            className="pointer-events-auto flex items-center group focus:outline-none cursor-pointer"
-            aria-label="Animix Início"
-          >
-            <img
-              src="/assets/aistudio/file_00000000f9d4920ebf0b1ba1de5dec3f_ced96e4f.png"
-              alt="Animix"
-              className="h-8 sm:h-9 w-auto object-contain drop-shadow-[0_2px_12px_rgba(0,0,0,0.75)] transition-transform duration-200 group-hover:scale-[1.03]"
-            />
-          </button>
+          {showBrandLogo ? (
+            <button
+              type="button"
+              onClick={() => onSelectTab('home')}
+              className="pointer-events-auto flex items-center group focus:outline-none cursor-pointer"
+              aria-label="Animix Início"
+            >
+              <img
+                src="/assets/brand/animix-logo.png"
+                alt="Animix"
+                className="h-8 sm:h-9 w-auto object-contain drop-shadow-[0_2px_12px_rgba(0,0,0,0.75)] transition-transform duration-200 group-hover:scale-[1.03]"
+              />
+            </button>
+          ) : (
+            <div className="w-9 shrink-0" aria-hidden="true" />
+          )}
 
           {/* Navegação desktop em vidro */}
           {!isClassic && (

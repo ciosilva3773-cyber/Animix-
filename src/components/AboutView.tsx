@@ -68,7 +68,7 @@ export const AboutView: React.FC = () => {
     <div className="space-y-4">
       <section className="rounded-2xl bg-[#171717] border border-white/10 p-6 text-center space-y-3">
         <img
-          src="/assets/aistudio/file_00000000f9d4920ebf0b1ba1de5dec3f_ced96e4f.png"
+          src="/assets/brand/animix-logo.png"
           alt="Animix"
           className="h-14 sm:h-16 w-auto mx-auto object-contain drop-shadow-[0_6px_22px_rgba(229,35,56,0.28)]"
         />
