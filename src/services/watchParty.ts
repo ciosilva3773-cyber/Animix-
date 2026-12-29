@@ -124,21 +124,30 @@ export function resolvePartyEndpoints(): { wsUrl: string; httpBase: string; isCu
     };
   }
 
-  const isHttps = typeof window !== 'undefined' && window.location.protocol === 'https:';
-  const host = typeof window !== 'undefined' ? window.location.host : 'localhost:3000';
-  const httpBase = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
-  return {
-    wsUrl: `${isHttps ? 'wss' : 'ws'}://${host}/ws/party`,
-    httpBase,
-    isCustom: false,
-  };
+  if (typeof window === 'undefined') {
+    return { wsUrl: 'ws://localhost:3000/ws/party', httpBase: 'http://localhost:3000', isCustom: false };
+  }
+
+  const loc = window.location;
+  const isHttps = loc.protocol === 'https:';
+  const proto = isHttps ? 'wss:' : 'ws:';
+  const baseProto = loc.protocol;
+  const host = loc.host;
+  const origin = loc.origin;
+
+  // Se estiver rodando em container cloud (ex: run.app ou port preview)
+  const httpBase = origin && origin !== 'null' ? origin : `${baseProto}//${host}`;
+  const wsUrl = `${proto}//${host}/ws/party`;
+  return { wsUrl, httpBase, isCustom: false };
 }
 
 export async function checkPartyServerHealth(): Promise<WatchPartyHealth> {
   const { httpBase, wsUrl } = resolvePartyEndpoints();
   try {
-    const resp = await fetch(`${httpBase}/api/party/health`, {
+    const healthUrl = `${httpBase.replace(/\/+$/, '')}/api/party/health`;
+    const resp = await fetch(healthUrl, {
       cache: 'no-store',
+      credentials: 'include',
       signal: AbortSignal.timeout(6000),
     });
     if (!resp.ok) {
@@ -162,12 +171,32 @@ export async function checkPartyServerHealth(): Promise<WatchPartyHealth> {
       maxSlots: data.maxSlots,
       endpoint: wsUrl,
     };
-  } catch {
+  } catch (err) {
+    // Tenta fallback absoluto no host atual se falhar
+    try {
+      const fallbackUrl = `${window.location.origin}/api/party/health`;
+      const resp2 = await fetch(fallbackUrl, {
+        cache: 'no-store',
+        signal: AbortSignal.timeout(4000),
+      });
+      if (resp2.ok) {
+        const data2 = (await resp2.json()) as { ok?: boolean; engine?: string; activeRooms?: number; maxSlots?: number };
+        return {
+          ok: Boolean(data2.ok),
+          engine: data2.engine || 'animix-ws',
+          activeRooms: data2.activeRooms,
+          maxSlots: data2.maxSlots,
+          endpoint: `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/ws/party`,
+        };
+      }
+    } catch {
+      // ignore fallback error
+    }
     return {
       ok: false,
       engine: 'offline',
       endpoint: wsUrl,
-      error: 'Não foi possível alcançar o servidor de salas agora.',
+      error: err instanceof Error ? err.message : 'Não foi possível alcançar o servidor de salas.',
     };
   }
 }
