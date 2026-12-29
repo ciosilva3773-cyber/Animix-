@@ -47,6 +47,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        setTheme(R.style.AppTheme_NoActionBar);
         super.onCreate(savedInstanceState);
 
         configureSystemBars(false);
@@ -238,7 +239,7 @@ public class MainActivity extends BridgeActivity {
     private void openAuthPopupWindow(WebView.WebViewTransport transport, Message resultMsg) {
         dismissAuthPopup();
 
-        Dialog dialog = new Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+        Dialog dialog = new Dialog(this, R.style.AuthDialogTheme);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
 
         LinearLayout root = new LinearLayout(this);
@@ -254,6 +255,7 @@ public class MainActivity extends BridgeActivity {
         float density = getResources().getDisplayMetrics().density;
         if (density <= 0f) density = 1f;
 
+        // Barra superior limpa e moderna de autenticação
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setLayoutParams(
@@ -263,18 +265,18 @@ public class MainActivity extends BridgeActivity {
             )
         );
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setBackgroundColor(Color.parseColor("#141416"));
+        header.setBackgroundColor(Color.parseColor("#121214"));
         int padH = Math.round(16 * density);
-        int padV = Math.round(12 * density);
-        int topInset = Math.max(safeTopPx, Math.round(24 * density));
-        header.setPadding(padH, topInset + padV / 2, padH, padV);
+        int padV = Math.round(10 * density);
+        int topInset = Math.max(safeTopPx, Math.round(16 * density));
+        header.setPadding(padH, topInset + padV, padH, padV);
 
         TextView titleView = new TextView(this);
-        titleView.setText("Login seguro · Google");
+        titleView.setText("Entrar com o Google");
         titleView.setSingleLine(true);
-        titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
         titleView.setTextColor(Color.parseColor("#F5F5F7"));
-        titleView.setTextSize(14.5f);
+        titleView.setTextSize(15f);
+        titleView.setTypeface(null, android.graphics.Typeface.BOLD);
         LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
             0,
             ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -283,17 +285,29 @@ public class MainActivity extends BridgeActivity {
         titleView.setLayoutParams(titleParams);
 
         TextView closeBtn = new TextView(this);
-        closeBtn.setText("Fechar");
+        closeBtn.setText("✕ Cancelar");
         closeBtn.setTextColor(Color.parseColor("#FF4D5A"));
-        closeBtn.setTextSize(14);
-        closeBtn.setPadding(Math.round(12 * density), Math.round(6 * density), Math.round(4 * density), Math.round(6 * density));
+        closeBtn.setTextSize(14f);
+        closeBtn.setTypeface(null, android.graphics.Typeface.BOLD);
+        closeBtn.setPadding(Math.round(10 * density), Math.round(6 * density), Math.round(4 * density), Math.round(6 * density));
         closeBtn.setOnClickListener(v -> dismissAuthPopup());
 
         header.addView(titleView);
         header.addView(closeBtn);
 
+        View divider = new View(this);
+        divider.setBackgroundColor(Color.parseColor("#26262B"));
+        divider.setLayoutParams(
+            new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                Math.max(1, Math.round(1 * density))
+            )
+        );
+
         WebView popupWebView = new WebView(this);
+        popupWebView.setBackgroundColor(Color.parseColor("#090909"));
         FrameLayout webHolder = new FrameLayout(this);
+        webHolder.setBackgroundColor(Color.parseColor("#090909"));
         webHolder.setLayoutParams(
             new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -348,6 +362,7 @@ public class MainActivity extends BridgeActivity {
         );
 
         root.addView(header);
+        root.addView(divider);
         root.addView(webHolder);
         dialog.setContentView(root);
 
@@ -378,11 +393,21 @@ public class MainActivity extends BridgeActivity {
         authPopupDialog = dialog;
         authPopupWebView = popupWebView;
 
-        dialog.show();
         Window w = dialog.getWindow();
         if (w != null) {
             w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
             w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.parseColor("#090909")));
+            w.setStatusBarColor(Color.parseColor("#121214"));
+            w.setNavigationBarColor(Color.parseColor("#090909"));
+            WindowInsetsControllerCompat c = WindowCompat.getInsetsController(w, w.getDecorView());
+            if (c != null) {
+                c.setAppearanceLightStatusBars(false);
+                c.setAppearanceLightNavigationBars(false);
+            }
+        }
+        dialog.show();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
         }
         transport.setWebView(popupWebView);
         resultMsg.sendToTarget();

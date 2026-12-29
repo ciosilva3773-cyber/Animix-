@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       create_release:
-        description: 'Publicar também na aba Releases como v1.0.1?'
+        description: 'Publicar também na aba Releases como v1.0.3?'
         required: false
         default: false
         type: boolean
@@ -43,6 +43,21 @@ jobs:
       - name: Sync Capacitor Android project
         run: npx cap sync android
 
+      - name: Ensure signing keystore
+        working-directory: android/app
+        run: |
+          if [ ! -f "debug.keystore" ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -alias androiddebugkey \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass android \
+              -keypass android \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
       - name: Build Android APK
         working-directory: android
         run: |
@@ -53,7 +68,7 @@ jobs:
         run: |
           VERSION=$(node -p "require('./package.json').version")
           mkdir -p release-artifacts
-          cp android/app/build/outputs/apk/debug/app-debug.apk "release-artifacts/Animix-v${VERSION:-1.0.1}.apk"
+          cp android/app/build/outputs/apk/debug/app-debug.apk "release-artifacts/Animix-v${VERSION:-1.0.3}.apk"
 
       - name: Upload APK workflow artifact
         uses: actions/upload-artifact@v4
@@ -65,6 +80,6 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v') || inputs.create_release == true
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.0.1' }}
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.0.3' }}
           files: release-artifacts/*.apk
           generate_release_notes: true

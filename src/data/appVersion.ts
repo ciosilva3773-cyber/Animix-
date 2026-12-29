@@ -14,18 +14,18 @@ export interface AppReleaseInfo {
 export const APP_RELEASE: AppReleaseInfo = {
   appId: 'app.animix.mobile',
   appName: 'Animix',
-  version: '1.0.2',
-  versionCode: 3,
+  version: '1.0.3',
+  versionCode: 4,
   channel: 'stable',
   releaseDate: '2026-12-28',
-  releaseTitle: 'Animix v1.0.2 · Correções de Login Google e Desempenho',
+  releaseTitle: 'Animix v1.0.3 · Assinatura Fixa de Atualizações e Tela Limpa de Login Google',
   minAndroidSdk: 24,
   targetAndroidSdk: 35,
   changelog: [
-    'Fallback automático de login Google com redirect para evitar bloqueio de popups na WebView',
-    'Correção do layout da barra de título no diálogo de autenticação nativa',
-    'Otimização de desempenho e redução de uso de CPU no player de vídeo',
-    'Tratamento inteligente de botão voltar do Android em todas as telas e modais',
+    'Remoção completa da imagem de splash no diálogo de autenticação Google',
+    'Janela de login Google em tela cheia com barra superior limpa e moderna',
+    'Keystore permanente configurado para permitir atualização direta do APK sem desinstalar',
+    'Sincronização de insets seguros e compatibilidade aprimorada com Android 15',
   ],
 };
 
