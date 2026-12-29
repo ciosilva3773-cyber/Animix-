@@ -3,8 +3,11 @@ import { Capacitor } from '@capacitor/core';
 import { registerSW } from 'virtual:pwa-register';
 import {
   APP_RELEASE,
-  compareSemver,
   getBundledGithubRepo,
+  isRemoteReleaseNewer,
+  parseExplicitVersionCode,
+  parseReleaseNotes,
+  resolveRemoteVersionCode,
   type VersionCheckResponse,
 } from '../data/appVersion';
 import { installApkNative, type NativeUpdateStatus } from '../utils/nativeBridge';
@@ -22,23 +25,6 @@ function normalizeGithubRepo(raw: string): string {
     return `${parts[0]}/${parts[1]}`;
   }
   return trimmed;
-}
-
-function parseVersionCodeFromText(body: string, version: string): number {
-  const match = body.match(/versionCode[:\s=]+(\d+)/i) || body.match(/build[:\s#]+(\d+)/i);
-  if (match?.[1]) {
-    const parsed = parseInt(match[1], 10);
-    if (Number.isFinite(parsed) && parsed > 0) return parsed;
-  }
-  const clean = version
-    .replace(/^v/i, '')
-    .split('-')[0]
-    .split('.')
-    .map((n) => parseInt(n, 10) || 0);
-  const major = clean[0] ?? 1;
-  const minor = clean[1] ?? 0;
-  const patch = clean[2] ?? 0;
-  return major * 10000 + minor * 100 + patch;
 }
 
 async function fetchGithubLatestReleaseDirect(repo: string): Promise<VersionCheckResponse> {
@@ -107,15 +93,9 @@ async function fetchGithubLatestReleaseDirect(repo: string): Promise<VersionChec
   const apkAsset = (rel.assets ?? []).find((a) =>
     (a.name || '').toLowerCase().endsWith('.apk'),
   );
-  const remoteCode = parseVersionCodeFromText(rel.body || '', remoteVer);
-  const cmp = compareSemver(remoteVer, APP_RELEASE.version);
-  const hasUpdate = cmp > 0 || (cmp === 0 && remoteCode > APP_RELEASE.versionCode);
-
-  const parsedNotes = (rel.body || '')
-    .split(/\r?\n/)
-    .map((line) => line.replace(/^[-*•\s]+/, '').trim())
-    .filter((line) => line.length > 0 && !line.startsWith('#'))
-    .slice(0, 10);
+  const explicitRemoteCode = parseExplicitVersionCode(rel.body || '');
+  const remoteCode = resolveRemoteVersionCode(remoteVer, explicitRemoteCode);
+  const hasUpdate = isRemoteReleaseNewer(remoteVer, explicitRemoteCode);
 
   return {
     ...basePayload,
@@ -127,7 +107,7 @@ async function fetchGithubLatestReleaseDirect(repo: string): Promise<VersionChec
     apkSizeBytes: typeof apkAsset?.size === 'number' ? apkAsset.size : null,
     releaseUrl: rel.html_url ?? `https://github.com/${repo}/releases`,
     publishedAt: rel.published_at ?? APP_RELEASE.releaseDate,
-    notes: parsedNotes.length > 0 ? parsedNotes : APP_RELEASE.changelog,
+    notes: parseReleaseNotes(rel.body || '', APP_RELEASE.changelog),
   };
 }
 
@@ -268,7 +248,12 @@ export function useAppUpdater() {
               releaseDate?: string;
             };
             const remoteVer = (staticJson.version || APP_RELEASE.version).replace(/^v/i, '');
-            const remoteCode = staticJson.versionCode ?? APP_RELEASE.versionCode;
+            const explicitRemoteCode =
+              typeof staticJson.versionCode === 'number' &&
+              Number.isFinite(staticJson.versionCode)
+                ? staticJson.versionCode
+                : null;
+            const remoteCode = resolveRemoteVersionCode(remoteVer, explicitRemoteCode);
             payload = {
               checkedAt: Date.now(),
               currentVersion: APP_RELEASE.version,
@@ -279,15 +264,16 @@ export function useAppUpdater() {
               githubRepo: targetRepo || null,
               remoteVersion: remoteVer,
               remoteVersionCode: remoteCode,
-              hasUpdate:
-                compareSemver(remoteVer, APP_RELEASE.version) > 0 ||
-                remoteCode > APP_RELEASE.versionCode,
+              hasUpdate: isRemoteReleaseNewer(remoteVer, explicitRemoteCode),
               apkUrl: staticJson.apkUrl ?? null,
               apkFileName: null,
               apkSizeBytes: null,
               releaseUrl: null,
               publishedAt: staticJson.releaseDate ?? APP_RELEASE.releaseDate,
-              notes: staticJson.notes ?? APP_RELEASE.changelog,
+              notes:
+                Array.isArray(staticJson.notes) && staticJson.notes.length > 0
+                  ? staticJson.notes
+                  : APP_RELEASE.changelog,
             };
           }
         }

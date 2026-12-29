@@ -150,7 +150,8 @@ export const UpdateCenterView: React.FC<UpdateCenterViewProps> = ({
               <div className="min-w-0">
                 <div className="text-[13.5px] font-semibold text-white flex items-center gap-1.5">
                   <Download className="w-4 h-4" style={{ color: 'var(--nuvio-accent)' }} />
-                  Nova versão disponível: v{remoteInfo.remoteVersion} (Build {remoteInfo.remoteVersionCode})
+                  Nova versão disponível: v{remoteInfo.remoteVersion}
+                  {remoteInfo.remoteVersionCode > 0 ? ` (Build ${remoteInfo.remoteVersionCode})` : ''}
                 </div>
                 <p className="text-[12px] text-[#D1D1D6] mt-0.5">
                   {remoteInfo.apkFileName
@@ -324,8 +325,8 @@ export const UpdateCenterView: React.FC<UpdateCenterViewProps> = ({
           Novidades da versão {remoteInfo?.hasUpdate ? remoteInfo.remoteVersion : APP_RELEASE.version}
         </h3>
         <ul className="space-y-1.5">
-          {(remoteInfo?.notes ?? APP_RELEASE.changelog).map((item) => (
-            <li key={item} className="flex items-start gap-2 text-[12.5px] text-[#C8C8CE]">
+          {(remoteInfo?.notes ?? APP_RELEASE.changelog).map((item, idx) => (
+            <li key={`${idx}-${item}`} className="flex items-start gap-2 text-[12.5px] text-[#C8C8CE]">
               <CheckCircle2
                 className="w-3.5 h-3.5 shrink-0 mt-0.5"
                 style={{ color: 'var(--nuvio-accent)' }}

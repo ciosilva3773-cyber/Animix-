@@ -19,7 +19,10 @@ import {
 } from './server/oauthHelpers.ts';
 import {
   APP_RELEASE,
-  compareSemver,
+  isRemoteReleaseNewer,
+  parseExplicitVersionCode,
+  parseReleaseNotes,
+  resolveRemoteVersionCode,
   type VersionCheckResponse,
 } from './src/data/appVersion.ts';
 
@@ -408,16 +411,6 @@ app.post('/api/trackers/:provider/sync', async (req, res) => {
 const VERSION_CACHE = new Map<string, { expiresAt: number; payload: VersionCheckResponse }>();
 const GITHUB_REPO_RE = /^[a-zA-Z0-9_.-]{1,60}\/[a-zA-Z0-9_.-]{1,80}$/;
 
-function parseVersionCodeFromText(text: string, fallbackVersion: string): number {
-  const match = text.match(/versionCode\s*[:=]\s*(\d+)/i);
-  if (match) return Number(match[1]) || 1;
-  const parts = fallbackVersion
-    .replace(/^v/i, '')
-    .split('.')
-    .map((n) => parseInt(n, 10) || 0);
-  return (parts[0] ?? 1) * 10000 + (parts[1] ?? 0) * 100 + (parts[2] ?? 0);
-}
-
 app.get('/api/app/version', async (req, res) => {
   const queryRepo = typeof req.query['repo'] === 'string' ? req.query['repo'].trim() : '';
   const envRepo = (process.env['ANIMIX_GITHUB_REPO'] || '').trim();
@@ -471,13 +464,12 @@ app.get('/api/app/version', async (req, res) => {
         notes?: string[];
       };
       const remoteVer = (remote.version || APP_RELEASE.version).replace(/^v/i, '');
-      const remoteCode =
-        typeof remote.versionCode === 'number'
+      const explicitRemoteCode =
+        typeof remote.versionCode === 'number' && Number.isFinite(remote.versionCode)
           ? remote.versionCode
-          : parseVersionCodeFromText('', remoteVer);
-      const hasUpdate =
-        compareSemver(remoteVer, APP_RELEASE.version) > 0 ||
-        remoteCode > APP_RELEASE.versionCode;
+          : null;
+      const remoteCode = resolveRemoteVersionCode(remoteVer, explicitRemoteCode);
+      const hasUpdate = isRemoteReleaseNewer(remoteVer, explicitRemoteCode);
 
       const payload: VersionCheckResponse = {
         ...basePayload,
@@ -530,16 +522,10 @@ app.get('/api/app/version', async (req, res) => {
       const apkAsset = (rel.assets ?? []).find((a) =>
         (a.name || '').toLowerCase().endsWith('.apk'),
       );
-      const remoteCode = parseVersionCodeFromText(rel.body || '', remoteVer);
-      const hasUpdate =
-        compareSemver(remoteVer, APP_RELEASE.version) > 0 ||
-        (compareSemver(remoteVer, APP_RELEASE.version) === 0 && remoteCode > APP_RELEASE.versionCode);
-
-      const parsedNotes = (rel.body || '')
-        .split(/\r?\n/)
-        .map((line) => line.replace(/^[-*•\s]+/, '').trim())
-        .filter((line) => line.length > 0 && !line.startsWith('#'))
-        .slice(0, 10);
+      const explicitRemoteCode = parseExplicitVersionCode(rel.body || '');
+      const remoteCode = resolveRemoteVersionCode(remoteVer, explicitRemoteCode);
+      const hasUpdate = isRemoteReleaseNewer(remoteVer, explicitRemoteCode);
+      const notes = parseReleaseNotes(rel.body || '', APP_RELEASE.changelog);
 
       const payload: VersionCheckResponse = {
         ...basePayload,
@@ -552,7 +538,7 @@ app.get('/api/app/version', async (req, res) => {
         apkSizeBytes: typeof apkAsset?.size === 'number' ? apkAsset.size : null,
         releaseUrl: rel.html_url ?? `https://github.com/${activeRepo}/releases`,
         publishedAt: rel.published_at ?? APP_RELEASE.releaseDate,
-        notes: parsedNotes.length > 0 ? parsedNotes : APP_RELEASE.changelog,
+        notes,
       };
       VERSION_CACHE.set(cacheKey, { expiresAt: Date.now() + 5 * 60 * 1000, payload });
       res.json(payload);
