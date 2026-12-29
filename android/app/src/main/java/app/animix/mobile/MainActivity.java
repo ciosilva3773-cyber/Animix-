@@ -316,10 +316,7 @@ public class MainActivity extends BridgeActivity {
         ps.setSupportMultipleWindows(true);
         ps.setJavaScriptCanOpenWindowsAutomatically(true);
         ps.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
-        String cleanUa = cleanUserAgent(ps.getUserAgentString());
-        if (cleanUa != null) {
-            ps.setUserAgentString(cleanUa);
-        }
+        ps.setUserAgentString("Mozilla/5.0 (Linux; Android 15; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36");
 
         CookieManager cm = CookieManager.getInstance();
         cm.setAcceptCookie(true);
@@ -382,6 +379,11 @@ public class MainActivity extends BridgeActivity {
         authPopupWebView = popupWebView;
 
         dialog.show();
+        Window w = dialog.getWindow();
+        if (w != null) {
+            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+            w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.parseColor("#090909")));
+        }
         transport.setWebView(popupWebView);
         resultMsg.sendToTarget();
     }

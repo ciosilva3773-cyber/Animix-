@@ -524,7 +524,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
     if (section.kind === 'continue_watching') {
       if (continueWatching.length === 0) return null;
       return (
-        <section key={section.id}>
+        <section key={section.id} className="animix-section-row">
           <div className="flex items-center justify-between gap-3 mb-3.5">
             <h2 className="text-[17px] sm:text-[19px] font-semibold tracking-tight text-white">
               {section.title}
@@ -613,7 +613,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       const upcomingEntries = calendar.slice(0, 14);
       if (upcomingEntries.length === 0) return null;
       return (
-        <section key={section.id}>
+        <section key={section.id} className="animix-section-row">
           <div className="flex items-center justify-between gap-3 mb-3.5">
             <h2 className="text-[17px] sm:text-[19px] font-semibold tracking-tight text-white flex items-center gap-2">
               <CalendarClock className="w-4.5 h-4.5" style={{ color: 'var(--nuvio-accent)' }} />
@@ -677,7 +677,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
     if (section.kind === 'collections') {
       return (
-        <section key={section.id}>
+        <section key={section.id} className="animix-section-row">
           <div className="flex items-center justify-between gap-3 mb-3.5">
             <h2 className="text-[17px] sm:text-[19px] font-semibold tracking-tight text-white">
               {section.title}
@@ -765,7 +765,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       : undefined;
 
     return (
-      <section key={section.id}>
+      <section key={section.id} className="animix-section-row">
         <div className="flex items-center justify-between gap-3 mb-3.5">
           <h2 className="text-[17px] sm:text-[19px] font-semibold tracking-tight text-white truncate">
             {section.title}

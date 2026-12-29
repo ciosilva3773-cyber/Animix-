@@ -73,17 +73,30 @@
 
 .nuvio-glass {
   background: var(--nuvio-surface-glass);
-  backdrop-filter: blur(26px) saturate(160%);
-  -webkit-backdrop-filter: blur(26px) saturate(160%);
+  backdrop-filter: blur(16px) saturate(140%);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
   border: 1px solid rgba(255, 255, 255, 0.11);
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
 .glass-chip {
   background: rgba(255, 255, 255, 0.08);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+@media (max-width: 768px) {
+  .nuvio-glass {
+    background: #141417;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+  .glass-chip {
+    background: #1c1c20;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
 }
 
 .nv-card {
@@ -133,6 +146,17 @@
   opacity: 0.04;
   background-image: radial-gradient(rgba(255, 255, 255, 0.8) 0.5px, transparent 0.5px);
   background-size: 3px 3px;
+}
+
+@media (max-width: 768px), (pointer: coarse) {
+  .nuvio-grain::after {
+    display: none !important;
+  }
+}
+
+.animix-section-row {
+  content-visibility: auto;
+  contain-intrinsic-size: 270px;
 }
 
 .preview-zoom {
