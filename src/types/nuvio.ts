@@ -78,6 +78,7 @@ export interface MetaPreview {
   altTitles?: string[];
   year: string;
   poster?: string;
+  posterHd?: string;
   background?: string;
   logo?: string;
   description: string;

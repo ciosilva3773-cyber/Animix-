@@ -32,10 +32,15 @@ import {
   XperienceFolder,
 } from '../types/nuvio';
 import { getCachedPt, isLikelyPortuguese, translateToPtBr } from '../services/translatePt';
-import { FORMAT_PT_MAP, GENRE_PT_MAP } from '../services/xperienceAnime';
+import {
+  FORMAT_PT_MAP,
+  GENRE_PT_MAP,
+  resolveHighResCoverUrl,
+} from '../services/xperienceAnime';
 import { resolveAnimeAgeRating } from '../utils/ageRating';
 import { AgeRatingBadge } from './AgeRatingBadge';
 import { MediaImage } from './MediaImage';
+import { PosterCover } from './PosterCover';
 import { HomeSkeleton } from './AnimixLoader';
 
 interface HomeViewProps {
@@ -350,14 +355,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
     [sections],
   );
 
-  // Seleciona uma capa real única (banner de anime do AniList) para cada categoria
+  // Seleciona uma capa real única (banner de anime do AniList) com fallback garantido para o pôster
   const folderCoverMap = useMemo(() => {
     const rowById = new Map<string, MetaPreview[]>();
     sections.forEach((sec) => {
       if (sec.items.length > 0) rowById.set(sec.id, sec.items);
     });
     const usedIds = new Set<string>();
-    const map: Record<string, string> = {};
+    const map: Record<string, { url: string; fallback?: string }> = {};
 
     const pickFrom = (list: MetaPreview[], requireBackground: boolean) =>
       list.find((m) => {
@@ -376,12 +381,20 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
       if (chosen) {
         usedIds.add(chosen.id);
-        map[folder.id] = chosen.background || chosen.poster || '';
+        map[folder.id] = {
+          url: chosen.background || chosen.poster || '',
+          fallback: chosen.poster,
+        };
       }
     });
 
     return map;
   }, [xperienceFolders, sections, allKnownMeta]);
+
+  const hasXperienceRows = useMemo(
+    () => sections.some((s) => s.source === 'xperience' && s.items.length > 0),
+    [sections],
+  );
 
   if (!hero) {
     return (
@@ -412,56 +425,28 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const heroInLibrary = isInLibrary(hero.id);
   const heroCw = continueWatching.find((c) => c.metaId === hero.id) ?? null;
 
-  const renderPosterCard = (item: MetaPreview) => {
-    const saved = isInLibrary(item.id);
-    return (
-      <button
-        key={item.id}
-        type="button"
-        onClick={() => onOpenMeta(item)}
-        className="shrink-0 w-[132px] sm:w-[152px] cursor-pointer group text-left"
-      >
-        <div className="relative nuvio-poster-aspect rounded-xl overflow-hidden border border-white/10 animix-shimmer nuvio-grain transition duration-300 group-hover:border-white/25">
-          <MediaImage
-            src={item.poster || item.background}
-            alt={item.name}
-            className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
-            fallbackLabel={item.name}
-          />
-          {showRatingsOnPosters && item.imdbRating && (
-            <div className="absolute top-2 right-2 px-1.5 py-0.5 rounded-md bg-black/65 backdrop-blur text-[10px] font-semibold text-white">
-              ★ {item.imdbRating.toFixed(1)}
-            </div>
-          )}
-          <div className="absolute top-2 left-2 flex items-center gap-1">
-            <AgeRatingBadge rating={resolveAnimeAgeRating(item)} size="xs" />
-            {showLibraryBadge && saved && (
-              <div
-                className="w-5 h-5 rounded-full flex items-center justify-center text-white shadow"
-                style={{ backgroundColor: 'var(--nuvio-accent)' }}
-              >
-                <Check className="w-3 h-3 stroke-[3]" />
-              </div>
-            )}
-          </div>
-          <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent" />
-          {posterCardStyle !== 'clean' && (
-            <div className="absolute bottom-2.5 left-2.5 right-2.5">
-              <div className="text-[12px] font-semibold text-white leading-tight line-clamp-2">
-                {item.name}
-              </div>
-            </div>
-          )}
+  const renderPosterCard = (item: MetaPreview) => (
+    <button
+      key={item.id}
+      type="button"
+      onClick={() => onOpenMeta(item)}
+      className="shrink-0 w-[124px] sm:w-[144px] flex flex-col items-stretch cursor-pointer group text-left"
+    >
+      <PosterCover
+        item={item}
+        className="nuvio-poster-aspect rounded-xl"
+        imageClassName="transition-transform duration-300 group-hover:scale-[1.03]"
+      />
+      <div className="mt-2 px-0.5 text-[12.5px] font-semibold text-white leading-snug line-clamp-2">
+        {item.name}
+      </div>
+      {item.year && (
+        <div className="px-0.5 text-[11px] text-[#A3A3A8] mt-0.5 truncate tabular-nums">
+          {item.year}
         </div>
-        {posterCardStyle === 'titled' && (
-          <div className="text-[11px] text-[#A3A3A8] mt-1.5 truncate">
-            {item.type === 'series' ? 'Anime' : 'Filme'} · {item.year}
-            {item.audioTags?.[0] ? ` · ${item.audioTags.join('/')}` : ''}
-          </div>
-        )}
-      </button>
-    );
-  };
+      )}
+    </button>
+  );
 
   const renderWideCard = (item: MetaPreview) => (
     <button
@@ -473,6 +458,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       <div className="relative h-[142px] sm:h-[158px] nuvio-grain overflow-hidden">
         <MediaImage
           src={item.background || item.poster}
+          fallbackSrc={item.poster}
           alt={item.name}
           className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
           fallbackLabel={item.name}
@@ -504,26 +490,23 @@ export const HomeView: React.FC<HomeViewProps> = ({
       key={item.id}
       type="button"
       onClick={() => onOpenMeta(item)}
-      className="relative shrink-0 flex items-end cursor-pointer group text-left"
+      className="relative shrink-0 flex flex-col cursor-pointer group text-left w-[142px] sm:w-[160px]"
     >
-      <span className="rank-num -mr-4 pb-1 z-0">{idx + 1}</span>
-      <div className="relative z-10 w-[124px] sm:w-[138px] h-[184px] sm:h-[204px] rounded-xl overflow-hidden border border-white/10 nuvio-grain transition duration-300 group-hover:scale-[1.03] group-hover:border-white/25">
-        <MediaImage
-          src={item.poster || item.background}
-          alt={item.name}
-          className="w-full h-full object-cover"
-          fallbackLabel={item.name}
+      <div className="relative flex items-end">
+        <span className="rank-num -mr-4 pb-1 z-0">{idx + 1}</span>
+        <PosterCover
+          item={item}
+          className="z-10 !w-[118px] sm:!w-[132px] aspect-[2/3] rounded-xl group-hover:scale-[1.03]"
         />
-        <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent" />
-        <div className="absolute top-2 left-2">
-          <AgeRatingBadge rating={resolveAnimeAgeRating(item)} size="xs" />
-        </div>
-        <div className="absolute bottom-2.5 left-2.5 right-2.5">
-          <div className="text-[12.5px] font-semibold text-white leading-tight line-clamp-2">
-            {item.name}
-          </div>
-        </div>
       </div>
+      <div className="mt-2 pl-6 pr-0.5 text-[12px] font-semibold text-white leading-snug line-clamp-2">
+        {item.name}
+      </div>
+      {item.year && (
+        <div className="pl-6 text-[10.5px] text-[#A3A3A8] mt-0.5 truncate tabular-nums">
+          {item.year}
+        </div>
+      )}
     </button>
   );
 
@@ -569,6 +552,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   <div className="relative h-[146px] sm:h-[160px] nuvio-grain overflow-hidden">
                     <MediaImage
                       src={item.background || item.poster}
+                      fallbackSrc={item.poster}
                       alt={item.name}
                       className={`w-full h-full object-cover transition-transform duration-500 group-hover:scale-105 ${
                         blurUnwatchedThumbnails ? 'blur-sm' : ''
@@ -652,6 +636,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   <div className="relative h-[126px] sm:h-[138px] overflow-hidden nuvio-grain">
                     <MediaImage
                       src={entry.background || entry.poster}
+                      fallbackSrc={entry.poster}
                       alt={entry.seriesName}
                       className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
                       fallbackLabel={entry.seriesName}
@@ -701,12 +686,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
             {xperienceFolders.map((folder) => {
               const Icon = getFolderIcon(folder.slug);
               const accent = folder.accent || '#E52338';
-              const coverUrl = folderCoverMap[folder.id];
+              const cover = folderCoverMap[folder.id];
+              const coverUrl = cover?.url;
               return (
                 <button
                   key={folder.id}
                   type="button"
-                  onClick={() => onOpenFolder({ ...folder, backdropUrl: coverUrl })}
+                  onClick={() => onOpenFolder({ ...folder, backdropUrl: coverUrl || cover?.fallback })}
                   className="group relative shrink-0 w-[224px] sm:w-[252px] h-[126px] sm:h-[140px] rounded-2xl overflow-hidden border border-white/15 hover:border-white/35 transition-all duration-300 cursor-pointer text-left p-4 flex flex-col justify-between bg-[#1D1D22] nuvio-grain"
                   style={{
                     backgroundImage:
@@ -717,6 +703,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   {coverUrl && (
                     <MediaImage
                       src={coverUrl}
+                      fallbackSrc={cover?.fallback}
                       alt={folder.title}
                       className="absolute inset-0 w-full h-full object-cover object-center opacity-70 transition-transform duration-500 group-hover:scale-105 group-hover:opacity-85"
                       fallbackLabel={folder.title}
@@ -790,7 +777,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <button
               type="button"
               onClick={() =>
-                onOpenFolder({ ...linkedFolder, backdropUrl: folderCoverMap[linkedFolder.id] })
+                onOpenFolder({
+                  ...linkedFolder,
+                  backdropUrl: folderCoverMap[linkedFolder.id]?.url || folderCoverMap[linkedFolder.id]?.fallback,
+                })
               }
               className="text-[12.5px] text-[#A3A3A8] hover:text-white transition cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-0.5"
             >
@@ -822,9 +812,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
         onTouchStart={handleHeroTouchStart}
         onTouchEnd={handleHeroTouchEnd}
       >
-        {/* Slides de fundo com transição suave */}
+        {/* Slides de fundo com transição suave e carregamento prioritário */}
         {heroSlides.map((slide, idx) => {
           const active = idx === heroIndex;
+          const isNext = slideCount > 1 && idx === (heroIndex + 1) % slideCount;
+          const fastPreview = slide.poster || slide.background;
+          const hdCover =
+            slide.posterHd ||
+            resolveHighResCoverUrl(slide.poster) ||
+            slide.poster ||
+            slide.background;
           return (
             <div
               key={slide.id}
@@ -834,9 +831,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
               }`}
             >
               <MediaImage
-                src={slide.background || slide.poster}
+                src={hdCover}
+                previewSrc={fastPreview}
+                fallbackSrc={slide.background || slide.poster}
                 alt={slide.name}
-                className="w-full h-full object-cover object-center"
+                priority={active || isNext}
+                className="w-full h-full object-cover object-[50%_22%]"
                 fallbackLabel={slide.name}
               />
             </div>
@@ -1008,6 +1008,26 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
         </div>
 
+        {/* Aviso discreto caso o catálogo principal esteja indisponível mesmo com addons ativos */}
+        {errorMessage && !hasXperienceRows && (
+          <div className="mb-6 rounded-2xl bg-[#171717] border border-white/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-[13px] font-semibold text-white">
+                Catálogo principal indisponível no momento
+              </div>
+              <div className="text-[11.5px] text-[#A3A3A8] truncate">{errorMessage}</div>
+            </div>
+            <button
+              type="button"
+              onClick={onRetryLoad}
+              className="h-8 px-3.5 rounded-xl text-[12px] font-semibold text-white cursor-pointer shrink-0"
+              style={{ backgroundColor: 'var(--nuvio-accent)' }}
+            >
+              Recarregar catálogo
+            </button>
+          </div>
+        )}
+
         {/* Grade filtrada quando uma categoria específica é selecionada */}
         {categoryMatches ? (
           <section className="space-y-4">
@@ -1054,38 +1074,21 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     key={item.id}
                     type="button"
                     onClick={() => onOpenMeta(item)}
-                    className="cursor-pointer group text-left"
+                    className="w-full min-w-0 flex flex-col items-stretch cursor-pointer group text-left"
                   >
-                    <div className="relative nuvio-poster-aspect rounded-xl overflow-hidden border border-white/10 nuvio-grain transition duration-300 group-hover:border-white/25">
-                      <MediaImage
-                        src={item.poster || item.background}
-                        alt={item.name}
-                        className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
-                        fallbackLabel={item.name}
-                      />
-                      <div className="absolute top-2 left-2 flex items-center gap-1">
-                        <AgeRatingBadge rating={resolveAnimeAgeRating(item)} size="xs" />
-                        {showLibraryBadge && isInLibrary(item.id) && (
-                          <div
-                            className="w-5 h-5 rounded-full flex items-center justify-center text-white shadow"
-                            style={{ backgroundColor: 'var(--nuvio-accent)' }}
-                          >
-                            <Check className="w-3 h-3 stroke-[3]" />
-                          </div>
-                        )}
-                      </div>
-                      {showRatingsOnPosters && item.imdbRating && (
-                        <div className="absolute top-2 right-2 px-1.5 py-0.5 rounded-md bg-black/65 backdrop-blur text-[10px] font-semibold text-white">
-                          ★ {item.imdbRating.toFixed(1)}
-                        </div>
-                      )}
-                      <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent" />
-                      <div className="absolute bottom-2 left-2.5 right-2.5">
-                        <div className="text-[11.5px] font-semibold text-white leading-tight line-clamp-2">
-                          {item.name}
-                        </div>
-                      </div>
+                    <PosterCover
+                      item={item}
+                      className="nuvio-poster-aspect rounded-xl"
+                      imageClassName="transition-transform duration-300 group-hover:scale-[1.03]"
+                    />
+                    <div className="mt-2 px-0.5 text-[12px] font-semibold text-white leading-snug line-clamp-2">
+                      {item.name}
                     </div>
+                    {item.year && (
+                      <div className="px-0.5 text-[11px] text-[#A3A3A8] mt-0.5 truncate tabular-nums">
+                        {item.year}
+                      </div>
+                    )}
                   </button>
                 ))}
               </div>

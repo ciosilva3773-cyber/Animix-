@@ -125,11 +125,47 @@ export function useAppUpdater() {
     message: '',
   });
 
+  const isNativeAndroid =
+    Capacitor.isNativePlatform() ||
+    Boolean(
+      typeof window !== 'undefined' &&
+        (window as { AnimixNative?: { isNativeApp?: () => boolean } }).AnimixNative?.isNativeApp?.(),
+    );
+
   const bundledRepo = normalizeGithubRepo(getBundledGithubRepo());
   const swRegRef = useRef<ServiceWorkerRegistration | undefined>(undefined);
   const updateSwFnRef = useRef<((reloadPage?: boolean) => Promise<void>) | null>(null);
 
   useEffect(() => {
+    const shouldDisableSw = isNativeAndroid || import.meta.env.DEV;
+    if (shouldDisableSw) {
+      setWebUpdateReady(false);
+      // No APK nativo e no preview de dev, remove qualquer SW antigo (ex.: dev-sw.js ou v1.0.3) que cause tela branca ou aviso falso
+      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+        navigator.serviceWorker
+          .getRegistrations()
+          .then((regs) => {
+            regs.forEach((reg) => {
+              void reg.unregister();
+            });
+          })
+          .catch(() => {});
+      }
+      if (typeof window !== 'undefined' && 'caches' in window) {
+        window.caches
+          .keys()
+          .then((keys) => {
+            keys
+              .filter((k) => /workbox|vite-pwa|precache/i.test(k))
+              .forEach((k) => {
+                void window.caches.delete(k);
+              });
+          })
+          .catch(() => {});
+      }
+      return;
+    }
+
     try {
       const updateSW = registerSW({
         immediate: true,
@@ -148,7 +184,7 @@ export function useAppUpdater() {
     } catch {
       // ignore SW registration failure in unsupported embedded contexts
     }
-  }, []);
+  }, [isNativeAndroid]);
 
   // Escuta progresso e erros do instalador nativo Android
   useEffect(() => {
@@ -171,11 +207,11 @@ export function useAppUpdater() {
 
       setChecking(true);
       try {
-        if (swRegRef.current) {
+        if (!isNativeAndroid && swRegRef.current) {
           await swRegRef.current.update().catch(() => {});
         }
 
-        const isNative = Capacitor.isNativePlatform();
+        const isNative = isNativeAndroid;
         let payload: VersionCheckResponse | null = null;
 
         // No APK Android compilado via GitHub Actions, o repositório já vem embutido automaticamente
@@ -292,7 +328,7 @@ export function useAppUpdater() {
         setChecking(false);
       }
     },
-    [],
+    [isNativeAndroid],
   );
 
   // Verificação silenciosa automática ao iniciar o app
@@ -306,7 +342,7 @@ export function useAppUpdater() {
   const applyWebUpdate = useCallback(async () => {
     setApplyingWebUpdate(true);
     try {
-      if (updateSwFnRef.current) {
+      if (!isNativeAndroid && updateSwFnRef.current) {
         await updateSwFnRef.current(true);
       } else {
         window.location.reload();
@@ -314,11 +350,11 @@ export function useAppUpdater() {
     } finally {
       setApplyingWebUpdate(false);
     }
-  }, []);
+  }, [isNativeAndroid]);
 
   const installApkUpdate = useCallback((url: string) => {
     if (!url) return;
-    if (Capacitor.isNativePlatform()) {
+    if (isNativeAndroid) {
       setInstallState({
         status: 'downloading',
         progress: 0,
@@ -326,15 +362,16 @@ export function useAppUpdater() {
       });
     }
     installApkNative(url);
-  }, []);
+  }, [isNativeAndroid]);
 
+  const effectiveWebUpdateReady = !isNativeAndroid && webUpdateReady;
   const hasApkUpdate = Boolean(remoteInfo?.hasUpdate);
-  const hasAnyUpdate = webUpdateReady || hasApkUpdate;
+  const hasAnyUpdate = effectiveWebUpdateReady || hasApkUpdate;
 
   return {
     release: APP_RELEASE,
-    isNativeAndroid: Capacitor.isNativePlatform(),
-    webUpdateReady,
+    isNativeAndroid,
+    webUpdateReady: effectiveWebUpdateReady,
     offlineReady,
     checking,
     applyingWebUpdate,

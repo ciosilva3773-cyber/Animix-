@@ -4,6 +4,7 @@ import { MetaPreview, PersonProfile } from '../types/nuvio';
 import { resolveAnimeAgeRating } from '../utils/ageRating';
 import { AgeRatingBadge } from './AgeRatingBadge';
 import { MediaImage } from './MediaImage';
+import { PosterCover } from './PosterCover';
 
 interface PersonViewProps {
   person: PersonProfile;
@@ -133,25 +134,19 @@ export const PersonView: React.FC<PersonViewProps> = ({
                   onClick={() => onOpenMeta(item)}
                   className="cursor-pointer group text-left"
                 >
-                  <div className="relative nuvio-poster-aspect rounded-xl overflow-hidden border border-white/10 nuvio-grain transition group-hover:border-white/25">
-                    <MediaImage
-                      src={item.poster || item.background}
-                      alt={item.name}
-                      className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
-                      fallbackLabel={item.name}
-                    />
-                    <div className="absolute top-2 left-2">
-                      <AgeRatingBadge rating={resolveAnimeAgeRating(item)} size="xs" />
-                    </div>
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent" />
-                    <div className="absolute bottom-2 left-2 right-2 text-[11px] font-semibold text-white leading-tight line-clamp-2">
-                      {item.name}
-                    </div>
+                  <PosterCover
+                    item={item}
+                    className="nuvio-poster-aspect rounded-xl"
+                    imageClassName="transition-transform duration-300 group-hover:scale-[1.03]"
+                  />
+                  <div className="mt-2 px-0.5 text-[12px] font-semibold text-white leading-snug line-clamp-2">
+                    {item.name}
                   </div>
-                  <div className="text-[11px] text-[#A3A3A8] mt-1.5">
-                    {item.year}
-                    {item.imdbRating ? ` · ★ ${item.imdbRating.toFixed(1)}` : ''}
-                  </div>
+                  {item.year && (
+                    <div className="px-0.5 text-[11px] text-[#A3A3A8] mt-0.5 truncate tabular-nums">
+                      {item.year}
+                    </div>
+                  )}
                 </button>
               ))}
             </div>

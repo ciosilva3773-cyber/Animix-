@@ -20,6 +20,7 @@ import { fetchXperienceFolderCatalog } from '../services/xperienceAnime';
 import { resolveAnimeAgeRating } from '../utils/ageRating';
 import { AgeRatingBadge } from './AgeRatingBadge';
 import { MediaImage } from './MediaImage';
+import { PosterCover } from './PosterCover';
 import { AnimixLoader, PosterGridSkeleton } from './AnimixLoader';
 
 const FOLDER_ICON_MAP: Record<
@@ -95,7 +96,9 @@ export const XperienceFolderModal: React.FC<XperienceFolderModalProps> = ({
           {(folder.backdropUrl || items[0]?.background || items[0]?.poster) && (
             <MediaImage
               src={folder.backdropUrl || items[0]?.background || items[0]?.poster}
+              fallbackSrc={items[0]?.poster}
               alt={folder.title}
+              priority
               className="absolute inset-0 w-full h-full object-cover object-center opacity-55"
               fallbackLabel={folder.title}
             />
@@ -159,32 +162,19 @@ export const XperienceFolderModal: React.FC<XperienceFolderModalProps> = ({
                   }}
                   className="cursor-pointer group text-left"
                 >
-                  <div className="relative nuvio-poster-aspect rounded-xl overflow-hidden border border-white/10 animix-shimmer nuvio-grain transition duration-300 group-hover:border-white/30">
-                    <MediaImage
-                      src={item.poster || item.background}
-                      alt={item.name}
-                      className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
-                      fallbackLabel={item.name}
-                    />
-                    <div className="absolute top-1.5 left-1.5">
-                      <AgeRatingBadge rating={resolveAnimeAgeRating(item)} size="xs" />
-                    </div>
-                    {showRatingsOnPosters && item.imdbRating && (
-                      <div className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-md bg-black/70 backdrop-blur text-[10px] font-semibold text-white inline-flex items-center gap-0.5">
-                        <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" />
-                        {item.imdbRating.toFixed(1)}
-                      </div>
-                    )}
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent" />
-                    <div className="absolute bottom-2 left-2 right-2">
-                      <div className="text-[11px] font-semibold text-white leading-tight line-clamp-2">
-                        {item.name}
-                      </div>
-                    </div>
+                  <PosterCover
+                    item={item}
+                    className="nuvio-poster-aspect rounded-xl"
+                    imageClassName="transition-transform duration-300 group-hover:scale-[1.03]"
+                  />
+                  <div className="mt-2 px-0.5 text-[12px] font-semibold text-white leading-snug line-clamp-2">
+                    {item.name}
                   </div>
-                  <div className="text-[10.5px] text-[#A3A3A8] mt-1 truncate">
-                    {item.type === 'series' ? 'Anime' : 'Filme'} · {item.year}
-                  </div>
+                  {item.year && (
+                    <div className="px-0.5 text-[11px] text-[#A3A3A8] mt-0.5 truncate tabular-nums">
+                      {item.year}
+                    </div>
+                  )}
                 </button>
               ))}
             </div>

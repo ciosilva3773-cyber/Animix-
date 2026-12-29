@@ -1,4 +1,10 @@
 import {
+  ANIME_CATALOGS_ADDON_ID,
+  ANIME_CATALOGS_LIST,
+  ANIME_CATALOGS_MANIFEST_RAW_GENRES,
+  ANIME_CATALOGS_MANIFEST_URL,
+} from './animeCatalogsConfig';
+import {
   CalendarEntry,
   ContinueWatchingItem,
   InstalledAddon,
@@ -54,6 +60,31 @@ export const BUILT_IN_CINEMETA_ADDON: InstalledAddon = {
   },
 };
 
+export const BUILT_IN_ANIME_CATALOGS_ADDON: InstalledAddon = {
+  id: ANIME_CATALOGS_ADDON_ID,
+  url: ANIME_CATALOGS_MANIFEST_URL,
+  enabled: true,
+  installedAt: Date.now() - 86400000 * 12,
+  isBuiltIn: true,
+  manifest: {
+    id: ANIME_CATALOGS_ADDON_ID,
+    name: 'Anime Catalogs (PT-BR)',
+    version: '1.0.3',
+    description:
+      'Catálogos de MyAnimeList, AniList, AniDB, Kitsu e Notify.Moe integrados em português no Início e em Descobrir.',
+    logo: 'https://1fe84bc728af-stremio-anime-catalogs.baby-beamup.club/addon-logo.png',
+    background: 'https://1fe84bc728af-stremio-anime-catalogs.baby-beamup.club/addon-background.jpg',
+    resources: ['catalog', 'meta'],
+    types: ['anime', 'movie', 'series'],
+    catalogs: ANIME_CATALOGS_LIST.map((cat) => ({
+      type: cat.type,
+      id: cat.id,
+      name: cat.titlePt,
+      extra: [{ name: 'genre', options: ANIME_CATALOGS_MANIFEST_RAW_GENRES }, { name: 'skip' }],
+    })),
+  },
+};
+
 export const BUILT_IN_FENIXFLIX_ADDON: InstalledAddon = {
   id: 'com.fenixflix',
   url: 'https://fenixflix.fenixhub.online/qualities=4k,1080p,720p,sd%7Caudio=dublado,legendado%7Ccatalogs=recentes_series%7Cfallback=1/manifest.json',
@@ -104,6 +135,7 @@ export const BUILT_IN_M3UMUX_ADDON: InstalledAddon = {
 };
 
 export const DEFAULT_INSTALLED_ADDONS: InstalledAddon[] = [
+  BUILT_IN_ANIME_CATALOGS_ADDON,
   BUILT_IN_CINEMETA_ADDON,
   BUILT_IN_FENIXFLIX_ADDON,
   BUILT_IN_M3UMUX_ADDON,
@@ -134,6 +166,11 @@ export function mergeDefaultAddons(existing: InstalledAddon[] = []): InstalledAd
 }
 
 export const SUGGESTED_ADDONS = [
+  {
+    name: 'Anime Catalogs (MAL / AniList / AniDB)',
+    description: 'Listas curadas de MyAnimeList, AniList, AniDB, Kitsu e Notify.Moe',
+    url: ANIME_CATALOGS_MANIFEST_URL,
+  },
   {
     name: 'Anime Kitsu',
     description: 'Catálogo oficial comunitário de animes (Kitsu.io)',

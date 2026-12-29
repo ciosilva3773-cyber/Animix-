@@ -628,6 +628,7 @@ export default function App() {
         ) : selectedTab === 'discover' ? (
           <DiscoverView
             allKnownMeta={store.allKnownMeta}
+            addons={store.addons}
             showRatingsOnPosters={store.settings.showRatingsOnPosters}
             onOpenMeta={openMeta}
             onSelectGenre={openSearchWithGenre}

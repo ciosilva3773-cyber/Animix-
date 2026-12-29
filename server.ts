@@ -556,6 +556,41 @@ app.get('/api/app/version', async (req, res) => {
 
 async function startServer() {
   if (!isProduction) {
+    // Desativa e limpa qualquer Service Worker antigo já instalado no navegador/WebView de preview
+    app.get(['/dev-sw.js', '/sw.js'], (_req, res) => {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.setHeader('Service-Worker-Allowed', '/');
+      res.type('application/javascript').send(
+        `self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('activate', (event) => {
+  event.waitUntil((async () => {
+    try {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((k) => caches.delete(k)));
+    } catch {}
+    try {
+      await self.registration.unregister();
+    } catch {}
+    try {
+      const clients = await self.clients.matchAll({ type: 'window' });
+      clients.forEach((client) => client.navigate(client.url));
+    } catch {}
+  })());
+});`,
+      );
+    });
+
+    app.use((req, res, next) => {
+      if (
+        req.path === '/' ||
+        req.path === '/index.html' ||
+        req.path === '/manifest.webmanifest'
+      ) {
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      }
+      next();
+    });
+
     const vite = await createViteServer({
       server: { middlewareMode: true, allowedHosts: true },
       appType: 'spa',

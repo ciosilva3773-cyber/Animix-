@@ -20,10 +20,15 @@ import {
   translateBatchToPtBr,
   translateToPtBr,
 } from '../services/translatePt';
-import { FORMAT_PT_MAP, GENRE_PT_MAP } from '../services/xperienceAnime';
+import {
+  FORMAT_PT_MAP,
+  GENRE_PT_MAP,
+  resolveHighResCoverUrl,
+} from '../services/xperienceAnime';
 import { resolveAnimeAgeRating } from '../utils/ageRating';
 import { AgeRatingBadge } from './AgeRatingBadge';
 import { MediaImage } from './MediaImage';
+import { PosterCover } from './PosterCover';
 import { AnimixLoader, EpisodesSkeleton } from './AnimixLoader';
 
 interface DetailsViewProps {
@@ -210,8 +215,16 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
       <div className="relative overflow-hidden min-h-[410px] sm:min-h-[500px] flex flex-col justify-end">
         <div className="absolute inset-0 nuvio-grain">
           <MediaImage
-            src={meta.poster || meta.background}
+            src={
+              meta.posterHd ||
+              resolveHighResCoverUrl(meta.poster) ||
+              meta.poster ||
+              meta.background
+            }
+            previewSrc={meta.poster || meta.background}
+            fallbackSrc={meta.background || meta.poster}
             alt={meta.name}
+            priority
             className="w-full h-full object-cover object-[center_20%]"
             fallbackLabel={meta.name}
           />
@@ -618,21 +631,19 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
                   onClick={() => onOpenMeta(item)}
                   className="shrink-0 w-[132px] sm:w-[148px] text-left cursor-pointer group flex flex-col items-stretch"
                 >
-                  <div className="relative w-full aspect-[2/3] rounded-xl overflow-hidden border border-white/10 nuvio-grain transition group-hover:border-white/25">
-                    <MediaImage
-                      src={item.poster || item.background}
-                      alt={item.name}
-                      className="absolute inset-0 w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
-                      fallbackLabel={item.name}
-                    />
-                    <div className="absolute top-2 left-2">
-                      <AgeRatingBadge rating={resolveAnimeAgeRating(item)} size="xs" />
-                    </div>
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent" />
-                    <div className="absolute bottom-2 left-2.5 right-2.5 text-[11.5px] font-semibold text-white leading-tight line-clamp-2">
-                      {item.name}
-                    </div>
+                  <PosterCover
+                    item={item}
+                    className="aspect-[2/3] rounded-xl"
+                    imageClassName="transition-transform duration-300 group-hover:scale-[1.03]"
+                  />
+                  <div className="mt-2 px-0.5 text-[12px] font-semibold text-white leading-snug line-clamp-2">
+                    {item.name}
                   </div>
+                  {item.year && (
+                    <div className="px-0.5 text-[11px] text-[#A3A3A8] mt-0.5 truncate tabular-nums">
+                      {item.year}
+                    </div>
+                  )}
                 </button>
               ))}
             </div>

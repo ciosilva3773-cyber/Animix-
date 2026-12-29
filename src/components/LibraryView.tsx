@@ -178,7 +178,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 onClick={() => onOpenMetaById(item.type, item.metaId)}
                 className="nv-card group rounded-2xl overflow-hidden cursor-pointer"
               >
-                <div className="relative h-[126px] sm:h-[144px] animix-shimmer nuvio-grain overflow-hidden">
+                <div className="relative h-[126px] sm:h-[144px] bg-[#161619] nuvio-grain overflow-hidden">
                   <MediaImage
                     src={item.background || item.poster}
                     alt={item.name}

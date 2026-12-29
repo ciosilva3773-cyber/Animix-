@@ -33,9 +33,16 @@ import {
   syncRootFieldsToCloud,
 } from '../services/firebaseSync';
 import {
-  fetchAddonCatalog,
+  ANIME_CATALOGS_ADDON_ID,
+  ANIME_CATALOGS_BY_ID,
+  ANIME_CATALOGS_HOME_IDS,
+  ANIME_CATALOGS_LIST,
+} from '../data/animeCatalogsConfig';
+import {
+  fetchAddonCatalogCached,
   fetchAddonManifest,
   fetchAddonMeta,
+  readCachedAddonCatalog,
   resolveAnimeMappings,
 } from '../services/stremio';
 import { isLikelyPortuguese, translateToPtBr } from '../services/translatePt';
@@ -95,18 +102,23 @@ const STORAGE_KEYS = {
   partyMessages: 'nuvio_party_messages_v4',
 };
 
-// Ordem limpa e completa do Feed (sem pôsteres gigantes)
+// Ordem limpa e completa do Feed (combina Xperience + 5 listas dinâmicas do Anime Catalogs)
 const DEFAULT_HOME_ORDER = [
   'continue_watching',
   'recommended_for_you',
   'anime_trending_series',
+  `${ANIME_CATALOGS_ADDON_ID}:anime:myanimelist_top-airing`,
   'kb_crunchyroll_top50_series',
   'anime_favorites',
   'xperience_folders',
+  `${ANIME_CATALOGS_ADDON_ID}:anime:anilist_trending-now`,
   'streaming_hidive_series',
   'anime_this_season',
+  `${ANIME_CATALOGS_ADDON_ID}:anime:anilist_popular-this-season`,
   'calendar_upcoming',
+  `${ANIME_CATALOGS_ADDON_ID}:anime:anilist_upcoming-next-season`,
   'anime_upcoming_series',
+  `${ANIME_CATALOGS_ADDON_ID}:anime:notifymoe_airing-now`,
   'anime_trending_movies',
   'anime_action_shonen',
   'anime_adventure',
@@ -426,11 +438,33 @@ export function useNuvioStore() {
   );
 
   // Catálogos ao vivo vindos do perfil Xperience (via AniList GraphQL real) e addons Stremio (Kitsu)
-  const [xperienceRows, setXperienceRows] = useState<Record<string, MetaPreview[]>>({});
-  const [xperienceLoading, setXperienceLoading] = useState(true);
+  const [xperienceRows, setXperienceRows] = useState<Record<string, MetaPreview[]>>(() => {
+    const cached = readJson<{ ts?: number; rows?: Record<string, MetaPreview[]> } | null>(
+      'animix_home_catalog_cache_v2',
+      null,
+    );
+    return cached?.rows && typeof cached.rows === 'object' ? cached.rows : {};
+  });
+  const [xperienceLoading, setXperienceLoading] = useState<boolean>(() => {
+    const cached = readJson<{ ts?: number; rows?: Record<string, MetaPreview[]> } | null>(
+      'animix_home_catalog_cache_v2',
+      null,
+    );
+    return !(cached?.rows && Object.keys(cached.rows).length > 0);
+  });
   const [xperienceError, setXperienceError] = useState<string | null>(null);
   const [peopleMap, setPeopleMap] = useState<Record<string, PersonProfile>>({});
-  const [addonCatalogs, setAddonCatalogs] = useState<Record<string, MetaPreview[]>>({});
+  const [addonCatalogs, setAddonCatalogs] = useState<Record<string, MetaPreview[]>>(() => {
+    const hydrated: Record<string, MetaPreview[]> = {};
+    ANIME_CATALOGS_LIST.filter((c) => c.placement === 'home').forEach((cat) => {
+      const cacheKey = `${ANIME_CATALOGS_ADDON_ID}:${cat.type}:${cat.id}:all`;
+      const cached = readCachedAddonCatalog(cacheKey);
+      if (cached && cached.items.length > 0) {
+        hydrated[`${ANIME_CATALOGS_ADDON_ID}:${cat.type}:${cat.id}`] = cached.items.slice(0, 16);
+      }
+    });
+    return hydrated;
+  });
   const [catalogsLoading, setCatalogsLoading] = useState(false);
 
   const [toast, setToast] = useState<string | null>(null);
@@ -807,39 +841,71 @@ export function useNuvioStore() {
     setCatalogsLoading(true);
     const next: Record<string, MetaPreview[]> = {};
     await Promise.allSettled(
-      enabled.flatMap((addon) =>
-        (addon.manifest.catalogs ?? [])
-          .filter((cat) => !cat.extra?.some((ex) => ex.isRequired))
-          .slice(0, 2)
-          .map(async (cat) => {
-            const items = await fetchAddonCatalog(addon, cat.type, cat.id);
-            if (items.length > 0) {
-              next[`${addon.id}:${cat.type}:${cat.id}`] = items.slice(0, 14);
-            }
-          }),
-      ),
+      enabled.flatMap((addon) => {
+        const targetCats =
+          addon.id === ANIME_CATALOGS_ADDON_ID
+            ? (addon.manifest.catalogs ?? []).filter(
+                (cat) =>
+                  !cat.extra?.some((ex) => ex.isRequired) && ANIME_CATALOGS_HOME_IDS.has(cat.id),
+              )
+            : (addon.manifest.catalogs ?? [])
+                .filter((cat) => !cat.extra?.some((ex) => ex.isRequired))
+                .slice(0, 2);
+
+        return targetCats.map(async (cat) => {
+          const items = await fetchAddonCatalogCached(addon, cat.type, cat.id, {
+            limit: addon.id === ANIME_CATALOGS_ADDON_ID ? 16 : 14,
+          });
+          if (items.length > 0) {
+            const key = `${addon.id}:${cat.type}:${cat.id}`;
+            next[key] = items;
+            setAddonCatalogs((prev) => ({ ...prev, [key]: items }));
+          }
+        });
+      }),
     );
-    if (Object.keys(next).length > 0) {
-      setAddonCatalogs(next);
-    }
+    setAddonCatalogs((prev) => ({ ...prev, ...next }));
     setCatalogsLoading(false);
   }, [addons]);
 
-  const refreshXperienceCatalogs = useCallback(async () => {
-    setXperienceLoading(true);
+  const refreshXperienceCatalogs = useCallback(async (force = false) => {
+    const cached = readJson<{ ts?: number; rows?: Record<string, MetaPreview[]> } | null>(
+      'animix_home_catalog_cache_v2',
+      null,
+    );
+    const hasCachedRows = Boolean(cached?.rows && Object.keys(cached.rows).length > 0);
+    const cacheFresh = Boolean(
+      hasCachedRows && cached?.ts && Date.now() - cached.ts < 10 * 60 * 1000,
+    );
+    if (!force && cacheFresh) {
+      setXperienceLoading(false);
+      return;
+    }
+
+    if (!hasCachedRows) {
+      setXperienceLoading(true);
+    }
     setXperienceError(null);
     try {
-      const { rows } = await fetchXperienceAnimeHomeCatalogs();
+      const { rows } = await fetchXperienceAnimeHomeCatalogs({
+        onPartial: ({ rows: partialRows }) => {
+          setXperienceRows((prev) => ({ ...prev, ...partialRows }));
+          setXperienceLoading(false);
+        },
+      });
       setXperienceRows(rows);
+      writeJson('animix_home_catalog_cache_v2', { ts: Date.now(), rows });
     } catch (err) {
-      setXperienceError(err instanceof Error ? err.message : 'Falha ao carregar catálogos reais.');
+      if (!hasCachedRows) {
+        setXperienceError(err instanceof Error ? err.message : 'Falha ao carregar catálogos reais.');
+      }
     } finally {
       setXperienceLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    refreshXperienceCatalogs();
+    void refreshXperienceCatalogs(false);
   }, [refreshXperienceCatalogs]);
 
   useEffect(() => {
@@ -1936,7 +2002,7 @@ export function useNuvioStore() {
         source: 'xperience' as const,
         kind: 'catalog' as const,
         catalogId: row.id,
-        items: xperienceRows[row.id] ?? [],
+        items: unifyAnimeSeriesList(xperienceRows[row.id] ?? []),
         tileShape: row.defaultShape,
         enabled: true,
         customizableShape: false,
@@ -1946,21 +2012,31 @@ export function useNuvioStore() {
     Object.entries(addonCatalogs).forEach(([key, items]) => {
       const [addonId, catType, catId] = key.split(':');
       if (addonId === 'com.fenixflix' || addonId === 'org.m3umux') return;
+      if (addonId === ANIME_CATALOGS_ADDON_ID && !ANIME_CATALOGS_HOME_IDS.has(catId)) return;
+      const unified = unifyAnimeSeriesList(items);
+      if (unified.length < 4) return;
       const addon = addons.find((a) => a.id === addonId);
-      const catDef = addon?.manifest.catalogs?.find((c) => c.id === catId && c.type === catType);
+      if (!addon || !addon.enabled) return;
+
+      const ptEntry =
+        addonId === ANIME_CATALOGS_ADDON_ID ? ANIME_CATALOGS_BY_ID.get(catId) : undefined;
+      const catDef = addon.manifest.catalogs?.find((c) => c.id === catId && c.type === catType);
       const defaultTitle =
-        catDef?.name ?? `${addon?.manifest.name ?? 'Addon'} ${catType === 'movie' ? 'Filmes' : 'Animes'}`;
+        ptEntry?.titlePt ??
+        catDef?.name ??
+        `${addon.manifest.name ?? 'Addon'} ${catType === 'movie' ? 'Filmes' : 'Animes'}`;
+
       baseList.push({
         id: key,
         title: defaultTitle,
-        subtitle: addon?.manifest.name ?? 'Addon externo',
-        type: catType === 'movie' ? 'movie' : 'series',
+        subtitle: ptEntry?.sourceName ?? addon.manifest.name ?? 'Addon externo',
+        type: ptEntry?.mediaType ?? (catType === 'movie' ? 'movie' : 'series'),
         source: 'addon',
         kind: 'catalog',
         addonId,
         catalogId: catId,
-        items: unifyAnimeSeriesList(items),
-        tileShape: 'poster',
+        items: unified,
+        tileShape: ptEntry?.tileShape ?? 'poster',
         enabled: true,
         customizableShape: false,
       });
@@ -2038,7 +2114,7 @@ export function useNuvioStore() {
     removeAddon,
     refreshAddon,
     refreshAddonCatalogs,
-    refreshXperienceCatalogs,
+    refreshXperienceCatalogs: () => refreshXperienceCatalogs(true),
     enqueueDownload,
     toggleDownloadPause,
     removeDownload,

@@ -1,15 +1,15 @@
 {
   "appId": "app.animix.mobile",
   "appName": "Animix",
-  "version": "1.0.3",
-  "versionCode": 4,
+  "version": "1.0.4",
+  "versionCode": 5,
   "channel": "stable",
-  "releaseDate": "2026-12-28",
+  "releaseDate": "2026-12-29",
   "apkUrl": null,
   "notes": [
-    "Remoção completa da imagem de splash no diálogo de autenticação Google",
-    "Janela de login Google em tela cheia com barra superior limpa e moderna",
-    "Keystore permanente configurado para permitir atualização direta do APK sem desinstalar",
-    "Sincronização de insets seguros e compatibilidade aprimorada com Android 15"
+    "Nova logo e ícones oficiais do Animix no aplicativo e Android",
+    "Sinopses, episódios, gêneros e formatos aprimorados em português (PT-BR)",
+    "Destaques rotativos na tela inicial e exibição da capa oficial nos detalhes",
+    "Carregamento rápido de catálogos e capas, além da seção de contato em Sobre"
   ]
 }

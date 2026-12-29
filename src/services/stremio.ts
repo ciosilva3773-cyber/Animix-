@@ -13,7 +13,14 @@ import {
   getCachedPt,
   translateBatchToPtBr,
 } from './translatePt';
-import { GENRE_PT_MAP } from './xperienceAnime';
+import {
+  FORMAT_PT_MAP,
+  GENRE_PT_MAP,
+  localizeAnimeDisplayTitle,
+  resolveHighResCoverUrl,
+  stripSeasonSuffix,
+  unifyAnimeSeriesList,
+} from './xperienceAnime';
 import { classifyAnimeAgeRating } from '../utils/ageRating';
 import { formatSubtitleLang, isPortugueseSubLang } from '../utils/subtitles';
 
@@ -66,9 +73,21 @@ export async function fetchAddonManifest(rawUrl: string): Promise<{ url: string;
 
 function mapRawMetaToPreview(raw: Record<string, unknown>, addonId: string): MetaPreview | null {
   const id = typeof raw.id === 'string' ? raw.id : null;
-  const name = typeof raw.name === 'string' ? raw.name : null;
-  if (!id || !name) return null;
-  const type: MediaType = raw.type === 'movie' ? 'movie' : 'series';
+  const rawName = typeof raw.name === 'string' ? raw.name : null;
+  if (!id || !rawName) return null;
+
+  const rawAnimeType = typeof raw.animeType === 'string' ? raw.animeType.trim().toUpperCase() : '';
+  const type: MediaType =
+    raw.type === 'movie' || rawAnimeType === 'MOVIE' ? 'movie' : 'series';
+  const localizedName = localizeAnimeDisplayTitle(rawName);
+  const name = type === 'series' ? stripSeasonSuffix(localizedName) : localizedName;
+  const rawAliases = Array.isArray(raw.aliases)
+    ? raw.aliases.filter((a): a is string => typeof a === 'string' && a.trim().length > 0)
+    : [];
+  const altTitles = Array.from(
+    new Set([rawName, localizedName, ...rawAliases].filter((t) => t !== name)),
+  );
+
   const rawRating = raw.imdbRating ? parseFloat(String(raw.imdbRating)) : undefined;
   const rawYear = raw.releaseInfo ? String(raw.releaseInfo).slice(0, 4) : raw.year ? String(raw.year) : '';
   const rawGenres = Array.isArray(raw.genres)
@@ -80,18 +99,35 @@ function mapRawMetaToPreview(raw: Record<string, unknown>, addonId: string): Met
   const rawDesc = typeof raw.description === 'string' ? cleanSourceMetaText(raw.description) : '';
   const description = (rawDesc ? getCachedPt(rawDesc) : undefined) || rawDesc;
 
+  const kitsuId =
+    typeof raw.kitsu_id === 'string' || typeof raw.kitsu_id === 'number'
+      ? String(raw.kitsu_id)
+      : id.startsWith('kitsu:')
+        ? id.slice('kitsu:'.length)
+        : undefined;
+
+  const formatLabel = rawAnimeType
+    ? FORMAT_PT_MAP[rawAnimeType] ?? rawAnimeType
+    : type === 'movie'
+      ? 'FILME'
+      : 'ANIME';
+
+  const posterUrl = typeof raw.poster === 'string' ? raw.poster : undefined;
   return {
     id,
     type,
     name,
+    altTitles: altTitles.length > 0 ? altTitles : undefined,
     year: rawYear,
-    poster: typeof raw.poster === 'string' ? raw.poster : undefined,
+    poster: posterUrl,
+    posterHd: resolveHighResCoverUrl(posterUrl),
     background: typeof raw.background === 'string' ? raw.background : undefined,
     logo: typeof raw.logo === 'string' ? raw.logo : undefined,
     description,
     genres,
     runtime: typeof raw.runtime === 'string' ? raw.runtime : undefined,
-    badges: [type === 'movie' ? 'FILME' : 'ANIME', 'HD'],
+    formatLabel,
+    badges: [formatLabel],
     imdbRating: rawRating && !Number.isNaN(rawRating) ? rawRating : undefined,
     ratings: rawRating && !Number.isNaN(rawRating) ? { imdb: rawRating } : undefined,
     certification: classifyAnimeAgeRating({
@@ -107,7 +143,7 @@ function mapRawMetaToPreview(raw: Record<string, unknown>, addonId: string): Met
     language: typeof raw.language === 'string' ? raw.language : undefined,
     status: typeof raw.status === 'string' ? raw.status : undefined,
     addonId,
-    kitsuId: id.startsWith('kitsu:') ? id.slice('kitsu:'.length) : undefined,
+    kitsuId,
     videos: Array.isArray(raw.videos)
       ? raw.videos
           .map((v: Record<string, unknown>) => ({
@@ -130,21 +166,96 @@ export async function fetchAddonCatalog(
   catalogId: string,
   searchQuery?: string,
   genre?: string,
+  skip?: number,
 ): Promise<MetaPreview[]> {
   const base = addonBaseUrl(addon.url);
   const extras: string[] = [];
   if (searchQuery) extras.push(`search=${encodeURIComponent(searchQuery)}`);
   if (genre) extras.push(`genre=${encodeURIComponent(genre)}`);
+  if (typeof skip === 'number' && skip > 0) extras.push(`skip=${Math.floor(skip)}`);
   const suffix = extras.length > 0 ? `/${extras.join('&')}.json` : '.json';
   const endpoint = `${base}/catalog/${encodeURIComponent(type)}/${encodeURIComponent(catalogId)}${suffix}`;
 
-  const res = await fetch(endpoint, { signal: createTimeoutSignal(8000) });
+  const res = await fetch(endpoint, { signal: createTimeoutSignal(11000) });
   if (!res.ok) throw new Error(`Catalog HTTP ${res.status}`);
   const data = (await res.json()) as { metas?: Array<Record<string, unknown>> };
   if (!Array.isArray(data.metas)) return [];
-  return data.metas
+  const parsed = data.metas
     .map((raw) => mapRawMetaToPreview(raw, addon.id))
     .filter((item): item is MetaPreview => item !== null);
+  return unifyAnimeSeriesList(parsed);
+}
+
+const STREMIO_CATALOG_CACHE_PREFIX = 'animix_stremio_cat_v1:';
+const STREMIO_CATALOG_TTL_MS = 15 * 60 * 1000;
+
+export function readCachedAddonCatalog(cacheKey: string): { ts: number; items: MetaPreview[] } | null {
+  try {
+    const raw = window.localStorage.getItem(`${STREMIO_CATALOG_CACHE_PREFIX}${cacheKey}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { ts?: number; items?: MetaPreview[] };
+    if (!Array.isArray(parsed.items)) return null;
+    return { ts: Number(parsed.ts || 0), items: parsed.items };
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedAddonCatalog(cacheKey: string, items: MetaPreview[]): void {
+  try {
+    const compact = items.slice(0, 80).map((m) => ({
+      ...m,
+      description: m.description ? m.description.slice(0, 220) : '',
+      videos: undefined,
+    }));
+    window.localStorage.setItem(
+      `${STREMIO_CATALOG_CACHE_PREFIX}${cacheKey}`,
+      JSON.stringify({ ts: Date.now(), items: compact }),
+    );
+  } catch {
+    // ignora limite de armazenamento
+  }
+}
+
+export async function fetchAddonCatalogCached(
+  addon: InstalledAddon,
+  type: string,
+  catalogId: string,
+  options?: { genre?: string; limit?: number; force?: boolean; ttlMs?: number; skip?: number },
+): Promise<MetaPreview[]> {
+  const genre = options?.genre?.trim() || '';
+  const skip = typeof options?.skip === 'number' && options.skip > 0 ? Math.floor(options.skip) : 0;
+  const limit = options?.limit ?? 100;
+  const ttlMs = options?.ttlMs ?? STREMIO_CATALOG_TTL_MS;
+  const cacheKey = `${addon.id}:${type}:${catalogId}:${genre || 'all'}${skip > 0 ? `:skip=${skip}` : ''}`;
+
+  const cached = skip === 0 ? readCachedAddonCatalog(cacheKey) : null;
+  if (!options?.force && cached && cached.items.length > 0 && Date.now() - cached.ts < ttlMs) {
+    return cached.items.slice(0, limit);
+  }
+
+  try {
+    const fresh = await fetchAddonCatalog(
+      addon,
+      type,
+      catalogId,
+      undefined,
+      genre || undefined,
+      skip,
+    );
+    if (fresh.length > 0) {
+      if (skip === 0) {
+        writeCachedAddonCatalog(cacheKey, fresh);
+      }
+      return fresh.slice(0, limit);
+    }
+    return cached?.items.slice(0, limit) ?? [];
+  } catch (err) {
+    if (cached && cached.items.length > 0) {
+      return cached.items.slice(0, limit);
+    }
+    throw err;
+  }
 }
 
 export async function fetchAddonMeta(

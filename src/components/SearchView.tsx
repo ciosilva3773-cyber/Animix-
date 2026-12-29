@@ -6,7 +6,7 @@ import { searchAddonCatalogs } from '../services/stremio';
 import { normalizeSeriesKey, searchRealAnime, unifyAnimeSeriesList } from '../services/xperienceAnime';
 import { resolveAnimeAgeRating } from '../utils/ageRating';
 import { AgeRatingBadge } from './AgeRatingBadge';
-import { MediaImage } from './MediaImage';
+import { PosterCover } from './PosterCover';
 import { AnimixLoader, PosterGridSkeleton } from './AnimixLoader';
 
 interface SearchViewProps {
@@ -388,50 +388,21 @@ export const SearchView: React.FC<SearchViewProps> = ({
                   }}
                   className="group w-full min-w-0 flex flex-col items-stretch text-left cursor-pointer focus:outline-none"
                 >
-                  <div className="relative w-full aspect-[2/3] rounded-xl overflow-hidden animix-shimmer border border-white/10 transition-all duration-300 group-hover:border-white/35 group-hover:shadow-[0_12px_28px_rgba(0,0,0,0.65)] nuvio-grain">
-                    <MediaImage
-                      src={item.poster || item.background}
-                      alt={item.name}
-                      className="absolute inset-0 w-full h-full object-cover object-center transition-transform duration-500 ease-out group-hover:scale-105"
-                      fallbackLabel={item.name}
-                    />
-                    <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-black/15 opacity-60 group-hover:opacity-90 transition-opacity duration-300" />
-
-                    <div className="absolute top-2 left-2 flex items-center gap-1">
-                      <AgeRatingBadge rating={resolveAnimeAgeRating(item)} size="xs" />
-                      {showLibraryBadge && saved && (
-                        <div
-                          className="w-5 h-5 rounded-full flex items-center justify-center text-white shadow-md"
-                          style={{ backgroundColor: 'var(--nuvio-accent)' }}
-                          title="Na Minha lista"
-                        >
-                          <Check className="w-3 h-3 stroke-[3]" />
-                        </div>
-                      )}
-                    </div>
-
-                    {showRatingsOnPosters && rating && (
-                      <div className="absolute top-2 right-2 px-1.5 py-0.5 rounded-md bg-black/70 backdrop-blur-md border border-white/10 text-[10px] font-semibold text-white inline-flex items-center gap-0.5">
-                        <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" />
-                        {rating.toFixed(1)}
-                      </div>
-                    )}
-
-                    <div className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-300">
-                      <span className="w-10 h-10 rounded-full bg-black/65 backdrop-blur-md border border-white/25 text-white flex items-center justify-center shadow-xl">
-                        <Play className="w-4 h-4 fill-white ml-0.5" />
-                      </span>
-                    </div>
-                  </div>
+                  <PosterCover
+                    item={item}
+                    className="aspect-[2/3] rounded-xl"
+                    imageClassName="object-center transition-transform duration-300 ease-out group-hover:scale-[1.03]"
+                  />
 
                   <div className="w-full mt-2 px-0.5">
-                    <div className="text-[12.5px] sm:text-[13px] font-semibold text-white leading-snug line-clamp-2 group-hover:text-white/95">
+                    <div className="text-[12.5px] font-semibold text-white leading-snug line-clamp-2 group-hover:text-white/95">
                       {item.name}
                     </div>
-                    <div className="text-[11px] text-[#A3A3A8] mt-0.5 truncate">
-                      {item.type === 'series' ? 'Anime' : 'Filme'}
-                      {item.year ? ` · ${item.year}` : ''}
-                    </div>
+                    {item.year && (
+                      <div className="text-[11px] text-[#A3A3A8] mt-0.5 truncate tabular-nums">
+                        {item.year}
+                      </div>
+                    )}
                   </div>
                 </button>
               );

@@ -77,6 +77,7 @@ export const UpdateCenterView: React.FC<UpdateCenterViewProps> = ({
       ? 'PWA Instalado'
       : 'Web / Navegador';
 
+  const showWebUpdate = !isNativeAndroid && webUpdateReady;
   const hasApkUpdate = Boolean(remoteInfo?.hasUpdate);
 
   return (
@@ -121,7 +122,7 @@ export const UpdateCenterView: React.FC<UpdateCenterViewProps> = ({
         </div>
 
         {/* Atualização web pronta */}
-        {webUpdateReady && (
+        {showWebUpdate && (
           <div className="rounded-xl bg-[#22c55e]/10 border border-[#22c55e]/30 p-3.5 flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="text-[13px] font-semibold text-white flex items-center gap-1.5">
@@ -232,7 +233,7 @@ export const UpdateCenterView: React.FC<UpdateCenterViewProps> = ({
         )}
 
         {/* Status atualizado / erro */}
-        {!webUpdateReady && !hasApkUpdate && (
+        {!showWebUpdate && !hasApkUpdate && (
           <div
             className={`rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-[12px] border ${
               statusIsError
