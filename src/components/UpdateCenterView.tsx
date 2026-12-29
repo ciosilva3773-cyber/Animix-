@@ -234,34 +234,58 @@ export const UpdateCenterView: React.FC<UpdateCenterViewProps> = ({
 
         {/* Status atualizado / erro */}
         {!showWebUpdate && !hasApkUpdate && (
-          <div
-            className={`rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-[12px] border ${
-              statusIsError
-                ? 'bg-red-500/10 border-red-500/30'
-                : 'bg-black/35 border-white/8'
-            }`}
-          >
+          <div className="space-y-3">
             <div
-              className={`flex items-center gap-2 ${
-                statusIsError ? 'text-red-200' : 'text-[#C8C8CE]'
+              className={`rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-[12px] border ${
+                statusIsError
+                  ? 'bg-red-500/10 border-red-500/30'
+                  : 'bg-black/35 border-white/8'
               }`}
             >
-              {statusIsError ? (
-                <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
-              ) : (
-                <CheckCircle2 className="w-4 h-4 text-[#22c55e] shrink-0" />
+              <div
+                className={`flex items-center gap-2 ${
+                  statusIsError ? 'text-red-200' : 'text-[#C8C8CE]'
+                }`}
+              >
+                {statusIsError ? (
+                  <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
+                ) : (
+                  <CheckCircle2 className="w-4 h-4 text-[#22c55e] shrink-0" />
+                )}
+                <span>
+                  {statusFeedback || `Você já está na versão mais recente (v${APP_RELEASE.version} · Build ${APP_RELEASE.versionCode}).`}
+                </span>
+              </div>
+              {remoteInfo?.checkedAt && (
+                <span className="text-[11px] text-[#6E6E73] shrink-0">
+                  {new Date(remoteInfo.checkedAt).toLocaleTimeString('pt-BR', {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}
+                </span>
               )}
-              <span>
-                {statusFeedback || `Você já está na versão mais recente (v${APP_RELEASE.version}).`}
-              </span>
             </div>
-            {remoteInfo?.checkedAt && (
-              <span className="text-[11px] text-[#6E6E73] shrink-0">
-                {new Date(remoteInfo.checkedAt).toLocaleTimeString('pt-BR', {
-                  hour: '2-digit',
-                  minute: '2-digit',
-                })}
-              </span>
+
+            {remoteInfo?.apkUrl && (
+              <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-white/5 border border-white/8">
+                <div className="min-w-0">
+                  <div className="text-[12.5px] font-semibold text-white truncate">
+                    {remoteInfo.apkFileName || `Animix-v${APP_RELEASE.version}.apk`}
+                  </div>
+                  <p className="text-[11px] text-[#A3A3A8]">
+                    Pacote oficial Android no GitHub Releases
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={isDownloadingApk}
+                  onClick={() => onInstallApk(remoteInfo.apkUrl!)}
+                  className="h-8 px-3 rounded-lg text-[11.5px] font-semibold text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 bg-white/10 hover:bg-white/15 transition shrink-0"
+                >
+                  <Download className={`w-3.5 h-3.5 ${isDownloadingApk ? 'animate-bounce' : ''}`} />
+                  {isDownloadingApk ? 'Baixando...' : 'Reinstalar APK'}
+                </button>
+              </div>
             )}
           </div>
         )}

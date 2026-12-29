@@ -302,8 +302,10 @@ export const PartyView: React.FC<PartyViewProps> = ({
                         {customServerUrl
                           ? `Personalizado · ${serverHealth?.ok ? 'Conectado' : 'Verificar endereço'}`
                           : serverHealth?.ok
-                            ? 'Servidor integrado Animix ativo'
-                            : 'Verificando servidor integrado...'}
+                            ? serverHealth.engine.includes('Firestore')
+                              ? 'Nuvem oficial do Animix ativa (Firestore)'
+                              : 'Servidor integrado Animix ativo'
+                            : 'Conectando ao servidor...'}
                       </span>
                     </div>
                   </div>

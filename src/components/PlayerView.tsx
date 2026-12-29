@@ -1,9 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Hls from 'hls.js';
 import {
+  ArrowLeft,
+  ArrowLeftRight,
   Check,
   ChevronLeft,
+  ChevronRight,
   Clock,
+  Cloud,
+  Gauge,
   Layers,
   ListVideo,
   Lock,
@@ -24,6 +29,116 @@ import {
   Wifi,
   X,
 } from 'lucide-react';
+
+const Rewind10Icon: React.FC<{ className?: string }> = ({ className = 'w-9 h-9' }) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.9"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    style={{ filter: 'drop-shadow(0 2px 6px rgba(0,0,0,0.85))' }}
+  >
+    <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+    <polyline points="3 3 3 8 8 8" />
+    <text
+      x="12"
+      y="14.9"
+      textAnchor="middle"
+      fill="currentColor"
+      stroke="none"
+      fontSize="6.8"
+      fontWeight="700"
+      fontFamily="system-ui, sans-serif"
+    >
+      10
+    </text>
+  </svg>
+);
+
+const Forward10Icon: React.FC<{ className?: string }> = ({ className = 'w-9 h-9' }) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.9"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    style={{ filter: 'drop-shadow(0 2px 6px rgba(0,0,0,0.85))' }}
+  >
+    <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.85.83 6.74 2.74L21 8" />
+    <polyline points="21 3 21 8 16 8" />
+    <text
+      x="12"
+      y="14.9"
+      textAnchor="middle"
+      fill="currentColor"
+      stroke="none"
+      fontSize="6.8"
+      fontWeight="700"
+      fontFamily="system-ui, sans-serif"
+    >
+      10
+    </text>
+  </svg>
+);
+
+const NuvioCcIcon: React.FC<{ active?: boolean; className?: string }> = ({
+  active = false,
+  className = 'w-6 h-5',
+}) => (
+  <div
+    className={`rounded-[5px] border-[1.8px] flex items-center justify-center font-bold text-[9px] tracking-tight transition select-none ${className} ${
+      active
+        ? 'border-white text-white bg-white/25 drop-shadow-[0_2px_4px_rgba(0,0,0,0.8)]'
+        : 'border-white/80 text-white/85 hover:border-white hover:text-white drop-shadow-[0_2px_4px_rgba(0,0,0,0.7)]'
+    }`}
+  >
+    CC
+  </div>
+);
+
+const NuvioAudioTrackIcon: React.FC<{ muted?: boolean; className?: string }> = ({
+  muted = false,
+  className = 'w-5 h-5',
+}) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.9"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    style={{ filter: 'drop-shadow(0 2px 4px rgba(0,0,0,0.85))' }}
+  >
+    <rect x="7" y="3.5" width="10" height="17" rx="5" />
+    <circle cx="12" cy="8.5" r="1.4" fill="currentColor" />
+    <circle cx="12" cy="15.5" r="1.4" fill="currentColor" />
+    {muted && <line x1="4" y1="4" x2="20" y2="20" stroke="#FF4D5A" strokeWidth="2.2" />}
+  </svg>
+);
+
+const NuvioAspectIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.9"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    style={{ filter: 'drop-shadow(0 2px 4px rgba(0,0,0,0.85))' }}
+  >
+    <path d="M4 8V5a1 1 0 0 1 1-1h3" />
+    <path d="M16 4h3a1 1 0 0 1 1 1v3" />
+    <path d="M20 16v3a1 1 0 0 1-1 1h-3" />
+    <path d="M8 20H5a1 1 0 0 1-1-1v-3" />
+  </svg>
+);
 import {
   EpisodeVideo,
   InstalledAddon,
@@ -259,6 +374,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   const [showControls, setShowControls] = useState(true);
   const [screenLocked, setScreenLocked] = useState(false);
   const [sheet, setSheet] = useState<PlayerSheet>(null);
+  const [showSpeedPopover, setShowSpeedPopover] = useState(false);
   const [rippleAnim, setRippleAnim] = useState<{ side: 'left' | 'right'; label: string } | null>(null);
   const [nowTick, setNowTick] = useState(0);
   const [floatingBursts, setFloatingBursts] = useState<Array<{ id: string; emoji: string; leftPct: number }>>([]);
@@ -1031,6 +1147,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     if (playing && !sheet && !screenLocked) {
       controlsTimeoutRef.current = window.setTimeout(() => {
         setShowControls(false);
+        setShowSpeedPopover(false);
       }, 3500);
     }
   }, [playing, sheet, screenLocked]);
@@ -1041,6 +1158,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
       if (playing && !sheet && !screenLocked) {
         controlsTimeoutRef.current = window.setTimeout(() => {
           setShowControls(false);
+          setShowSpeedPopover(false);
         }, 3500);
       }
     }
@@ -1424,7 +1542,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   const subAppearance = playerSettings.subtitles;
   const effectiveBottomPct =
     showControls && !screenLocked
-      ? Math.max(subAppearance.bottomOffset, 22)
+      ? Math.max(subAppearance.bottomOffset, 16)
       : subAppearance.bottomOffset;
 
   const isPartyDrawerOpen = sheet === 'party';
@@ -1783,46 +1901,64 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
         </div>
       )}
 
-      {/* Topo do Player */}
+      {/* Topo do Player Animix original: Voltar e título à esquerda + Ações à direita */}
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`relative z-20 flex items-center justify-between gap-2.5 pl-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] sm:px-8 pt-[max(0.75rem,var(--safe-top))] sm:pt-5 transition-all duration-200 ${
+        className={`relative z-20 flex items-center justify-between gap-4 pl-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] sm:px-8 pt-[max(0.75rem,var(--safe-top))] sm:pt-6 transition-all duration-200 ${
           showControls && !screenLocked
             ? 'opacity-100 translate-y-0'
             : 'opacity-0 -translate-y-4 pointer-events-none'
         }`}
       >
-        <button
-          type="button"
-          onClick={handleClose}
-          className="min-w-[44px] min-h-[44px] rounded-full glass-chip text-white flex items-center justify-center hover:bg-white/15 transition cursor-pointer shrink-0"
-          aria-label="Fechar player"
-        >
-          <ChevronLeft className="w-5 h-5" />
-        </button>
-
-        <div className="text-center min-w-0 px-2 flex-1 max-w-xl">
-          <div className="text-[14px] sm:text-[16px] font-semibold text-white truncate">
-            {meta.name}
-          </div>
-          <div className="text-[11px] sm:text-[12px] text-white/75 truncate inline-flex items-center justify-center gap-1.5 max-w-full">
-            <AgeRatingBadge rating={resolveAnimeAgeRating(meta)} size="xs" />
-            <span className="truncate">
-              {subtitleLabel} · <strong className="text-white font-medium">{activeQualityDisplay}</strong>
-              {currentStream.addonName ? ` (${currentStream.addonName})` : ''}
-            </span>
+        <div className="flex items-center gap-3 min-w-0">
+          <button
+            type="button"
+            onClick={handleClose}
+            className="w-10 h-10 rounded-full bg-black/40 hover:bg-black/60 border border-white/15 text-white flex items-center justify-center transition cursor-pointer shrink-0 shadow-lg active:scale-95"
+            aria-label="Voltar"
+            title="Voltar"
+          >
+            <ChevronLeft className="w-6 h-6" />
+          </button>
+          <div className="min-w-0">
+            <h1 className="text-[15px] sm:text-[17px] font-bold text-white drop-shadow-[0_2px_4px_rgba(0,0,0,0.85)] truncate">
+              {meta.name}
+            </h1>
+            {episode && (
+              <p className="text-[12px] sm:text-[13px] text-white/80 font-medium drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)] truncate">
+                T{episode.season || 1} E{episode.episode || 1}{episode.title && episode.title !== `Episódio ${episode.episode}` ? `: ${episode.title}` : ''}
+              </p>
+            )}
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
           <button
             type="button"
             onClick={handleCycleFitMode}
-            className="min-h-[40px] px-3 rounded-full glass-chip text-[11.5px] font-medium text-white inline-flex items-center gap-1.5 hover:bg-white/15 transition cursor-pointer whitespace-nowrap shrink-0"
-            title="Proporção da tela"
+            className="min-h-[36px] px-3 rounded-full bg-black/40 hover:bg-black/60 border border-white/15 text-white/90 hover:text-white text-[12px] font-medium flex items-center gap-1.5 transition cursor-pointer backdrop-blur-md shadow-lg active:scale-95"
+            title={`Proporção: ${fitLabel}`}
+            aria-label="Ajustar proporção da tela"
           >
-            <Maximize2 className="w-3.5 h-3.5" />
+            <ArrowLeftRight className="w-4 h-4" />
             <span className="hidden sm:inline">{fitLabel}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSheet(isPartyDrawerOpen ? null : 'party')}
+            className={`min-h-[36px] px-3 rounded-full border text-[12px] font-medium flex items-center gap-1.5 transition cursor-pointer backdrop-blur-md shadow-lg active:scale-95 ${
+              isPartyDrawerOpen || partyRoom?.active
+                ? 'bg-[#22c55e]/20 border-[#22c55e] text-[#22c55e]'
+                : 'bg-black/40 hover:bg-black/60 border-white/15 text-white/90 hover:text-white'
+            }`}
+            aria-label="Sessão em grupo"
+            title={partyRoom?.active ? `Assistir em grupo · Sala ativa (${partyParticipants.length})` : 'Assistir em grupo (Watch Party)'}
+          >
+            <Users className="w-4 h-4" />
+            <span className="hidden sm:inline">
+              {partyRoom?.active ? `Sala (${partyParticipants.length})` : 'Juntos'}
+            </span>
           </button>
 
           <button
@@ -1831,71 +1967,56 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
               setScreenLocked(true);
               setShowControls(false);
             }}
-            className="min-w-[40px] min-h-[40px] px-3 rounded-full glass-chip text-[11.5px] font-medium text-white inline-flex items-center justify-center gap-1.5 hover:bg-white/15 transition cursor-pointer whitespace-nowrap shrink-0"
+            className="w-9 h-9 rounded-full bg-black/40 hover:bg-black/60 border border-white/15 text-white/90 hover:text-white flex items-center justify-center transition cursor-pointer backdrop-blur-md shadow-lg active:scale-95"
             title="Travar tela"
+            aria-label="Travar tela"
           >
-            <Lock className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Travar</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSheet(isPartyDrawerOpen ? null : 'party')}
-            className={`min-h-[40px] px-3 rounded-full glass-chip text-[11.5px] font-medium text-white inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
-              isPartyDrawerOpen
-                ? 'bg-white/22 border-white/40'
-                : 'hover:bg-white/15'
-            }`}
-            aria-label="Sessão em grupo"
-            title="Sessão em grupo"
-          >
-            <Users className={`w-3.5 h-3.5 ${partyRoom?.active ? 'text-[#22c55e]' : 'text-white/85'}`} />
-            {!isPartyDrawerOpen && (
-              <span>{partyRoom?.active ? `Sala · ${partyParticipants.length}` : 'Sala'}</span>
-            )}
+            <Lock className="w-4 h-4" />
           </button>
         </div>
       </div>
 
-      {/* Controles centrais — ocultos durante carregamento/buffering para nunca sobrepor o loop de carregamento */}
+      {/* Controles centrais estilo Nuvio: glifos brancos puros com sombra projetada (⟲10 ▶/⏸ ⟳10) */}
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`relative z-20 flex flex-col items-center gap-2.5 sm:gap-4 my-auto transition-all duration-200 ${
+        className={`relative z-20 flex flex-col items-center gap-3 sm:gap-4 my-auto transition-all duration-200 ${
           showControls && !screenLocked && !(buffering && !streamError && !autoplayBlocked)
             ? 'opacity-100 scale-100'
             : 'opacity-0 scale-95 pointer-events-none'
         }`}
       >
-        <div className="flex items-center justify-center gap-7 sm:gap-12">
+        <div className="flex items-center justify-center gap-10 sm:gap-16">
           <button
             type="button"
             onClick={() => handleSkipBackward(10)}
-            className="w-12 h-12 sm:w-14 sm:h-14 rounded-full glass-chip text-white text-[12.5px] sm:text-[13px] font-semibold font-mono-num hover:bg-white/20 transition cursor-pointer flex items-center justify-center"
+            className="w-12 h-12 text-white/95 hover:text-white flex items-center justify-center hover:scale-110 active:scale-95 transition cursor-pointer shrink-0 drop-shadow-[0_2px_8px_rgba(0,0,0,0.85)]"
             title="Voltar 10 segundos"
+            aria-label="Voltar 10 segundos"
           >
-            -10
+            <Rewind10Icon className="w-9 h-9 sm:w-10 sm:h-10" />
           </button>
 
           <button
             type="button"
             onClick={handleTogglePlay}
-            className="w-14 h-14 sm:w-20 sm:h-20 rounded-full bg-white text-[#090909] flex items-center justify-center shadow-2xl hover:scale-105 active:scale-95 transition cursor-pointer"
+            className="w-14 h-14 sm:w-16 sm:h-16 text-white flex items-center justify-center hover:scale-110 active:scale-95 transition cursor-pointer shrink-0 drop-shadow-[0_3px_12px_rgba(0,0,0,0.9)]"
             aria-label={playing ? 'Pausar' : 'Reproduzir'}
           >
             {playing ? (
-              <Pause className="w-7 h-7 sm:w-9 sm:h-9 fill-current" />
+              <Pause className="w-11 h-11 sm:w-13 sm:h-13 fill-current" />
             ) : (
-              <Play className="w-7 h-7 sm:w-9 sm:h-9 fill-current ml-0.5" />
+              <Play className="w-11 h-11 sm:w-13 sm:h-13 fill-current ml-1" />
             )}
           </button>
 
           <button
             type="button"
             onClick={() => handleSkipForward(10)}
-            className="w-12 h-12 sm:w-14 sm:h-14 rounded-full glass-chip text-white text-[12.5px] sm:text-[13px] font-semibold font-mono-num hover:bg-white/20 transition cursor-pointer flex items-center justify-center"
+            className="w-12 h-12 text-white/95 hover:text-white flex items-center justify-center hover:scale-110 active:scale-95 transition cursor-pointer shrink-0 drop-shadow-[0_2px_8px_rgba(0,0,0,0.85)]"
             title="Avançar 10 segundos"
+            aria-label="Avançar 10 segundos"
           >
-            +10
+            <Forward10Icon className="w-9 h-9 sm:w-10 sm:h-10" />
           </button>
         </div>
 
@@ -1903,39 +2024,28 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
           <button
             type="button"
             onClick={() => handleSkipSegment(skipSegments.op!, false)}
-            className="min-h-[36px] px-4 py-1.5 rounded-full bg-white/95 text-[#090909] text-[11.5px] font-semibold shadow-xl hover:bg-white transition cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
+            className="min-h-[34px] px-3.5 py-1 rounded-full bg-white/90 hover:bg-white text-[#090909] text-[11px] sm:text-[11.5px] font-semibold shadow-xl transition cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 active:scale-95"
           >
             <SkipForward className="w-3.5 h-3.5" />
             <span>Pular abertura ({formatSkipTime(skipSegments.op.endTime)})</span>
           </button>
         )}
-        {!activeSkipSegment && !skipSegments?.op && (
-          <button
-            type="button"
-            onClick={() => handleSkipForward(85, 'Avançado +85s')}
-            className="min-h-[36px] px-4 py-1.5 rounded-full bg-white/90 text-[#090909] text-[11.5px] font-semibold shadow-xl hover:bg-white transition cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
-            title="Sem marcação AniSkip para este episódio — avança 85s"
-          >
-            <SkipForward className="w-3.5 h-3.5" />
-            <span>Avançar abertura (+85s)</span>
-          </button>
-        )}
       </div>
 
-      {/* Botão flutuante inteligente (estilo Nuvio/Crunchyroll) — visível mesmo com o HUD oculto */}
+      {/* Botão flutuante inteligente de abertura AniSkip — visível mesmo com o HUD oculto */}
       {activeSkipSegment && !screenLocked && !streamError && !sheet && (
         <div
           onClick={(e) => e.stopPropagation()}
           className={`absolute right-4 sm:right-8 z-[24] animate-nuvio-fade transition-all duration-200 ${
-            showControls ? 'bottom-36 sm:bottom-40' : 'bottom-6 sm:bottom-10'
+            showControls ? 'bottom-28 sm:bottom-32' : 'bottom-6 sm:bottom-10'
           }`}
         >
           <button
             type="button"
             onClick={() => handleSkipSegment(activeSkipSegment, false)}
-            className="min-h-[42px] px-4 py-2 rounded-full bg-white/95 text-[#090909] border border-white/40 text-[12.5px] sm:text-[13px] font-semibold shadow-2xl hover:bg-white active:scale-95 transition cursor-pointer inline-flex items-center gap-2 whitespace-nowrap"
+            className="min-h-[38px] px-4 py-1.5 rounded-full bg-white/95 text-[#090909] border border-white/40 text-[12px] sm:text-[12.5px] font-semibold shadow-2xl hover:bg-white active:scale-95 transition cursor-pointer inline-flex items-center gap-2 whitespace-nowrap"
           >
-            <SkipForward className="w-4 h-4 shrink-0" />
+            <SkipForward className="w-3.5 h-3.5 shrink-0" />
             <span>
               {activeSkipSegment.type === 'op'
                 ? 'Pular abertura'
@@ -1950,38 +2060,31 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
         </div>
       )}
 
-      {/* Base: Timeline com buffer + Termina às + Dock de ações (Legendas, Áudio, Fontes, Episódios, Próximo) */}
+      {/* Base estilo Nuvio: Título à esquerda sobre a timeline + barra fina + dock inferior de ícones ([CC] [🔊] [☁] [⏱] [⛶] [>]) + tempo total */}
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`relative z-20 max-w-5xl w-full mx-auto pl-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] sm:px-8 pb-[max(0.75rem,var(--safe-bottom))] sm:pb-6 transition-all duration-200 ${
+        className={`relative z-20 w-full max-w-6xl mx-auto pl-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] sm:px-8 pb-[max(0.75rem,var(--safe-bottom))] sm:pb-5 transition-all duration-200 ${
           showControls && !screenLocked
             ? 'opacity-100 translate-y-0'
             : 'opacity-0 translate-y-4 pointer-events-none'
         }`}
       >
-        <div className="flex items-center justify-between text-[11px] sm:text-[12.5px] font-mono-num text-white/90 mb-1.5 gap-2">
-          <span>{endsInfo.elapsedLabel}</span>
-
-          {playerSettings.endsAtEnabled ? (
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 sm:px-3 sm:py-1 rounded-full bg-black/75 border border-white/15 font-sans text-[10.5px] sm:text-[12px] font-medium text-white shadow-lg">
-              <Clock className="w-3 h-3 sm:w-3.5 sm:h-3.5" style={{ color: 'var(--nuvio-accent)' }} />
-              <span>
-                Termina às <strong className="font-semibold font-mono-num">{endsInfo.endTime}</strong>
-                {playing ? '' : ' · pausado'}
-              </span>
-            </span>
-          ) : (
-            <span />
-          )}
-
-          <span>{endsInfo.totalLabel}</span>
+        {/* Título à esquerda posicionado exatamente sobre a barra de progresso como no Nuvio */}
+        <div className="flex items-center justify-between gap-3 mb-1.5 sm:mb-2">
+          <div className="min-w-0">
+            <h2 className="text-[15px] sm:text-[18px] font-semibold text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)] truncate">
+              {meta.name}
+              {episode ? ` · T${episode.season || 1} E${episode.episode || 1}` : ''}
+              {episode?.title && episode.title !== `Episódio ${episode.episode}` ? `: ${episode.title}` : ''}
+            </h2>
+          </div>
         </div>
 
-        {/* Barra de progresso com indicador de buffer e scrubbing */}
-        <div className="relative h-6 flex items-center group">
-          <div className="w-full h-1.5 rounded-full bg-white/20 overflow-hidden relative">
+        {/* Barra de progresso fina e limpa (estilo Nuvio) */}
+        <div className="relative h-5 flex items-center group mb-2.5 sm:mb-3">
+          <div className="w-full h-1 rounded-full bg-white/25 overflow-hidden relative">
             <div
-              className="absolute inset-y-0 left-0 bg-white/30 transition-all duration-200"
+              className="absolute inset-y-0 left-0 bg-white/40 transition-all duration-200"
               style={{ width: `${bufferedPct}%` }}
             />
             {duration > 0 &&
@@ -1997,23 +2100,16 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                     key={`${seg.type}-${seg.startTime}`}
                     className="absolute inset-y-0 bg-white/65 pointer-events-none"
                     style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
-                    title={
-                      seg.type === 'op'
-                        ? 'Abertura'
-                        : seg.type === 'recap'
-                          ? 'Recap'
-                          : 'Encerramento'
-                    }
                   />
                 );
               })}
             <div
-              className="absolute inset-y-0 left-0"
-              style={{ width: `${playedPct}%`, backgroundColor: 'var(--nuvio-accent)' }}
+              className="absolute inset-y-0 left-0 bg-white"
+              style={{ width: `${playedPct}%` }}
             />
           </div>
           <div
-            className="absolute w-3.5 h-3.5 rounded-full bg-white shadow-md pointer-events-none -translate-x-1/2 transition-transform group-hover:scale-125"
+            className="absolute w-3 h-3 rounded-full bg-white shadow-md pointer-events-none -translate-x-1/2 transition-transform group-hover:scale-125"
             style={{ left: `${playedPct}%` }}
           />
           <input
@@ -2035,129 +2131,160 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
           />
         </div>
 
-        <div className="flex items-center justify-between gap-2 mt-1">
-          <div className="flex items-center gap-1.5 overflow-x-auto nuvio-scrollbar-hide">
-            {SPEEDS.map((sp) => {
-              const active = speed === sp;
-              return (
-                <button
-                  key={sp}
-                  type="button"
-                  onClick={() => handleSpeedChange(sp)}
-                  className="px-2.5 py-0.5 sm:py-1 rounded-lg text-[10.5px] sm:text-[11px] font-semibold font-mono-num cursor-pointer transition whitespace-nowrap shrink-0"
-                  style={
-                    active
-                      ? { backgroundColor: 'var(--nuvio-accent)', color: '#FFFFFF' }
-                      : { backgroundColor: 'rgba(255,255,255,0.08)', color: '#D1D1D6' }
-                  }
-                >
-                  {sp}x
-                </button>
-              );
-            })}
-          </div>
-
-          <span className="text-[11px] sm:text-[11.5px] text-white/75 font-mono-num whitespace-nowrap shrink-0">
-            Faltam {endsInfo.remainingMin} min
-          </span>
-        </div>
-
-        {/* Barra de ações principal estilo Nuvio */}
-        <div
-          className={`grid gap-2 mt-2.5 ${
-            episode && meta.videos ? 'grid-cols-5' : 'grid-cols-4'
-          }`}
-        >
-          <button
-            type="button"
-            onClick={() => setSheet(sheet === 'subtitles' ? null : 'subtitles')}
-            title="Legendas"
-            className={`min-h-[42px] px-2 rounded-xl glass-chip text-[11px] sm:text-[12px] font-medium transition cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
-              selectedSubId !== 'off'
-                ? 'text-white border-[var(--nuvio-accent)]/70 bg-[var(--nuvio-accent-soft)]'
-                : 'text-white hover:bg-white/15'
-            }`}
-          >
-            <Subtitles className="w-3.5 h-3.5 shrink-0" />
-            <span className={isPartyDrawerOpen ? 'hidden lg:inline' : ''}>Legendas</span>
-            {activeSubBadge && !isPartyDrawerOpen && (
-              <span className="text-[10px] font-bold px-1 py-0.2 rounded bg-white/15">
-                {activeSubBadge}
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSheet(sheet === 'audio' ? null : 'audio')}
-            title="Áudio"
-            className="min-h-[42px] px-2 rounded-xl glass-chip text-[11px] sm:text-[12px] font-medium text-white hover:bg-white/15 transition cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap"
-          >
-            {muted ? (
-              <VolumeX className="w-3.5 h-3.5 text-[#FF4D5A] shrink-0" />
-            ) : (
-              <Volume2 className="w-3.5 h-3.5 shrink-0" />
-            )}
-            <span className={isPartyDrawerOpen ? 'hidden lg:inline' : ''}>Áudio</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              if (sheet === 'source') {
-                setSheet(null);
-              } else {
-                setSourceSheetTab('quality');
-                setSheet('source');
-              }
-            }}
-            title="Qualidade e fontes"
-            className="min-h-[42px] px-2 rounded-xl glass-chip text-[10.5px] sm:text-[11.5px] font-medium text-white hover:bg-white/15 transition cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0"
-          >
-            <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
-            <span className={`truncate ${isPartyDrawerOpen ? 'hidden lg:inline' : ''}`}>
-              Qualidade e fontes
-            </span>
-          </button>
-
-          {episode && meta.videos && (
-            <button
-              type="button"
-              onClick={() => setSheet(sheet === 'episodes' ? null : 'episodes')}
-              title="Episódios"
-              className="min-h-[42px] px-2 rounded-xl glass-chip text-[11px] sm:text-[12px] font-medium text-white hover:bg-white/15 transition cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap"
-            >
-              <ListVideo className="w-3.5 h-3.5 shrink-0" />
-              <span className={isPartyDrawerOpen ? 'hidden lg:inline' : ''}>Episódios</span>
-            </button>
-          )}
-
-          {episode && meta.videos ? (
+        {/* Linha inferior de ícones estilo Nuvio ([CC] [🔊] [☁] [⏱] [⛶] [>]) alinhada com o tempo à direita */}
+        <div className="flex items-center justify-between gap-3">
+          {/* Dock de ícones limpos */}
+          <div className="flex items-center gap-3.5 sm:gap-5 min-w-0">
+            {/* [CC] Legendas */}
             <button
               type="button"
               onClick={() => {
-                const nextIndex = meta.videos!.findIndex((v) => v.id === episode.id) + 1;
-                const nextEp = meta.videos![nextIndex];
-                if (nextEp) onNextEpisode(nextEp);
+                setShowSpeedPopover(false);
+                setSheet(sheet === 'subtitles' ? null : 'subtitles');
               }}
-              disabled={meta.videos.findIndex((v) => v.id === episode.id) >= meta.videos.length - 1}
-              title="Próximo episódio"
-              className="min-h-[42px] px-2 rounded-xl glass-chip text-[11px] sm:text-[12px] font-medium text-white hover:bg-white/15 transition cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-40"
+              className="text-white/90 hover:text-white transition cursor-pointer shrink-0 active:scale-95"
+              title="Legendas e sincronização"
+              aria-label="Legendas"
             >
-              <SkipForward className="w-3.5 h-3.5 shrink-0" />
-              <span className={isPartyDrawerOpen ? 'hidden lg:inline' : ''}>Próximo</span>
+              <NuvioCcIcon active={selectedSubId !== 'off'} />
             </button>
-          ) : (
+
+            {/* [🔊] Áudio */}
+            <button
+              type="button"
+              onClick={() => {
+                setShowSpeedPopover(false);
+                setSheet(sheet === 'audio' ? null : 'audio');
+              }}
+              className="w-8 h-8 flex items-center justify-center text-white/90 hover:text-white transition cursor-pointer shrink-0 drop-shadow-[0_2px_4px_rgba(0,0,0,0.85)] active:scale-95"
+              title="Áudio e faixa"
+              aria-label="Áudio"
+            >
+              <NuvioAudioTrackIcon muted={muted} />
+            </button>
+
+            {/* [☁] Qualidade e fontes */}
+            <button
+              type="button"
+              onClick={() => {
+                setShowSpeedPopover(false);
+                if (sheet === 'source') {
+                  setSheet(null);
+                } else {
+                  setSourceSheetTab('quality');
+                  setSheet('source');
+                }
+              }}
+              className={`w-8 h-8 flex items-center justify-center transition cursor-pointer shrink-0 drop-shadow-[0_2px_4px_rgba(0,0,0,0.85)] active:scale-95 ${
+                sheet === 'source' ? 'text-white scale-105' : 'text-white/90 hover:text-white'
+              }`}
+              title={`Qualidade e fontes · ${activeQualityDisplay}`}
+              aria-label="Qualidade e fontes"
+            >
+              <Cloud className="w-5 h-5" />
+            </button>
+
+            {/* [⏱] Velocidade e Término (com popover flutuante rápido) */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setShowSpeedPopover((v) => !v)}
+                className={`w-8 h-8 flex items-center justify-center transition cursor-pointer shrink-0 drop-shadow-[0_2px_4px_rgba(0,0,0,0.85)] active:scale-95 ${
+                  speed !== 1.0 || showSpeedPopover ? 'text-white' : 'text-white/90 hover:text-white'
+                }`}
+                title={`Velocidade (${speed}x) · Termina às ${endsInfo.endTime}`}
+                aria-label="Velocidade de reprodução"
+              >
+                <Gauge className="w-5 h-5" />
+              </button>
+
+              {showSpeedPopover && (
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="absolute bottom-11 left-0 z-40 bg-[#171719]/95 backdrop-blur-xl border border-white/15 rounded-2xl p-2.5 shadow-2xl space-y-2 min-w-[210px] animate-nuvio-sheet"
+                >
+                  <div className="text-[11px] text-[#A3A3A8] font-medium px-1 flex items-center justify-between">
+                    <span>Termina às <strong className="text-white font-mono-num">{endsInfo.endTime}</strong></span>
+                    <span className="font-mono-num">Faltam {endsInfo.remainingMin}m</span>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    {SPEEDS.map((sp) => {
+                      const active = speed === sp;
+                      return (
+                        <button
+                          key={sp}
+                          type="button"
+                          onClick={() => {
+                            handleSpeedChange(sp);
+                            setShowSpeedPopover(false);
+                          }}
+                          className={`flex-1 h-7 rounded-lg text-[11px] font-semibold font-mono-num cursor-pointer transition ${
+                            active
+                              ? 'bg-white text-[#090909]'
+                              : 'bg-white/8 text-[#D1D1D6] hover:bg-white/15'
+                          }`}
+                        >
+                          {sp}x
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* [⛶] Ajuste da tela */}
             <button
               type="button"
               onClick={handleCycleFitMode}
-              title={fitLabel}
-              className="min-h-[42px] px-2 rounded-xl glass-chip text-[11px] sm:text-[12px] font-medium text-white hover:bg-white/15 transition cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap"
+              className="w-8 h-8 flex items-center justify-center text-white/90 hover:text-white transition cursor-pointer shrink-0 drop-shadow-[0_2px_4px_rgba(0,0,0,0.85)] active:scale-95"
+              title={`Ajuste de tela: ${fitLabel}`}
+              aria-label="Ajuste de tela"
             >
-              <Layers className="w-3.5 h-3.5 shrink-0" />
-              <span className={isPartyDrawerOpen ? 'hidden lg:inline' : ''}>{fitLabel}</span>
+              <NuvioAspectIcon />
             </button>
-          )}
+
+            {/* [☰] Lista de episódios */}
+            {episode && meta.videos && meta.videos.length > 1 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowSpeedPopover(false);
+                  setSheet(sheet === 'episodes' ? null : 'episodes');
+                }}
+                className={`w-8 h-8 flex items-center justify-center transition cursor-pointer shrink-0 drop-shadow-[0_2px_4px_rgba(0,0,0,0.85)] active:scale-95 ${
+                  sheet === 'episodes' ? 'text-white scale-105' : 'text-white/90 hover:text-white'
+                }`}
+                title="Lista de episódios"
+                aria-label="Episódios"
+              >
+                <ListVideo className="w-5 h-5" />
+              </button>
+            )}
+
+            {/* [>] Próximo episódio (se houver) */}
+            {episode && meta.videos && (
+              <button
+                type="button"
+                onClick={() => {
+                  const nextIndex = meta.videos!.findIndex((v) => v.id === episode.id) + 1;
+                  const nextEp = meta.videos![nextIndex];
+                  if (nextEp) onNextEpisode(nextEp);
+                }}
+                disabled={meta.videos.findIndex((v) => v.id === episode.id) >= meta.videos.length - 1}
+                className="w-8 h-8 flex items-center justify-center text-white/90 hover:text-white transition cursor-pointer shrink-0 drop-shadow-[0_2px_4px_rgba(0,0,0,0.85)] active:scale-95 disabled:opacity-30"
+                title="Próximo episódio"
+                aria-label="Próximo episódio"
+              >
+                <ChevronRight className="w-6 h-6" />
+              </button>
+            )}
+          </div>
+
+          {/* Tempo à direita no formato Nuvio (06:57 / 23:53) */}
+          <div className="text-[12px] sm:text-[13.5px] font-mono-num font-medium text-white drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)] whitespace-nowrap shrink-0">
+            {endsInfo.elapsedLabel} / {endsInfo.totalLabel}
+          </div>
         </div>
       </div>
 

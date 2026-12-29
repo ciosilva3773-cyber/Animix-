@@ -55,60 +55,99 @@ async function fetchGithubLatestReleaseDirect(repo: string): Promise<VersionChec
     };
   }
 
-  const ghResp = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
-    headers: {
-      Accept: 'application/vnd.github+json',
-    },
-    cache: 'no-store',
-    signal: createTimeoutSignal(10000),
-  });
+  try {
+    const ghResp = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
+      headers: {
+        Accept: 'application/vnd.github+json',
+      },
+      cache: 'no-store',
+      signal: createTimeoutSignal(9000),
+    });
 
-  if (ghResp.status === 404) {
-    return {
-      ...basePayload,
-      error: 'Nenhuma atualização publicada ainda no GitHub Releases.',
-    };
-  }
-  if (ghResp.status === 403) {
-    return {
-      ...basePayload,
-      error: 'Limite de consultas do GitHub atingido. Tente novamente em alguns minutos.',
-    };
-  }
-  if (!ghResp.ok) {
-    return {
-      ...basePayload,
-      error: `Erro ao consultar atualizações (HTTP ${ghResp.status}).`,
-    };
+    if (ghResp.ok) {
+      const rel = (await ghResp.json()) as {
+        tag_name?: string;
+        html_url?: string;
+        published_at?: string;
+        body?: string;
+        assets?: Array<{ name?: string; size?: number; browser_download_url?: string }>;
+      };
+
+      const remoteVer = (rel.tag_name || APP_RELEASE.version).replace(/^v/i, '');
+      const apkAsset = (rel.assets ?? []).find((a) =>
+        (a.name || '').toLowerCase().endsWith('.apk'),
+      );
+      const fallbackApkUrl = `https://github.com/${repo}/releases/download/v${remoteVer}/Animix-v${remoteVer}.apk`;
+      const explicitRemoteCode = parseExplicitVersionCode(rel.body || '');
+      const remoteCode = resolveRemoteVersionCode(remoteVer, explicitRemoteCode);
+      const hasUpdate = isRemoteReleaseNewer(remoteVer, explicitRemoteCode);
+
+      return {
+        ...basePayload,
+        remoteVersion: remoteVer,
+        remoteVersionCode: remoteCode,
+        hasUpdate,
+        apkUrl: apkAsset?.browser_download_url ?? fallbackApkUrl,
+        apkFileName: apkAsset?.name ?? `Animix-v${remoteVer}.apk`,
+        apkSizeBytes: typeof apkAsset?.size === 'number' ? apkAsset.size : null,
+        releaseUrl: rel.html_url ?? `https://github.com/${repo}/releases`,
+        publishedAt: rel.published_at ?? APP_RELEASE.releaseDate,
+        notes: parseReleaseNotes(rel.body || '', APP_RELEASE.changelog),
+      };
+    }
+  } catch {
+    // Continua para o fallback de raw manifest caso a API pública falhe ou limite conexões
   }
 
-  const rel = (await ghResp.json()) as {
-    tag_name?: string;
-    html_url?: string;
-    published_at?: string;
-    body?: string;
-    assets?: Array<{ name?: string; size?: number; browser_download_url?: string }>;
-  };
+  // Fallback para raw manifest no GitHub (sem restrições de limite de taxa ou cabeçalhos especiais)
+  try {
+    const rawManifestUrl = `https://raw.githubusercontent.com/${repo}/main/public/version.json`;
+    const rawResp = await fetch(rawManifestUrl, {
+      cache: 'no-store',
+      signal: createTimeoutSignal(8000),
+    });
+    if (rawResp.ok) {
+      const staticJson = (await rawResp.json()) as {
+        version?: string;
+        versionCode?: number;
+        apkUrl?: string | null;
+        notes?: string[];
+        releaseDate?: string;
+      };
+      const remoteVer = (staticJson.version || APP_RELEASE.version).replace(/^v/i, '');
+      const explicitRemoteCode =
+        typeof staticJson.versionCode === 'number' && Number.isFinite(staticJson.versionCode)
+          ? staticJson.versionCode
+          : null;
+      const remoteCode = resolveRemoteVersionCode(remoteVer, explicitRemoteCode);
+      const hasUpdate = isRemoteReleaseNewer(remoteVer, explicitRemoteCode);
+      const fallbackApkUrl =
+        staticJson.apkUrl ||
+        `https://github.com/${repo}/releases/download/v${remoteVer}/Animix-v${remoteVer}.apk`;
 
-  const remoteVer = (rel.tag_name || APP_RELEASE.version).replace(/^v/i, '');
-  const apkAsset = (rel.assets ?? []).find((a) =>
-    (a.name || '').toLowerCase().endsWith('.apk'),
-  );
-  const explicitRemoteCode = parseExplicitVersionCode(rel.body || '');
-  const remoteCode = resolveRemoteVersionCode(remoteVer, explicitRemoteCode);
-  const hasUpdate = isRemoteReleaseNewer(remoteVer, explicitRemoteCode);
+      return {
+        ...basePayload,
+        remoteVersion: remoteVer,
+        remoteVersionCode: remoteCode,
+        hasUpdate,
+        apkUrl: fallbackApkUrl,
+        apkFileName: `Animix-v${remoteVer}.apk`,
+        apkSizeBytes: null,
+        releaseUrl: `https://github.com/${repo}/releases/latest`,
+        publishedAt: staticJson.releaseDate ?? APP_RELEASE.releaseDate,
+        notes:
+          Array.isArray(staticJson.notes) && staticJson.notes.length > 0
+            ? staticJson.notes
+            : APP_RELEASE.changelog,
+      };
+    }
+  } catch {
+    // ignora e cai no fallback local
+  }
 
   return {
     ...basePayload,
-    remoteVersion: remoteVer,
-    remoteVersionCode: remoteCode,
-    hasUpdate,
-    apkUrl: apkAsset?.browser_download_url ?? null,
-    apkFileName: apkAsset?.name ?? null,
-    apkSizeBytes: typeof apkAsset?.size === 'number' ? apkAsset.size : null,
-    releaseUrl: rel.html_url ?? `https://github.com/${repo}/releases`,
-    publishedAt: rel.published_at ?? APP_RELEASE.releaseDate,
-    notes: parseReleaseNotes(rel.body || '', APP_RELEASE.changelog),
+    error: 'Não foi possível contatar o servidor de atualizações no momento. Verifique sua conexão.',
   };
 }
 

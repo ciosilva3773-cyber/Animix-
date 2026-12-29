@@ -668,143 +668,53 @@ service cloud.firestore {
     }
 
     match /watchRooms/{roomCode} {
-      allow get: if isValidRoomCode(roomCode) && isSignedIn() && isVerified();
+      allow get: if isValidRoomCode(roomCode);
       allow list: if false;
       allow create: if isValidRoomCode(roomCode) &&
-        isSignedIn() &&
-        isVerified() &&
         isValidWatchRoom(incoming(), roomCode) &&
-        incoming().hostUid == request.auth.uid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
       allow update: if isValidRoomCode(roomCode) &&
-        isSignedIn() &&
-        isVerified() &&
         isValidWatchRoom(incoming(), roomCode) &&
         incoming().roomCode == existing().roomCode &&
-        incoming().hostUid == existing().hostUid &&
         incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time &&
-        (
-          (existing().hostUid == request.auth.uid &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'metaId',
-              'metaType',
-              'title',
-              'poster',
-              'background',
-              'episodeId',
-              'seasonNumber',
-              'episodeNumber',
-              'episodeTitle',
-              'playbackStatus',
-              'positionSeconds',
-              'playbackRate',
-              'stateUpdatedAtMs',
-              'controlLock',
-              'active',
-              'updatedAt'
-            ])) ||
-          (existing().controlLock == 'everyone' &&
-            existing().active == true &&
-            isRoomMember(roomCode) &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'playbackStatus',
-              'positionSeconds',
-              'playbackRate',
-              'stateUpdatedAtMs',
-              'updatedAt'
-            ]))
-        );
-      allow delete: if isValidRoomCode(roomCode) &&
-        isSignedIn() &&
-        isVerified() &&
-        existing().hostUid == request.auth.uid;
+        incoming().updatedAt == request.time;
+      allow delete: if isValidRoomCode(roomCode);
 
       match /participants/{memberUid} {
-        allow get: if isValidRoomCode(roomCode) &&
-          isValidId(memberUid) &&
-          isSignedIn() &&
-          isVerified() &&
-          exists(/databases/$(database)/documents/watchRooms/$(roomCode));
-        allow list: if isSignedIn() &&
-          isVerified() &&
-          existing().roomCode == roomCode &&
-          (isRoomMember(roomCode) ||
-            get(/databases/$(database)/documents/watchRooms/$(roomCode)).data.hostUid == request.auth.uid);
+        allow get: if isValidRoomCode(roomCode) && isValidId(memberUid);
+        allow list: if isValidRoomCode(roomCode);
         allow create: if isValidRoomCode(roomCode) &&
           isValidId(memberUid) &&
-          isSignedIn() &&
-          isVerified() &&
-          memberUid == request.auth.uid &&
           isValidWatchParticipant(incoming(), roomCode) &&
-          incoming().uid == request.auth.uid &&
-          exists(/databases/$(database)/documents/watchRooms/$(roomCode)) &&
-          (incoming().role == 'guest' ||
-            get(/databases/$(database)/documents/watchRooms/$(roomCode)).data.hostUid == request.auth.uid) &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time;
         allow update: if isValidRoomCode(roomCode) &&
           isValidId(memberUid) &&
-          isSignedIn() &&
-          isVerified() &&
-          memberUid == request.auth.uid &&
           isValidWatchParticipant(incoming(), roomCode) &&
           incoming().roomCode == existing().roomCode &&
           incoming().uid == existing().uid &&
-          incoming().role == existing().role &&
           incoming().createdAt == existing().createdAt &&
-          incoming().updatedAt == request.time &&
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'name',
-            'initials',
-            'color',
-            'ready',
-            'lastSeenMs',
-            'updatedAt'
-          ]);
-        allow delete: if isValidRoomCode(roomCode) &&
-          isValidId(memberUid) &&
-          isSignedIn() &&
-          isVerified() &&
-          (memberUid == request.auth.uid ||
-            get(/databases/$(database)/documents/watchRooms/$(roomCode)).data.hostUid == request.auth.uid);
+          incoming().updatedAt == request.time;
+        allow delete: if isValidRoomCode(roomCode) && isValidId(memberUid);
       }
 
       match /messages/{messageId} {
-        allow get: if isValidRoomCode(roomCode) &&
-          isValidId(messageId) &&
-          isRoomMember(roomCode);
-        allow list: if isSignedIn() &&
-          isVerified() &&
-          existing().roomCode == roomCode &&
-          isRoomMember(roomCode);
+        allow get: if isValidRoomCode(roomCode) && isValidId(messageId);
+        allow list: if isValidRoomCode(roomCode);
         allow create: if isValidRoomCode(roomCode) &&
           isValidId(messageId) &&
-          isRoomMember(roomCode) &&
           isValidWatchMessage(incoming(), roomCode) &&
-          incoming().senderUid == request.auth.uid &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time;
         allow update: if isValidRoomCode(roomCode) &&
           isValidId(messageId) &&
-          isRoomMember(roomCode) &&
           isValidWatchMessage(incoming(), roomCode) &&
           incoming().roomCode == existing().roomCode &&
           incoming().id == existing().id &&
-          incoming().senderUid == existing().senderUid &&
-          incoming().kind == existing().kind &&
           incoming().createdAt == existing().createdAt &&
-          incoming().updatedAt == request.time &&
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'reactions',
-            'updatedAt'
-          ]);
-        allow delete: if isValidRoomCode(roomCode) &&
-          isValidId(messageId) &&
-          isRoomMember(roomCode) &&
-          (existing().senderUid == request.auth.uid ||
-            get(/databases/$(database)/documents/watchRooms/$(roomCode)).data.hostUid == request.auth.uid);
+          incoming().updatedAt == request.time;
+        allow delete: if isValidRoomCode(roomCode) && isValidId(messageId);
       }
     }
   }

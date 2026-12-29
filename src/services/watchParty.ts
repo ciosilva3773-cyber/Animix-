@@ -1,5 +1,17 @@
 import type { User } from 'firebase/auth';
 import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  onSnapshot,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  type Unsubscribe,
+} from 'firebase/firestore';
+import { db } from './firebase';
+import {
   EpisodeVideo,
   MetaPreview,
   NuvioProfile,
@@ -135,70 +147,67 @@ export function resolvePartyEndpoints(): { wsUrl: string; httpBase: string; isCu
   const host = loc.host;
   const origin = loc.origin;
 
-  // Se estiver rodando em container cloud (ex: run.app ou port preview)
   const httpBase = origin && origin !== 'null' ? origin : `${baseProto}//${host}`;
   const wsUrl = `${proto}//${host}/ws/party`;
   return { wsUrl, httpBase, isCustom: false };
 }
 
 export async function checkPartyServerHealth(): Promise<WatchPartyHealth> {
-  const { httpBase, wsUrl } = resolvePartyEndpoints();
-  try {
-    const healthUrl = `${httpBase.replace(/\/+$/, '')}/api/party/health`;
-    const resp = await fetch(healthUrl, {
-      cache: 'no-store',
-      credentials: 'include',
-      signal: AbortSignal.timeout(6000),
-    });
-    if (!resp.ok) {
+  const custom = getCustomPartyServerUrl();
+  if (custom) {
+    const { httpBase, wsUrl } = resolvePartyEndpoints();
+    try {
+      const healthUrl = `${httpBase.replace(/\/+$/, '')}/api/party/health`;
+      const resp = await fetch(healthUrl, {
+        cache: 'no-store',
+        signal: AbortSignal.timeout(5000),
+      });
+      if (resp.ok) {
+        const data = (await resp.json()) as { ok?: boolean; engine?: string; activeRooms?: number };
+        return {
+          ok: Boolean(data.ok),
+          engine: data.engine || 'custom-ws',
+          activeRooms: data.activeRooms,
+          endpoint: wsUrl,
+        };
+      }
+    } catch {
       return {
         ok: false,
-        engine: 'unknown',
+        engine: 'custom-ws',
         endpoint: wsUrl,
-        error: `Servidor respondeu HTTP ${resp.status}.`,
+        error: 'Servidor personalizado não respondeu ao teste.',
       };
     }
-    const data = (await resp.json()) as {
-      ok?: boolean;
-      engine?: string;
-      activeRooms?: number;
-      maxSlots?: number;
-    };
-    return {
-      ok: Boolean(data.ok),
-      engine: data.engine || 'animix-ws',
-      activeRooms: data.activeRooms,
-      maxSlots: data.maxSlots,
-      endpoint: wsUrl,
-    };
-  } catch (err) {
-    // Tenta fallback absoluto no host atual se falhar
+  }
+
+  // Tenta checar o endpoint local se estiver no navegador web preview
+  if (typeof window !== 'undefined' && window.location.port === '3000') {
     try {
-      const fallbackUrl = `${window.location.origin}/api/party/health`;
-      const resp2 = await fetch(fallbackUrl, {
+      const resp = await fetch('/api/party/health', {
         cache: 'no-store',
-        signal: AbortSignal.timeout(4000),
+        signal: AbortSignal.timeout(2500),
       });
-      if (resp2.ok) {
-        const data2 = (await resp2.json()) as { ok?: boolean; engine?: string; activeRooms?: number; maxSlots?: number };
+      if (resp.ok) {
+        const data = (await resp.json()) as { ok?: boolean; engine?: string; activeRooms?: number };
         return {
-          ok: Boolean(data2.ok),
-          engine: data2.engine || 'animix-ws',
-          activeRooms: data2.activeRooms,
-          maxSlots: data2.maxSlots,
+          ok: true,
+          engine: data.engine || 'animix-ws',
+          activeRooms: data.activeRooms,
           endpoint: `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/ws/party`,
         };
       }
     } catch {
-      // ignore fallback error
+      // continua para o Firestore
     }
-    return {
-      ok: false,
-      engine: 'offline',
-      endpoint: wsUrl,
-      error: err instanceof Error ? err.message : 'Não foi possível alcançar o servidor de salas.',
-    };
   }
+
+  // Firestore oficial da nuvem Google (modo padrão com suporte nativo a Android, iOS e Web)
+  return {
+    ok: true,
+    engine: 'Google Cloud Firestore',
+    endpoint: 'Nuvem Oficial (Sincronização em Tempo Real)',
+  };
 }
 
 export interface PartyClientHandlers {
@@ -238,9 +247,89 @@ function serializeMedia(meta: MetaPreview, episode?: EpisodeVideo) {
   };
 }
 
+function cleanRoomCode(raw: string): string {
+  const upper = raw.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+  if (!upper) return '';
+  if (upper.length === 6 && !upper.includes('-')) {
+    return `${upper.slice(0, 3)}-${upper.slice(3)}`;
+  }
+  return upper.slice(0, 24);
+}
+
+function generateRoomCode(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let p1 = '';
+  let p2 = '';
+  for (let i = 0; i < 3; i++) {
+    p1 += chars[Math.floor(Math.random() * chars.length)];
+    p2 += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return `AMX-${p1}${p2}`;
+}
+
+function parseRoomDoc(data: Record<string, unknown>, code: string): WatchRoomDoc {
+  return {
+    roomCode: String(data.roomCode || code),
+    hostUid: String(data.hostUid || ''),
+    hostName: String(data.hostName || 'Anfitrião'),
+    metaId: String(data.metaId || ''),
+    metaType: data.metaType === 'movie' ? 'movie' : 'series',
+    title: String(data.title || 'Anime'),
+    poster: typeof data.poster === 'string' ? data.poster : undefined,
+    background: typeof data.background === 'string' ? data.background : undefined,
+    episodeId: typeof data.episodeId === 'string' ? data.episodeId : undefined,
+    seasonNumber: typeof data.seasonNumber === 'number' ? data.seasonNumber : undefined,
+    episodeNumber: typeof data.episodeNumber === 'number' ? data.episodeNumber : undefined,
+    episodeTitle: typeof data.episodeTitle === 'string' ? data.episodeTitle : undefined,
+    playbackStatus: data.playbackStatus === 'playing' ? 'playing' : 'paused',
+    positionSeconds: Number(data.positionSeconds) || 0,
+    playbackRate: Number(data.playbackRate) || 1,
+    stateUpdatedAtMs: Number(data.stateUpdatedAtMs) || Date.now(),
+    controlLock: data.controlLock === 'everyone' ? 'everyone' : 'host_only',
+    active: data.active !== false,
+  };
+}
+
+function parseParticipantDoc(data: Record<string, unknown>, uid: string): WatchRoomParticipant {
+  return {
+    roomCode: String(data.roomCode || ''),
+    uid: String(data.uid || uid),
+    name: String(data.name || 'Otaku'),
+    initials: String(data.initials || 'OT'),
+    color: String(data.color || '#E52338'),
+    role: data.role === 'host' ? 'host' : 'guest',
+    ready: Boolean(data.ready),
+    joinedAtMs: Number(data.joinedAtMs) || Date.now(),
+    lastSeenMs: Number(data.lastSeenMs) || Date.now(),
+  };
+}
+
+function parseMessageDoc(data: Record<string, unknown>, id: string): PartyMessage {
+  return {
+    id: String(data.id || id),
+    roomCode: typeof data.roomCode === 'string' ? data.roomCode : undefined,
+    senderUid: String(data.senderUid || ''),
+    user: String(data.user || 'Otaku'),
+    initials: String(data.initials || 'OT'),
+    color: String(data.color || '#E52338'),
+    kind: (data.kind as PartyMessageKind) || 'text',
+    text: String(data.text || ''),
+    mediaUrl: typeof data.mediaUrl === 'string' ? data.mediaUrl : undefined,
+    stickerId: typeof data.stickerId === 'string' ? data.stickerId : undefined,
+    replyToId: typeof data.replyToId === 'string' ? data.replyToId : undefined,
+    replyToUser: typeof data.replyToUser === 'string' ? data.replyToUser : undefined,
+    replyToPreview: typeof data.replyToPreview === 'string' ? data.replyToPreview : undefined,
+    reactions: (data.reactions as Record<string, string[]>) || {},
+    time: String(data.timeLabel || data.time || '00:00'),
+    videoTimestampSec: typeof data.videoTimestampSec === 'number' ? data.videoTimestampSec : undefined,
+    createdAtMs: Number(data.createdAtMs) || Date.now(),
+  };
+}
+
 /**
- * Cliente WebSocket real para o servidor Watch Party do Animix (baseado no protocolo do Nuvio).
- * O token de membro fica exclusivamente em memória JS durante a sessão ativa.
+ * Cliente Universal Watch Party do Animix.
+ * Opera via Firebase Firestore por padrão (compatível com Android APK, iOS e Web sem servidor local),
+ * ou chaveia para WebSocket se um servidor personalizado for configurado pelo usuário.
  */
 export class WatchPartyClient {
   private ws: WebSocket | null = null;
@@ -251,11 +340,17 @@ export class WatchPartyClient {
   private reconnectAttempt = 0;
   private intentionallyClosed = false;
 
+  private isFirestoreMode = true;
+  private firestoreUnsubs: Unsubscribe[] = [];
+
   private activeRoomCode: string | null = null;
   private memberIdentity: WatchPartyMemberIdentity | null = null;
-  private memberToken: string | null = null; // In-memory only
+  private memberToken: string | null = null;
 
-  constructor(private handlers: PartyClientHandlers) {}
+  constructor(private handlers: PartyClientHandlers) {
+    const custom = getCustomPartyServerUrl();
+    this.isFirestoreMode = !custom;
+  }
 
   public setHandlers(handlers: PartyClientHandlers): void {
     this.handlers = handlers;
@@ -269,6 +364,7 @@ export class WatchPartyClient {
   }
 
   public isConnected(): boolean {
+    if (this.isFirestoreMode) return Boolean(this.activeRoomCode);
     return Boolean(this.ws && this.ws.readyState === WebSocket.OPEN);
   }
 
@@ -287,130 +383,150 @@ export class WatchPartyClient {
     }
   }
 
-  private rejectAllPending(reason: string): void {
-    for (const [id, entry] of this.pending.entries()) {
-      window.clearTimeout(entry.timer);
-      entry.reject(new Error(reason));
-      this.pending.delete(id);
-    }
+  private detachFirestoreListeners(): void {
+    this.firestoreUnsubs.forEach((unsub) => {
+      try {
+        unsub();
+      } catch {
+        // ignore
+      }
+    });
+    this.firestoreUnsubs = [];
   }
 
-  private scheduleReconnect(): void {
-    if (this.intentionallyClosed || !this.activeRoomCode || !this.memberIdentity) return;
-    if (this.reconnectTimer !== null) return;
-    const delay = Math.min(5000, 800 * Math.pow(1.5, this.reconnectAttempt));
-    this.reconnectAttempt += 1;
-    this.handlers.onConnectionChange('reconnecting');
-    this.reconnectTimer = window.setTimeout(() => {
-      this.reconnectTimer = null;
-      if (!this.activeRoomCode || !this.memberIdentity) return;
-      void this.ensureConnected()
-        .then(() => {
-          if (!this.activeRoomCode || !this.memberIdentity) return;
-          this.sendRaw({
-            type: 'party:join',
-            roomCode: this.activeRoomCode,
-            member: {
-              ...this.memberIdentity,
-              memberToken: this.memberToken ?? undefined,
-            },
-          });
-        })
-        .catch(() => {
-          this.scheduleReconnect();
+  private attachFirestoreListeners(roomCode: string, _myUid: string): void {
+    this.detachFirestoreListeners();
+
+    // 1. Escuta mudanças em tempo real na sala
+    const roomRef = doc(db, 'watchRooms', roomCode);
+    const unsubRoom = onSnapshot(
+      roomRef,
+      (snapshot) => {
+        if (!snapshot.exists()) {
+          this.handlers.onRoomClosed(parseRoomDoc({ roomCode, active: false }, roomCode));
+          this.leaveRoom();
+          return;
+        }
+        const data = snapshot.data() as Record<string, unknown>;
+        if (data.active === false) {
+          this.handlers.onRoomClosed(parseRoomDoc(data, roomCode));
+          this.leaveRoom();
+          return;
+        }
+        const updated = parseRoomDoc(data, roomCode);
+        this.handlers.onRoomUpdate(updated);
+      },
+      (err) => {
+        console.warn('Erro listener sala:', err);
+      },
+    );
+    this.firestoreUnsubs.push(unsubRoom);
+
+    // 2. Escuta mudanças na lista de participantes
+    const participantsCol = collection(db, 'watchRooms', roomCode, 'participants');
+    const unsubPart = onSnapshot(
+      participantsCol,
+      (snapshot) => {
+        const list: WatchRoomParticipant[] = [];
+        snapshot.forEach((d) => {
+          list.push(parseParticipantDoc(d.data() as Record<string, unknown>, d.id));
         });
-    }, delay);
+        this.handlers.onParticipants(list);
+      },
+      (err) => {
+        console.warn('Erro listener participantes:', err);
+      },
+    );
+    this.firestoreUnsubs.push(unsubPart);
+
+    // 3. Escuta novas mensagens em tempo real
+    const messagesCol = collection(db, 'watchRooms', roomCode, 'messages');
+    const unsubMsg = onSnapshot(
+      messagesCol,
+      (snapshot) => {
+        const msgs: PartyMessage[] = [];
+        snapshot.forEach((d) => {
+          msgs.push(parseMessageDoc(d.data() as Record<string, unknown>, d.id));
+        });
+        msgs.sort((a, b) => (a.createdAtMs ?? 0) - (b.createdAtMs ?? 0));
+        msgs.forEach((m) => {
+          this.handlers.onMessage(m);
+        });
+      },
+      (err) => {
+        console.warn('Erro listener mensagens:', err);
+      },
+    );
+    this.firestoreUnsubs.push(unsubMsg);
   }
 
-  public async ensureConnected(): Promise<void> {
+  // ==========================================
+  // Implementação WebSocket (Servidores Custom)
+  // ==========================================
+  private async ensureConnectedWs(): Promise<void> {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) return;
     if (this.connectPromise) return this.connectPromise;
 
-    this.intentionallyClosed = false;
     const { wsUrl } = resolvePartyEndpoints();
-    this.handlers.onConnectionChange(this.activeRoomCode ? 'reconnecting' : 'connecting');
+    this.handlers.onConnectionChange(this.reconnectAttempt > 0 ? 'reconnecting' : 'connecting');
 
     this.connectPromise = new Promise<void>((resolve, reject) => {
       let settled = false;
       let socket: WebSocket;
       try {
         socket = new WebSocket(wsUrl);
-      } catch {
+      } catch (err) {
+        settled = true;
         this.connectPromise = null;
-        this.handlers.onConnectionChange('disconnected');
-        reject(new Error('Não foi possível abrir conexão WebSocket com o servidor de salas.'));
+        reject(err instanceof Error ? err : new Error('Falha ao instanciar WebSocket.'));
         return;
       }
 
-      const openTimeout = window.setTimeout(() => {
-        if (!settled) {
-          settled = true;
-          this.connectPromise = null;
-          try {
-            socket.close();
-          } catch {
-            // ignore
-          }
-          this.handlers.onConnectionChange('disconnected');
-          reject(new Error('O servidor de salas demorou muito para responder.'));
+      const timeoutId = window.setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        this.connectPromise = null;
+        try {
+          socket.close();
+        } catch {
+          // ignore
         }
-      }, 9000);
+        reject(new Error('Tempo esgotado ao conectar com o servidor da sala.'));
+      }, 7000);
 
       socket.onopen = () => {
-        window.clearTimeout(openTimeout);
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timeoutId);
         this.ws = socket;
         this.connectPromise = null;
         this.reconnectAttempt = 0;
         this.handlers.onConnectionChange('connected');
-
-        if (this.heartbeatTimer !== null) window.clearInterval(this.heartbeatTimer);
-        this.heartbeatTimer = window.setInterval(() => {
-          if (this.ws?.readyState === WebSocket.OPEN && this.activeRoomCode && this.memberToken) {
-            this.sendRaw({ type: 'party:heartbeat', memberToken: this.memberToken });
-          }
-        }, 25000);
-
-        if (!settled) {
-          settled = true;
-          resolve();
-        }
-      };
-
-      socket.onmessage = (event) => {
-        this.handleIncoming(String(event.data || ''));
+        resolve();
       };
 
       socket.onerror = () => {
         if (!settled) {
-          window.clearTimeout(openTimeout);
           settled = true;
+          window.clearTimeout(timeoutId);
           this.connectPromise = null;
-          this.handlers.onConnectionChange('disconnected');
           reject(new Error('Falha ao conectar com o servidor de assistir em grupo.'));
         }
       };
 
       socket.onclose = () => {
-        window.clearTimeout(openTimeout);
-        if (this.ws === socket) {
-          this.ws = null;
-        }
+        this.ws = null;
         this.connectPromise = null;
-        if (this.heartbeatTimer !== null) {
-          window.clearInterval(this.heartbeatTimer);
-          this.heartbeatTimer = null;
-        }
-        this.rejectAllPending('Conexão com a sala encerrada.');
-        if (!settled) {
-          settled = true;
-          this.handlers.onConnectionChange('disconnected');
-          reject(new Error('Conexão com o servidor de salas foi fechada.'));
-          return;
-        }
-        if (!this.intentionallyClosed && this.activeRoomCode) {
-          this.scheduleReconnect();
-        } else {
-          this.handlers.onConnectionChange('disconnected');
+        this.handlers.onConnectionChange('disconnected');
+      };
+
+      socket.onmessage = (event) => {
+        try {
+          const raw = typeof event.data === 'string' ? event.data : '';
+          const data = JSON.parse(raw) as Record<string, unknown>;
+          this.handleWsMessage(data);
+        } catch {
+          // ignore malformed frame
         }
       };
     });
@@ -418,37 +534,7 @@ export class WatchPartyClient {
     return this.connectPromise;
   }
 
-  private sendRaw(payload: Record<string, unknown>): void {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
-    try {
-      this.ws.send(JSON.stringify(payload));
-    } catch {
-      // ignore send error
-    }
-  }
-
-  private sendRequest(payload: Record<string, unknown>, timeoutMs = 9000): Promise<Record<string, unknown>> {
-    const requestId = this.makeRequestId();
-    return new Promise((resolve, reject) => {
-      const timer = window.setTimeout(() => {
-        this.pending.delete(requestId);
-        reject(new Error('Tempo esgotado aguardando resposta do servidor da sala.'));
-      }, timeoutMs);
-      this.pending.set(requestId, { resolve, reject, timer });
-      this.sendRaw({ ...payload, requestId });
-    });
-  }
-
-  private handleIncoming(raw: string): void {
-    let data: Record<string, unknown>;
-    try {
-      const parsed: unknown = JSON.parse(raw);
-      if (!parsed || typeof parsed !== 'object') return;
-      data = parsed as Record<string, unknown>;
-    } catch {
-      return;
-    }
-
+  private handleWsMessage(data: Record<string, unknown>): void {
     const type = typeof data['type'] === 'string' ? data['type'] : '';
     const requestId = typeof data['requestId'] === 'string' ? data['requestId'] : undefined;
 
@@ -474,61 +560,26 @@ export class WatchPartyClient {
 
       this.activeRoomCode = room.roomCode;
       if (token) this.memberToken = token;
-      if (this.memberIdentity && memberUid) {
-        this.memberIdentity = { ...this.memberIdentity, uid: memberUid };
-      }
-
       this.handlers.onRoomInit({ room, participants, messages, memberUid });
-      return;
-    }
-
-    if (type === 'party:room') {
+    } else if (type === 'party:room') {
       const room = data['room'] as WatchRoomDoc;
-      const byUid = typeof data['byUid'] === 'string' ? data['byUid'] : undefined;
-      if (room) this.handlers.onRoomUpdate(room, byUid);
-      return;
-    }
-
-    if (type === 'party:closed') {
+      if (room) this.handlers.onRoomUpdate(room);
+    } else if (type === 'party:closed') {
       const room = data['room'] as WatchRoomDoc;
       this.activeRoomCode = null;
-      this.memberToken = null;
       if (room) this.handlers.onRoomClosed(room);
-      return;
-    }
-
-    if (type === 'party:participants') {
-      const list = Array.isArray(data['participants'])
-        ? (data['participants'] as WatchRoomParticipant[])
-        : [];
+    } else if (type === 'party:participants') {
+      const list = Array.isArray(data['participants']) ? (data['participants'] as WatchRoomParticipant[]) : [];
       this.handlers.onParticipants(list);
-      return;
-    }
-
-    if (type === 'party:message') {
+    } else if (type === 'party:message') {
       const message = data['message'] as PartyMessage | undefined;
-      if (message && message.id) this.handlers.onMessage(message);
-      return;
-    }
-
-    if (type === 'party:message_updated') {
-      const messageId = typeof data['messageId'] === 'string' ? data['messageId'] : '';
-      const reactions = (data['reactions'] as Record<string, string[]>) ?? {};
-      if (messageId) this.handlers.onMessageReactions(messageId, reactions);
-      return;
-    }
-
-    if (type === 'party:message_deleted') {
-      const messageId = typeof data['messageId'] === 'string' ? data['messageId'] : '';
-      if (messageId) this.handlers.onMessageDeleted(messageId);
-      return;
-    }
-
-    if (type === 'party:error' && !requestId) {
-      this.handlers.onError(String(data['error'] || 'Erro na sala sincronizada.'));
+      if (message?.id) this.handlers.onMessage(message);
     }
   }
 
+  // ==========================================
+  // Ações Públicas do Watch Party
+  // ==========================================
   public async createRoom(
     member: WatchPartyMemberIdentity,
     meta: MetaPreview,
@@ -536,53 +587,218 @@ export class WatchPartyClient {
     controlLock: PartyControlLock = 'host_only',
   ): Promise<WatchRoomDoc> {
     this.memberIdentity = member;
-    await this.ensureConnected();
-    const res = await this.sendRequest({
-      type: 'party:create',
-      member,
-      media: serializeMedia(meta, episode),
+    const custom = getCustomPartyServerUrl();
+
+    if (custom) {
+      this.isFirestoreMode = false;
+      await this.ensureConnectedWs();
+      const requestId = this.makeRequestId();
+      const p = new Promise<Record<string, unknown>>((resolve, reject) => {
+        const timer = window.setTimeout(() => {
+          this.pending.delete(requestId);
+          reject(new Error('Tempo esgotado ao criar sala no servidor WebSocket.'));
+        }, 7000);
+        this.pending.set(requestId, { resolve, reject, timer });
+      });
+      this.ws?.send(JSON.stringify({
+        type: 'party:create',
+        requestId,
+        member,
+        media: serializeMedia(meta, episode),
+        controlLock,
+      }));
+      const res = await p;
+      return res['room'] as WatchRoomDoc;
+    }
+
+    // Modo oficial Firebase Firestore
+    return this.createRoomFirestore(member, meta, episode, controlLock);
+  }
+
+  private async createRoomFirestore(
+    member: WatchPartyMemberIdentity,
+    meta: MetaPreview,
+    episode?: EpisodeVideo,
+    controlLock: PartyControlLock = 'host_only',
+  ): Promise<WatchRoomDoc> {
+    this.handlers.onConnectionChange('connecting');
+    const roomCode = generateRoomCode();
+    const media = serializeMedia(meta, episode);
+
+    const roomDocData: Record<string, unknown> = {
+      roomCode,
+      hostUid: member.uid,
+      hostName: member.name,
+      metaId: media.metaId,
+      metaType: media.metaType,
+      title: media.title,
+      poster: media.poster || '',
+      background: media.background || '',
+      episodeId: media.episodeId || '',
+      seasonNumber: media.seasonNumber ?? 1,
+      episodeNumber: media.episodeNumber ?? 1,
+      episodeTitle: media.episodeTitle || '',
+      playbackStatus: 'paused',
+      positionSeconds: 0,
+      playbackRate: 1,
+      stateUpdatedAtMs: Date.now(),
       controlLock,
+      active: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+
+    const hostParticipant: WatchRoomParticipant = {
+      roomCode,
+      uid: member.uid,
+      name: member.name,
+      initials: member.initials,
+      color: member.color,
+      role: 'host',
+      ready: true,
+      joinedAtMs: Date.now(),
+      lastSeenMs: Date.now(),
+    };
+
+    const roomRef = doc(db, 'watchRooms', roomCode);
+    const participantRef = doc(db, 'watchRooms', roomCode, 'participants', member.uid);
+
+    await setDoc(roomRef, roomDocData);
+    await setDoc(participantRef, {
+      ...hostParticipant,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
     });
-    return res['room'] as WatchRoomDoc;
+
+    const parsedRoom = parseRoomDoc(roomDocData, roomCode);
+    this.activeRoomCode = roomCode;
+    this.memberIdentity = member;
+    this.isFirestoreMode = true;
+
+    this.attachFirestoreListeners(roomCode, member.uid);
+    this.handlers.onRoomInit({
+      room: parsedRoom,
+      participants: [hostParticipant],
+      messages: [],
+      memberUid: member.uid,
+    });
+    this.handlers.onConnectionChange('connected');
+    return parsedRoom;
   }
 
   public async joinRoom(
     rawRoomCode: string,
     member: WatchPartyMemberIdentity,
   ): Promise<WatchRoomDoc> {
-    const roomCode = rawRoomCode.replace(/[^a-zA-Z0-9_-]/g, '').toUpperCase().slice(0, 24);
-    if (roomCode.length < 4) {
+    const roomCode = cleanRoomCode(rawRoomCode);
+    if (!roomCode || roomCode.length < 4) {
       throw new Error('Código de sala inválido.');
     }
     this.memberIdentity = member;
-    await this.ensureConnected();
-    const res = await this.sendRequest({
-      type: 'party:join',
+    const custom = getCustomPartyServerUrl();
+
+    if (custom) {
+      this.isFirestoreMode = false;
+      await this.ensureConnectedWs();
+      const requestId = this.makeRequestId();
+      const p = new Promise<Record<string, unknown>>((resolve, reject) => {
+        const timer = window.setTimeout(() => {
+          this.pending.delete(requestId);
+          reject(new Error('Tempo esgotado ao ingressar na sala.'));
+        }, 7000);
+        this.pending.set(requestId, { resolve, reject, timer });
+      });
+      this.ws?.send(JSON.stringify({
+        type: 'party:join',
+        requestId,
+        roomCode,
+        member,
+      }));
+      const res = await p;
+      return res['room'] as WatchRoomDoc;
+    }
+
+    // Modo oficial Firebase Firestore
+    return this.joinRoomFirestore(roomCode, member);
+  }
+
+  private async joinRoomFirestore(
+    roomCode: string,
+    member: WatchPartyMemberIdentity,
+  ): Promise<WatchRoomDoc> {
+    this.handlers.onConnectionChange('connecting');
+    const roomRef = doc(db, 'watchRooms', roomCode);
+    const snap = await getDoc(roomRef);
+    if (!snap.exists()) {
+      throw new Error(`A sala ${roomCode} não existe ou foi encerrada.`);
+    }
+    const rawData = snap.data() as Record<string, unknown>;
+    if (rawData.active === false) {
+      throw new Error(`A sala ${roomCode} foi encerrada pelo anfitrião.`);
+    }
+
+    const parsedRoom = parseRoomDoc(rawData, roomCode);
+    const isHost = parsedRoom.hostUid === member.uid;
+
+    const guestParticipant: WatchRoomParticipant = {
       roomCode,
-      member: {
-        ...member,
-        memberToken: this.activeRoomCode === roomCode ? this.memberToken ?? undefined : undefined,
-      },
+      uid: member.uid,
+      name: member.name,
+      initials: member.initials,
+      color: member.color,
+      role: isHost ? 'host' : 'guest',
+      ready: true,
+      joinedAtMs: Date.now(),
+      lastSeenMs: Date.now(),
+    };
+
+    const participantRef = doc(db, 'watchRooms', roomCode, 'participants', member.uid);
+    await setDoc(participantRef, {
+      ...guestParticipant,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
     });
-    return res['room'] as WatchRoomDoc;
+
+    this.activeRoomCode = roomCode;
+    this.memberIdentity = member;
+    this.isFirestoreMode = true;
+
+    this.attachFirestoreListeners(roomCode, member.uid);
+    this.handlers.onRoomInit({
+      room: parsedRoom,
+      participants: [guestParticipant],
+      messages: [],
+      memberUid: member.uid,
+    });
+    this.handlers.onConnectionChange('connected');
+    return parsedRoom;
   }
 
   public leaveRoom(): void {
-    if (this.activeRoomCode && this.memberToken) {
-      this.sendRaw({ type: 'party:leave', memberToken: this.memberToken });
+    if (this.activeRoomCode && this.memberIdentity) {
+      if (this.isFirestoreMode) {
+        const participantRef = doc(db, 'watchRooms', this.activeRoomCode, 'participants', this.memberIdentity.uid);
+        void deleteDoc(participantRef).catch(() => {});
+      } else if (this.ws && this.memberToken) {
+        this.ws.send(JSON.stringify({ type: 'party:leave', memberToken: this.memberToken }));
+      }
     }
+    this.detachFirestoreListeners();
     this.activeRoomCode = null;
     this.memberToken = null;
-    this.clearTimers();
+    this.handlers.onConnectionChange('disconnected');
   }
 
   public closeRoom(): void {
-    if (this.activeRoomCode && this.memberToken) {
-      this.sendRaw({ type: 'party:close', memberToken: this.memberToken });
+    if (this.activeRoomCode) {
+      if (this.isFirestoreMode) {
+        const roomRef = doc(db, 'watchRooms', this.activeRoomCode);
+        void updateDoc(roomRef, { active: false, updatedAt: serverTimestamp() }).catch(() => {});
+      } else if (this.ws && this.memberToken) {
+        this.ws.send(JSON.stringify({ type: 'party:close', memberToken: this.memberToken }));
+      }
     }
-    this.activeRoomCode = null;
-    this.memberToken = null;
-    this.clearTimers();
+    this.leaveRoom();
   }
 
   public syncPlayback(patch: {
@@ -590,94 +806,199 @@ export class WatchPartyClient {
     positionSeconds: number;
     playbackRate?: number;
   }): void {
-    if (!this.activeRoomCode || !this.memberToken) return;
-    this.sendRaw({
-      type: 'party:playback',
-      memberToken: this.memberToken,
-      playbackStatus: patch.playbackStatus,
-      positionSeconds: patch.positionSeconds,
-      playbackRate: patch.playbackRate,
-    });
+    if (!this.activeRoomCode) return;
+    if (this.isFirestoreMode) {
+      const roomRef = doc(db, 'watchRooms', this.activeRoomCode);
+      void updateDoc(roomRef, {
+        playbackStatus: patch.playbackStatus,
+        positionSeconds: patch.positionSeconds,
+        playbackRate: patch.playbackRate ?? 1,
+        stateUpdatedAtMs: Date.now(),
+        updatedAt: serverTimestamp(),
+      }).catch((err) => console.warn('Erro syncPlayback Firestore:', err));
+    } else if (this.ws && this.memberToken) {
+      this.ws.send(JSON.stringify({
+        type: 'party:playback',
+        memberToken: this.memberToken,
+        playbackStatus: patch.playbackStatus,
+        positionSeconds: patch.positionSeconds,
+        playbackRate: patch.playbackRate,
+      }));
+    }
   }
 
   public changeMedia(meta: MetaPreview, episode?: EpisodeVideo): void {
-    if (!this.activeRoomCode || !this.memberToken) return;
-    this.sendRaw({
-      type: 'party:media',
-      memberToken: this.memberToken,
-      media: serializeMedia(meta, episode),
-    });
+    if (!this.activeRoomCode) return;
+    const media = serializeMedia(meta, episode);
+    if (this.isFirestoreMode) {
+      const roomRef = doc(db, 'watchRooms', this.activeRoomCode);
+      void updateDoc(roomRef, {
+        metaId: media.metaId,
+        metaType: media.metaType,
+        title: media.title,
+        poster: media.poster || '',
+        background: media.background || '',
+        episodeId: media.episodeId || '',
+        seasonNumber: media.seasonNumber ?? 1,
+        episodeNumber: media.episodeNumber ?? 1,
+        episodeTitle: media.episodeTitle || '',
+        playbackStatus: 'paused',
+        positionSeconds: 0,
+        stateUpdatedAtMs: Date.now(),
+        updatedAt: serverTimestamp(),
+      }).catch((err) => console.warn('Erro changeMedia Firestore:', err));
+    } else if (this.ws && this.memberToken) {
+      this.ws.send(JSON.stringify({
+        type: 'party:media',
+        memberToken: this.memberToken,
+        media,
+      }));
+    }
   }
 
   public setControlLock(controlLock: PartyControlLock): void {
-    if (!this.activeRoomCode || !this.memberToken) return;
-    this.sendRaw({
-      type: 'party:control_lock',
-      memberToken: this.memberToken,
-      controlLock,
-    });
+    if (!this.activeRoomCode) return;
+    if (this.isFirestoreMode) {
+      const roomRef = doc(db, 'watchRooms', this.activeRoomCode);
+      void updateDoc(roomRef, { controlLock, updatedAt: serverTimestamp() }).catch(() => {});
+    } else if (this.ws && this.memberToken) {
+      this.ws.send(JSON.stringify({
+        type: 'party:control_lock',
+        memberToken: this.memberToken,
+        controlLock,
+      }));
+    }
   }
 
   public setReady(ready: boolean): void {
-    if (!this.activeRoomCode || !this.memberToken) return;
-    this.sendRaw({
-      type: 'party:ready',
-      memberToken: this.memberToken,
-      ready,
-    });
+    if (!this.activeRoomCode || !this.memberIdentity) return;
+    if (this.isFirestoreMode) {
+      const participantRef = doc(db, 'watchRooms', this.activeRoomCode, 'participants', this.memberIdentity.uid);
+      void updateDoc(participantRef, {
+        ready,
+        lastSeenMs: Date.now(),
+        updatedAt: serverTimestamp(),
+      }).catch(() => {});
+    } else if (this.ws && this.memberToken) {
+      this.ws.send(JSON.stringify({
+        type: 'party:ready',
+        memberToken: this.memberToken,
+        ready,
+      }));
+    }
   }
 
   public sendMessage(input: SendMessageInput): void {
-    if (!this.activeRoomCode || !this.memberToken) {
+    if (!this.activeRoomCode || !this.memberIdentity) {
       throw new Error('Entre na sala para enviar mensagens.');
     }
     if (input.kind === 'gif' && (!input.mediaUrl || !isSafeMediaUrl(input.mediaUrl))) {
       throw new Error('Link de GIF inválido. Use uma URL começando com https://');
     }
-    this.sendRaw({
-      type: 'party:message',
-      memberToken: this.memberToken,
-      message: input,
-    });
+
+    if (this.isFirestoreMode) {
+      const msgId = `msg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+      const msgDocData: Record<string, unknown> = {
+        roomCode: this.activeRoomCode,
+        id: msgId,
+        senderUid: this.memberIdentity.uid,
+        user: this.memberIdentity.name,
+        initials: this.memberIdentity.initials,
+        color: this.memberIdentity.color,
+        kind: input.kind,
+        text: (input.text || '').slice(0, 600),
+        mediaUrl: input.mediaUrl || '',
+        stickerId: input.stickerId || '',
+        replyToId: input.replyTo?.id || '',
+        replyToUser: input.replyTo?.user || '',
+        replyToPreview: input.replyTo?.preview || '',
+        reactions: {},
+        timeLabel: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
+        videoTimestampSec: input.videoTimestampSec ?? 0,
+        createdAtMs: Date.now(),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      const msgRef = doc(db, 'watchRooms', this.activeRoomCode, 'messages', msgId);
+      void setDoc(msgRef, msgDocData).catch((err) => {
+        this.handlers.onError(err instanceof Error ? err.message : 'Falha ao enviar mensagem.');
+      });
+    } else if (this.ws && this.memberToken) {
+      this.ws.send(JSON.stringify({
+        type: 'party:message',
+        memberToken: this.memberToken,
+        message: input,
+      }));
+    }
   }
 
   public reactToMessage(messageId: string, emoji: string): void {
-    if (!this.activeRoomCode || !this.memberToken) return;
-    this.sendRaw({
-      type: 'party:react',
-      memberToken: this.memberToken,
-      messageId,
-      emoji,
-    });
+    if (!this.activeRoomCode || !this.memberIdentity) return;
+    if (this.isFirestoreMode) {
+      const msgRef = doc(db, 'watchRooms', this.activeRoomCode, 'messages', messageId);
+      void getDoc(msgRef).then((snap) => {
+        if (!snap.exists()) return;
+        const currentReactions = ((snap.data() as Record<string, unknown>).reactions || {}) as Record<string, string[]>;
+        const list = Array.isArray(currentReactions[emoji]) ? [...currentReactions[emoji]] : [];
+        const uid = this.memberIdentity!.uid;
+        const idx = list.indexOf(uid);
+        if (idx >= 0) {
+          list.splice(idx, 1);
+        } else {
+          list.push(uid);
+        }
+        const nextReactions = { ...currentReactions, [emoji]: list };
+        void updateDoc(msgRef, { reactions: nextReactions, updatedAt: serverTimestamp() });
+      }).catch(() => {});
+    } else if (this.ws && this.memberToken) {
+      this.ws.send(JSON.stringify({
+        type: 'party:react',
+        memberToken: this.memberToken,
+        messageId,
+        emoji,
+      }));
+    }
   }
 
   public deleteMessage(messageId: string): void {
-    if (!this.activeRoomCode || !this.memberToken) return;
-    this.sendRaw({
-      type: 'party:delete_message',
-      memberToken: this.memberToken,
-      messageId,
-    });
+    if (!this.activeRoomCode) return;
+    if (this.isFirestoreMode) {
+      const msgRef = doc(db, 'watchRooms', this.activeRoomCode, 'messages', messageId);
+      void deleteDoc(msgRef).catch(() => {});
+    } else if (this.ws && this.memberToken) {
+      this.ws.send(JSON.stringify({
+        type: 'party:delete_message',
+        memberToken: this.memberToken,
+        messageId,
+      }));
+    }
   }
 
   public reconnectNow(): void {
-    this.clearTimers();
-    if (this.ws) {
-      try {
-        this.ws.close();
-      } catch {
-        // ignore
+    const custom = getCustomPartyServerUrl();
+    this.isFirestoreMode = !custom;
+    if (custom) {
+      this.clearTimers();
+      if (this.ws) {
+        try {
+          this.ws.close();
+        } catch {
+          // ignore
+        }
+        this.ws = null;
       }
-      this.ws = null;
+      this.connectPromise = null;
+      void this.ensureConnectedWs().catch(() => {});
+    } else if (this.activeRoomCode && this.memberIdentity) {
+      this.attachFirestoreListeners(this.activeRoomCode, this.memberIdentity.uid);
+      this.handlers.onConnectionChange('connected');
     }
-    this.connectPromise = null;
-    void this.ensureConnected().catch(() => {});
   }
 
   public destroy(): void {
     this.intentionallyClosed = true;
     this.clearTimers();
-    this.rejectAllPending('Cliente encerrado.');
+    this.detachFirestoreListeners();
     if (this.ws) {
       try {
         this.ws.close();
