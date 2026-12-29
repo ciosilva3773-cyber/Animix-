@@ -456,6 +456,11 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[var(--nuvio-bg)] text-[var(--nuvio-text)]">
+      {/* Proteção sutil para a barra de status ao rolar no Android */}
+      <div
+        className="fixed top-0 inset-x-0 h-[calc(var(--safe-top)+0.75rem)] bg-gradient-to-b from-[#090909] via-[#090909]/85 to-transparent pointer-events-none z-[52]"
+        aria-hidden="true"
+      />
       <TopProgressBar active={store.xperienceLoading || resolvingMeta} />
 
       <FloatingNav
@@ -772,9 +777,11 @@ export default function App() {
         applyingWebUpdate={updater.applyingWebUpdate}
         remoteInfo={updater.remoteInfo}
         dismissed={updater.dismissedBanner}
+        installState={updater.installState}
         onApplyWebUpdate={() => {
           void updater.applyWebUpdate();
         }}
+        onInstallApk={updater.installApkUpdate}
         onOpenUpdatesPanel={() => {
           setSelectedMeta(null);
           setSelectedPersonId(null);

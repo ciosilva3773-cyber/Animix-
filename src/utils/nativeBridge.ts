@@ -118,16 +118,27 @@ export function exitPlayerLandscape(): void {
   }
 }
 
-export function installApkNative(url: string): void {
-  if (typeof window === 'undefined' || !url) return;
+export interface NativeUpdateStatus {
+  status: 'idle' | 'downloading' | 'ready' | 'permission_required' | 'error';
+  progress: number;
+  message: string;
+}
+
+export function installApkNative(url: string): boolean {
+  if (typeof window === 'undefined' || !url) return false;
   if (window.AnimixNative?.downloadAndInstallApk) {
     try {
       window.AnimixNative.downloadAndInstallApk(url);
-      return;
+      return true;
     } catch {
-      // fallback
+      // fallback para navegador
     }
   }
-  window.open(url, '_blank');
+  const link = document.createElement('a');
+  link.href = url;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  link.click();
+  return false;
 }
 

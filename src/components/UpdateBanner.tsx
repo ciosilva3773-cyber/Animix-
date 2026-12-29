@@ -1,13 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import { Download, RefreshCw, Sparkles, WifiOff, X } from 'lucide-react';
 import { VersionCheckResponse } from '../data/appVersion';
+import type { NativeUpdateStatus } from '../utils/nativeBridge';
 
 interface UpdateBannerProps {
   webUpdateReady: boolean;
   applyingWebUpdate: boolean;
   remoteInfo: VersionCheckResponse | null;
   dismissed: boolean;
+  installState?: NativeUpdateStatus;
   onApplyWebUpdate: () => void;
+  onInstallApk?: (url: string) => void;
   onOpenUpdatesPanel: () => void;
   onDismiss: () => void;
 }
@@ -17,12 +20,16 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({
   applyingWebUpdate,
   remoteInfo,
   dismissed,
+  installState,
   onApplyWebUpdate,
+  onInstallApk,
   onOpenUpdatesPanel,
   onDismiss,
 }) => {
   const hasApkUpdate = Boolean(remoteInfo?.hasUpdate);
   if (dismissed || (!webUpdateReady && !hasApkUpdate)) return null;
+
+  const isDownloading = installState?.status === 'downloading';
 
   return (
     <div className="fixed bottom-[calc(5.25rem+var(--safe-bottom))] md:bottom-6 right-4 left-4 sm:left-auto sm:max-w-sm z-[65] animate-nuvio-sheet">
@@ -31,7 +38,11 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({
           className="w-9 h-9 rounded-xl flex items-center justify-center text-white shrink-0"
           style={{ backgroundColor: 'var(--nuvio-accent)' }}
         >
-          {webUpdateReady ? <RefreshCw className="w-4 h-4" /> : <Download className="w-4 h-4" />}
+          {webUpdateReady ? (
+            <RefreshCw className="w-4 h-4" />
+          ) : (
+            <Download className={`w-4 h-4 ${isDownloading ? 'animate-bounce' : ''}`} />
+          )}
         </div>
 
         <div className="min-w-0 flex-1">
@@ -44,10 +55,26 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({
           <p className="text-[11.5px] text-[#A3A3A8] mt-0.5 leading-snug">
             {webUpdateReady
               ? 'Recarregue para aplicar os recursos e correções mais recentes.'
-              : remoteInfo?.apkUrl
-                ? 'Nova versão do APK Android pronta para baixar.'
-                : 'Confira as novidades na central de atualizações.'}
+              : isDownloading
+                ? installState?.message || 'Baixando atualização...'
+                : installState?.status === 'error'
+                  ? installState.message
+                  : remoteInfo?.apkUrl
+                    ? 'Nova versão do APK Android pronta para atualizar no app.'
+                    : 'Confira as novidades na central de atualizações.'}
           </p>
+
+          {isDownloading && (
+            <div className="mt-2 h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+              <div
+                className="h-full rounded-full transition-all duration-200"
+                style={{
+                  backgroundColor: 'var(--nuvio-accent)',
+                  width: `${installState && installState.progress >= 0 ? Math.max(8, installState.progress) : 45}%`,
+                }}
+              />
+            </div>
+          )}
 
           <div className="flex items-center gap-2 mt-2.5">
             {webUpdateReady ? (
@@ -61,16 +88,20 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({
                 {applyingWebUpdate ? 'Atualizando...' : 'Atualizar agora'}
               </button>
             ) : remoteInfo?.apkUrl ? (
-              <a
-                href={remoteInfo.apkUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="h-7 px-3 rounded-lg text-[11.5px] font-semibold text-white inline-flex items-center gap-1"
+              <button
+                type="button"
+                disabled={isDownloading}
+                onClick={() => onInstallApk?.(remoteInfo.apkUrl!)}
+                className="h-7 px-3 rounded-lg text-[11.5px] font-semibold text-white inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
                 style={{ backgroundColor: 'var(--nuvio-accent)' }}
               >
                 <Download className="w-3 h-3" />
-                Baixar APK
-              </a>
+                {isDownloading
+                  ? installState && installState.progress >= 0
+                    ? `${installState.progress}%`
+                    : 'Baixando...'
+                  : 'Atualizar no app'}
+              </button>
             ) : null}
             <button
               type="button"

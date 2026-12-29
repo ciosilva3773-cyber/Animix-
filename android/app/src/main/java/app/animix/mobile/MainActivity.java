@@ -5,8 +5,10 @@ import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.graphics.Color;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Message;
+import android.provider.Settings;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
@@ -31,7 +33,13 @@ import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebChromeClient;
 import com.getcapacitor.WebViewListener;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.Locale;
+import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
 
@@ -44,6 +52,10 @@ public class MainActivity extends BridgeActivity {
 
     private Dialog authPopupDialog = null;
     private WebView authPopupWebView = null;
+
+    private volatile File pendingApkFile = null;
+    private volatile boolean apkDownloadInProgress = false;
+    private volatile boolean waitingForInstallPermission = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -63,6 +75,19 @@ public class MainActivity extends BridgeActivity {
                     }
                 }
             );
+        }
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        if (waitingForInstallPermission && pendingApkFile != null && pendingApkFile.exists()) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || getPackageManager().canRequestPackageInstalls()) {
+                waitingForInstallPermission = false;
+                File fileToInstall = pendingApkFile;
+                pendingApkFile = null;
+                launchApkInstaller(fileToInstall);
+            }
         }
     }
 
@@ -464,46 +489,175 @@ public class MainActivity extends BridgeActivity {
         }
         @JavascriptInterface
         public void downloadAndInstallApk(final String fileUrl) {
-            if (fileUrl == null || fileUrl.isEmpty()) return;
+            if (fileUrl == null || (!fileUrl.startsWith("https://") && !fileUrl.startsWith("http://"))) {
+                emitUpdateStatus("error", 0, "Link de download do APK inválido.");
+                return;
+            }
+            if (apkDownloadInProgress) {
+                return;
+            }
+            apkDownloadInProgress = true;
+            emitUpdateStatus("downloading", 0, "Conectando ao GitHub Releases...");
+
             new Thread(() -> {
+                HttpURLConnection conn = null;
                 try {
-                    java.net.URL url = new java.net.URL(fileUrl);
-                    java.net.HttpURLConnection conn = (java.net.HttpURLConnection) url.openConnection();
-                    conn.setInstanceFollowRedirects(true);
-                    conn.connect();
-                    if (conn.getResponseCode() != 200) {
-                        return;
+                    String currentUrl = fileUrl;
+                    int redirects = 0;
+                    int code = -1;
+
+                    while (redirects < 6) {
+                        URL url = new URL(currentUrl);
+                        conn = (HttpURLConnection) url.openConnection();
+                        conn.setInstanceFollowRedirects(false);
+                        conn.setConnectTimeout(20000);
+                        conn.setReadTimeout(60000);
+                        conn.setRequestProperty("User-Agent", "Animix-Updater/1.0");
+                        conn.setRequestProperty("Accept", "application/octet-stream,*/*");
+                        conn.connect();
+                        code = conn.getResponseCode();
+
+                        if (
+                            code == HttpURLConnection.HTTP_MOVED_PERM ||
+                            code == HttpURLConnection.HTTP_MOVED_TEMP ||
+                            code == HttpURLConnection.HTTP_SEE_OTHER ||
+                            code == 307 ||
+                            code == 308
+                        ) {
+                            String location = conn.getHeaderField("Location");
+                            conn.disconnect();
+                            conn = null;
+                            if (location == null || location.isEmpty()) {
+                                throw new Exception("Redirecionamento inválido do servidor.");
+                            }
+                            URL nextUrl = new URL(url, location);
+                            currentUrl = nextUrl.toString();
+                            redirects++;
+                            continue;
+                        }
+                        break;
                     }
-                    java.io.File file = new java.io.File(getExternalCacheDir(), "Animix-Update.apk");
-                    try (java.io.InputStream in = conn.getInputStream();
-                         java.io.FileOutputStream out = new java.io.FileOutputStream(file)) {
-                        byte[] buffer = new byte[8192];
+
+                    if (code != HttpURLConnection.HTTP_OK || conn == null) {
+                        throw new Exception("Servidor retornou HTTP " + code + " ao baixar o APK.");
+                    }
+
+                    long totalBytes = conn.getContentLengthLong();
+                    File baseDir = getExternalCacheDir();
+                    if (baseDir == null) {
+                        baseDir = getCacheDir();
+                    }
+                    File file = new File(baseDir, "Animix-Update.apk");
+                    if (file.exists()) {
+                        //noinspection ResultOfMethodCallIgnored
+                        file.delete();
+                    }
+
+                    try (InputStream in = conn.getInputStream();
+                         FileOutputStream out = new FileOutputStream(file)) {
+                        byte[] buffer = new byte[16384];
+                        long downloaded = 0;
+                        int lastPercent = -1;
+                        long lastEmitMs = 0;
                         int read;
                         while ((read = in.read(buffer)) != -1) {
                             out.write(buffer, 0, read);
+                            downloaded += read;
+                            long now = System.currentTimeMillis();
+                            if (totalBytes > 0) {
+                                int percent = (int) Math.min(100, (downloaded * 100L) / totalBytes);
+                                if (percent != lastPercent && (percent == 100 || now - lastEmitMs > 180)) {
+                                    lastPercent = percent;
+                                    lastEmitMs = now;
+                                    emitUpdateStatus("downloading", percent, "Baixando atualização... " + percent + "%");
+                                }
+                            } else if (now - lastEmitMs > 350) {
+                                lastEmitMs = now;
+                                float mb = downloaded / (1024f * 1024f);
+                                emitUpdateStatus("downloading", -1, String.format(Locale.US, "Baixando atualização... %.1f MB", mb));
+                            }
                         }
+                        out.flush();
                     }
 
-                    runOnUiThread(() -> {
-                        try {
-                            Uri apkUri = androidx.core.content.FileProvider.getUriForFile(
-                                MainActivity.this,
-                                getPackageName() + ".fileprovider",
-                                file
-                            );
-                            Intent intent = new Intent(Intent.ACTION_VIEW);
-                            intent.setDataAndType(apkUri, "application/vnd.android.package-archive");
-                            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                            startActivity(intent);
-                        } catch (Exception e) {
-                            Intent browserIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(fileUrl));
-                            startActivity(browserIntent);
-                        }
-                    });
-                } catch (Exception ignored) {
+                    if (!file.exists() || file.length() < 1024) {
+                        throw new Exception("Arquivo APK baixado está vazio ou incompleto.");
+                    }
+
+                    apkDownloadInProgress = false;
+                    launchApkInstaller(file);
+                } catch (Exception e) {
+                    apkDownloadInProgress = false;
+                    String msg = e.getMessage() != null && !e.getMessage().isEmpty()
+                        ? e.getMessage()
+                        : "Falha ao baixar o APK.";
+                    emitUpdateStatus("error", 0, msg);
+                } finally {
+                    if (conn != null) {
+                        conn.disconnect();
+                    }
                 }
             }).start();
         }
+    }
+
+    private void emitUpdateStatus(final String status, final int progress, final String message) {
+        if (this.bridge == null || this.bridge.getWebView() == null) return;
+        final WebView webView = this.bridge.getWebView();
+        final String js =
+            "(function(){window.dispatchEvent(new CustomEvent('animix-update-status',{detail:{status:" +
+            JSONObject.quote(status) +
+            ",progress:" +
+            progress +
+            ",message:" +
+            JSONObject.quote(message != null ? message : "") +
+            "}}));})();";
+        webView.post(() -> webView.evaluateJavascript(js, null));
+    }
+
+    private void launchApkInstaller(final File file) {
+        runOnUiThread(() -> {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !getPackageManager().canRequestPackageInstalls()) {
+                pendingApkFile = file;
+                waitingForInstallPermission = true;
+                emitUpdateStatus(
+                    "permission_required",
+                    100,
+                    "Permita que o Animix instale apps desconhecidos. A instalação continuará ao voltar."
+                );
+                try {
+                    Intent permIntent = new Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + getPackageName())
+                    );
+                    permIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(permIntent);
+                } catch (Exception e) {
+                    emitUpdateStatus(
+                        "error",
+                        0,
+                        "Ative a permissão 'Instalar apps desconhecidos' nas configurações do Android."
+                    );
+                }
+                return;
+            }
+
+            try {
+                Uri apkUri = androidx.core.content.FileProvider.getUriForFile(
+                    MainActivity.this,
+                    getPackageName() + ".fileprovider",
+                    file
+                );
+                Intent intent = new Intent(Intent.ACTION_VIEW);
+                intent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                emitUpdateStatus("ready", 100, "Instalador aberto. Confirme a atualização no Android.");
+                startActivity(intent);
+            } catch (Exception e) {
+                String msg = e.getMessage() != null ? e.getMessage() : "Não foi possível abrir o instalador.";
+                emitUpdateStatus("error", 0, msg);
+            }
+        });
     }
 }

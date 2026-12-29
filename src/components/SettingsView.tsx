@@ -69,8 +69,14 @@ interface SettingsViewProps {
     remoteInfo: VersionCheckResponse | null;
     savedRepo: string;
     hasAnyUpdate: boolean;
+    installState: {
+      status: 'idle' | 'downloading' | 'ready' | 'permission_required' | 'error';
+      progress: number;
+      message: string;
+    };
     checkForUpdates: (options?: { repo?: string; force?: boolean }) => Promise<VersionCheckResponse | null>;
     applyWebUpdate: () => Promise<void>;
+    installApkUpdate: (url: string) => void;
   };
 }
 
@@ -616,8 +622,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             applyingWebUpdate={updater.applyingWebUpdate}
             remoteInfo={updater.remoteInfo}
             savedRepo={updater.savedRepo}
+            installState={updater.installState}
             onCheckForUpdates={updater.checkForUpdates}
             onApplyWebUpdate={updater.applyWebUpdate}
+            onInstallApk={updater.installApkUpdate}
           />
         </div>
       )}

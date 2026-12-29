@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
+  AlertCircle,
   CheckCircle2,
   Copy,
   Download,
@@ -14,7 +15,8 @@ import {
 } from 'lucide-react';
 import { APP_RELEASE, VersionCheckResponse } from '../data/appVersion';
 import { usePWAInstall } from '../hooks/usePWAInstall';
-import { installApkNative } from '../utils/nativeBridge';
+import { normalizeGithubRepo } from '../hooks/useAppUpdater';
+import type { NativeUpdateStatus } from '../utils/nativeBridge';
 
 interface UpdateCenterViewProps {
   isNativeAndroid: boolean;
@@ -23,8 +25,10 @@ interface UpdateCenterViewProps {
   applyingWebUpdate: boolean;
   remoteInfo: VersionCheckResponse | null;
   savedRepo: string;
+  installState: NativeUpdateStatus;
   onCheckForUpdates: (options?: { repo?: string; force?: boolean }) => Promise<VersionCheckResponse | null>;
   onApplyWebUpdate: () => Promise<void>;
+  onInstallApk: (url: string) => void;
 }
 
 function formatBytes(bytes: number | null | undefined): string {
@@ -40,29 +44,45 @@ export const UpdateCenterView: React.FC<UpdateCenterViewProps> = ({
   applyingWebUpdate,
   remoteInfo,
   savedRepo,
+  installState,
   onCheckForUpdates,
   onApplyWebUpdate,
+  onInstallApk,
 }) => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [repoInput, setRepoInput] = useState(savedRepo);
   const [showIOSGuide, setShowIOSGuide] = useState(false);
   const [copiedCmd, setCopiedCmd] = useState<string | null>(null);
   const [statusFeedback, setStatusFeedback] = useState<string>('');
-  const [downloadingApk, setDownloadingApk] = useState(false);
+  const [statusIsError, setStatusIsError] = useState(false);
+
+  useEffect(() => {
+    setRepoInput(savedRepo);
+  }, [savedRepo]);
 
   const handleCheck = async (force = true) => {
     setStatusFeedback('');
-    const result = await onCheckForUpdates({ repo: repoInput, force });
+    setStatusIsError(false);
+    const cleanedRepo = normalizeGithubRepo(repoInput);
+    setRepoInput(cleanedRepo);
+    const result = await onCheckForUpdates({ repo: cleanedRepo, force });
     if (!result) {
+      setStatusIsError(true);
       setStatusFeedback('Não foi possível consultar o servidor de atualizações agora.');
       return;
     }
     if (result.error) {
+      setStatusIsError(true);
       setStatusFeedback(result.error);
       return;
     }
+    setStatusIsError(false);
     if (result.hasUpdate) {
       setStatusFeedback(`Nova versão encontrada: v${result.remoteVersion}!`);
+    } else if (!cleanedRepo) {
+      setStatusFeedback(
+        `Versão local v${APP_RELEASE.version}. Informe usuario/repositorio abaixo para detectar releases do GitHub.`,
+      );
     } else {
       setStatusFeedback(`Você já está na versão mais recente (v${APP_RELEASE.version}).`);
     }
@@ -78,19 +98,7 @@ export const UpdateCenterView: React.FC<UpdateCenterViewProps> = ({
     }
   };
 
-  const handleUpdateClick = (url: string) => {
-    if (isNativeAndroid) {
-      setDownloadingApk(true);
-      setStatusFeedback('Baixando APK e abrindo instalador...');
-      try {
-        installApkNative(url);
-      } finally {
-        window.setTimeout(() => setDownloadingApk(false), 3000);
-      }
-    } else {
-      window.open(url, '_blank');
-    }
-  };
+  const isDownloadingApk = installState.status === 'downloading';
 
   const runtimeLabel = isNativeAndroid
     ? 'Android APK'
@@ -166,53 +174,111 @@ export const UpdateCenterView: React.FC<UpdateCenterViewProps> = ({
         )}
 
         {hasApkUpdate && remoteInfo && (
-          <div className="rounded-xl bg-[var(--nuvio-accent-soft)] border border-[var(--nuvio-accent)]/40 p-3.5 flex flex-wrap items-center justify-between gap-3">
-            <div className="min-w-0">
-              <div className="text-[13.5px] font-semibold text-white flex items-center gap-1.5">
-                <Download className="w-4 h-4" style={{ color: 'var(--nuvio-accent)' }} />
-                Nova versão disponível: v{remoteInfo.remoteVersion} (Build {remoteInfo.remoteVersionCode})
+          <div className="rounded-xl bg-[var(--nuvio-accent-soft)] border border-[var(--nuvio-accent)]/40 p-3.5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-[13.5px] font-semibold text-white flex items-center gap-1.5">
+                  <Download className="w-4 h-4" style={{ color: 'var(--nuvio-accent)' }} />
+                  Nova versão disponível: v{remoteInfo.remoteVersion} (Build {remoteInfo.remoteVersionCode})
+                </div>
+                <p className="text-[12px] text-[#D1D1D6] mt-0.5">
+                  {remoteInfo.apkFileName
+                    ? `${remoteInfo.apkFileName}${remoteInfo.apkSizeBytes ? ` · ${formatBytes(remoteInfo.apkSizeBytes)}` : ''}`
+                    : 'Atualização publicada no canal de releases'}
+                </p>
               </div>
-              <p className="text-[12px] text-[#D1D1D6] mt-0.5">
-                {remoteInfo.apkFileName
-                  ? `${remoteInfo.apkFileName}${remoteInfo.apkSizeBytes ? ` · ${formatBytes(remoteInfo.apkSizeBytes)}` : ''}`
-                  : 'Atualização publicada no canal de releases'}
-              </p>
+              <div className="flex items-center gap-2 shrink-0">
+                {remoteInfo.apkUrl && (
+                  <button
+                    type="button"
+                    disabled={isDownloadingApk}
+                    onClick={() => onInstallApk(remoteInfo.apkUrl!)}
+                    className="h-9 px-4 rounded-xl text-[12.5px] font-semibold text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 shadow-lg"
+                    style={{ backgroundColor: 'var(--nuvio-accent)' }}
+                  >
+                    <Download className={`w-3.5 h-3.5 ${isDownloadingApk ? 'animate-bounce' : ''}`} />
+                    {isDownloadingApk
+                      ? installState.progress >= 0
+                        ? `Baixando ${installState.progress}%`
+                        : 'Baixando...'
+                      : 'Atualizar no app'}
+                  </button>
+                )}
+                {remoteInfo.releaseUrl && (
+                  <a
+                    href={remoteInfo.releaseUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="h-9 px-3 rounded-xl bg-white/10 hover:bg-white/15 text-[12px] font-medium text-white inline-flex items-center gap-1.5"
+                  >
+                    Release
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                )}
+              </div>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
-              {remoteInfo.apkUrl && (
-                <button
-                  type="button"
-                  disabled={downloadingApk}
-                  onClick={() => handleUpdateClick(remoteInfo.apkUrl!)}
-                  className="h-9 px-4 rounded-xl text-[12.5px] font-semibold text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 shadow-lg"
-                  style={{ backgroundColor: 'var(--nuvio-accent)' }}
-                >
-                  <Download className={`w-3.5 h-3.5 ${downloadingApk ? 'animate-bounce' : ''}`} />
-                  {downloadingApk ? 'Baixando...' : 'Atualizar no app'}
-                </button>
-              )}
-              {remoteInfo.releaseUrl && (
-                <a
-                  href={remoteInfo.releaseUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="h-9 px-3 rounded-xl bg-white/10 hover:bg-white/15 text-[12px] font-medium text-white inline-flex items-center gap-1.5"
-                >
-                  Release
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </a>
-              )}
-            </div>
+
+            {isDownloadingApk && (
+              <div className="space-y-1.5">
+                <div className="h-2 w-full rounded-full bg-black/45 overflow-hidden">
+                  <div
+                    className="h-full rounded-full transition-all duration-200"
+                    style={{
+                      backgroundColor: 'var(--nuvio-accent)',
+                      width: `${installState.progress >= 0 ? Math.max(6, installState.progress) : 45}%`,
+                    }}
+                  />
+                </div>
+                <p className="text-[11.5px] text-[#D1D1D6]">
+                  {installState.message || 'Baixando APK do GitHub Releases...'}
+                </p>
+              </div>
+            )}
+
+            {installState.status !== 'idle' && installState.status !== 'downloading' && installState.message && (
+              <div
+                className={`rounded-lg px-3 py-2 text-[12px] flex items-center gap-2 ${
+                  installState.status === 'error'
+                    ? 'bg-red-500/15 border border-red-500/30 text-red-200'
+                    : installState.status === 'permission_required'
+                      ? 'bg-amber-500/15 border border-amber-500/30 text-amber-200'
+                      : 'bg-[#22c55e]/15 border border-[#22c55e]/30 text-[#D1FAE5]'
+                }`}
+              >
+                {installState.status === 'error' || installState.status === 'permission_required' ? (
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                ) : (
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                )}
+                <span>{installState.message}</span>
+              </div>
+            )}
           </div>
         )}
 
         {!webUpdateReady && !hasApkUpdate && (
-          <div className="rounded-xl bg-black/35 border border-white/8 px-3.5 py-2.5 flex items-center justify-between gap-2 text-[12px]">
-            <div className="flex items-center gap-2 text-[#C8C8CE]">
-              <CheckCircle2 className="w-4 h-4 text-[#22c55e] shrink-0" />
+          <div
+            className={`rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-[12px] border ${
+              statusIsError
+                ? 'bg-red-500/10 border-red-500/30'
+                : 'bg-black/35 border-white/8'
+            }`}
+          >
+            <div
+              className={`flex items-center gap-2 ${
+                statusIsError ? 'text-red-200' : 'text-[#C8C8CE]'
+              }`}
+            >
+              {statusIsError ? (
+                <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4 text-[#22c55e] shrink-0" />
+              )}
               <span>
                 {statusFeedback ||
-                  `Animix v${APP_RELEASE.version} atualizado · Pronto para receber futuras versões`}
+                  (savedRepo
+                    ? `Animix v${APP_RELEASE.version} atualizado · Monitorando ${savedRepo}`
+                    : `Animix v${APP_RELEASE.version} · Configure seu repositório GitHub abaixo`)}
               </span>
             </div>
             {remoteInfo?.checkedAt && (
@@ -324,11 +390,11 @@ export const UpdateCenterView: React.FC<UpdateCenterViewProps> = ({
           </div>
         </form>
 
-        {/* Comandos para gerar o APK v1.0.0 */}
+        {/* Comandos para gerar o APK */}
         <div className="space-y-2">
           <div className="flex items-center gap-1.5 text-[12px] font-medium text-[#D1D1D6]">
             <Terminal className="w-3.5 h-3.5 text-[#A3A3A8]" />
-            Gerar o arquivo .apk localmente ou via GitHub Actions (tag <code className="text-white">v1.0.0</code>)
+            Gerar o arquivo .apk localmente ou via GitHub Actions (tag <code className="text-white">v{APP_RELEASE.version}</code>)
           </div>
           {[
             'npm run android:sync',
