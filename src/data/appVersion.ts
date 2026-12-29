@@ -29,6 +29,15 @@ export const APP_RELEASE: AppReleaseInfo = {
   ],
 };
 
+export function getBundledGithubRepo(): string {
+  try {
+    const metaEnv = (import.meta as { env?: Record<string, string | undefined> }).env;
+    return (metaEnv?.['VITE_UPDATE_GITHUB_REPO'] || '').trim();
+  } catch {
+    return '';
+  }
+}
+
 export interface VersionCheckResponse {
   checkedAt: number;
   currentVersion: string;

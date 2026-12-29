@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { registerSW } from 'virtual:pwa-register';
-import { APP_RELEASE, compareSemver, type VersionCheckResponse } from '../data/appVersion';
+import {
+  APP_RELEASE,
+  compareSemver,
+  getBundledGithubRepo,
+  type VersionCheckResponse,
+} from '../data/appVersion';
 import { installApkNative, type NativeUpdateStatus } from '../utils/nativeBridge';
 
-const UPDATE_REPO_STORAGE_KEY = 'animix_update_github_repo_v1';
 const GITHUB_REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
-export function normalizeGithubRepo(raw: string): string {
+function normalizeGithubRepo(raw: string): string {
   const trimmed = raw
     .trim()
     .replace(/^https?:\/\/(www\.)?github\.com\//i, '')
@@ -18,28 +22,6 @@ export function normalizeGithubRepo(raw: string): string {
     return `${parts[0]}/${parts[1]}`;
   }
   return trimmed;
-}
-
-export function getSavedUpdateRepo(): string {
-  try {
-    return localStorage.getItem(UPDATE_REPO_STORAGE_KEY) || '';
-  } catch {
-    return '';
-  }
-}
-
-export function saveUpdateRepo(repo: string): string {
-  const normalized = normalizeGithubRepo(repo);
-  try {
-    if (normalized) {
-      localStorage.setItem(UPDATE_REPO_STORAGE_KEY, normalized);
-    } else {
-      localStorage.removeItem(UPDATE_REPO_STORAGE_KEY);
-    }
-  } catch {
-    // ignore storage quota
-  }
-  return normalized;
 }
 
 function parseVersionCodeFromText(body: string, version: string): number {
@@ -82,7 +64,7 @@ async function fetchGithubLatestReleaseDirect(repo: string): Promise<VersionChec
   if (!GITHUB_REPO_RE.test(repo)) {
     return {
       ...basePayload,
-      error: 'Formato inválido. Use usuario/repositorio (ex.: seu-usuario/animix).',
+      error: 'Canal de atualizações inválido neste build.',
     };
   }
 
@@ -97,19 +79,19 @@ async function fetchGithubLatestReleaseDirect(repo: string): Promise<VersionChec
   if (ghResp.status === 404) {
     return {
       ...basePayload,
-      error: 'Nenhuma release publicada ainda neste repositório (ou o repo é privado).',
+      error: 'Nenhuma atualização publicada ainda no GitHub Releases.',
     };
   }
   if (ghResp.status === 403) {
     return {
       ...basePayload,
-      error: 'Limite de consultas da API do GitHub atingido. Tente novamente em alguns minutos.',
+      error: 'Limite de consultas do GitHub atingido. Tente novamente em alguns minutos.',
     };
   }
   if (!ghResp.ok) {
     return {
       ...basePayload,
-      error: `GitHub Releases retornou HTTP ${ghResp.status}.`,
+      error: `Erro ao consultar atualizações (HTTP ${ghResp.status}).`,
     };
   }
 
@@ -155,7 +137,6 @@ export function useAppUpdater() {
   const [checking, setChecking] = useState(false);
   const [applyingWebUpdate, setApplyingWebUpdate] = useState(false);
   const [remoteInfo, setRemoteInfo] = useState<VersionCheckResponse | null>(null);
-  const [savedRepo, setSavedRepo] = useState<string>(() => getSavedUpdateRepo());
   const [dismissedBanner, setDismissedBanner] = useState(false);
   const [installState, setInstallState] = useState<NativeUpdateStatus>({
     status: 'idle',
@@ -163,6 +144,7 @@ export function useAppUpdater() {
     message: '',
   });
 
+  const bundledRepo = normalizeGithubRepo(getBundledGithubRepo());
   const swRegRef = useRef<ServiceWorkerRegistration | undefined>(undefined);
   const updateSwFnRef = useRef<((reloadPage?: boolean) => Promise<void>) | null>(null);
 
@@ -203,12 +185,8 @@ export function useAppUpdater() {
   }, []);
 
   const checkForUpdates = useCallback(
-    async (options?: { repo?: string; force?: boolean }): Promise<VersionCheckResponse | null> => {
-      const targetRepo =
-        options?.repo !== undefined ? saveUpdateRepo(options.repo) : getSavedUpdateRepo();
-      if (options?.repo !== undefined) {
-        setSavedRepo(targetRepo);
-      }
+    async (options?: { force?: boolean }): Promise<VersionCheckResponse | null> => {
+      const targetRepo = normalizeGithubRepo(getBundledGithubRepo());
 
       setChecking(true);
       try {
@@ -219,7 +197,7 @@ export function useAppUpdater() {
         const isNative = Capacitor.isNativePlatform();
         let payload: VersionCheckResponse | null = null;
 
-        // No APK Android standalone, consulta o GitHub Releases diretamente (não há servidor Express local)
+        // No APK Android compilado via GitHub Actions, o repositório já vem embutido automaticamente
         if (isNative && targetRepo) {
           try {
             payload = await fetchGithubLatestReleaseDirect(targetRepo);
@@ -243,13 +221,13 @@ export function useAppUpdater() {
               notes: APP_RELEASE.changelog,
               error:
                 err instanceof Error
-                  ? `Falha ao consultar GitHub Releases: ${err.message}`
-                  : 'Sem conexão para consultar o GitHub Releases.',
+                  ? `Falha ao consultar atualizações: ${err.message}`
+                  : 'Sem conexão para verificar atualizações.',
             };
           }
         }
 
-        // Na web (ou se não houve consulta direta), tenta API do servidor primeiro
+        // Na web, tenta API do servidor primeiro (lê ANIMIX_GITHUB_REPO do servidor se existir)
         if (!payload && !isNative) {
           const qs = new URLSearchParams();
           if (targetRepo) qs.set('repo', targetRepo);
@@ -270,7 +248,7 @@ export function useAppUpdater() {
           }
         }
 
-        // Fallback direto para API pública do GitHub se houver repositório salvo e a rota /api falhou
+        // Fallback direto para API pública do GitHub se o repositório estiver embutido
         if (!payload && targetRepo) {
           try {
             payload = await fetchGithubLatestReleaseDirect(targetRepo);
@@ -374,7 +352,7 @@ export function useAppUpdater() {
     checking,
     applyingWebUpdate,
     remoteInfo,
-    savedRepo,
+    bundledRepo,
     hasApkUpdate,
     hasAnyUpdate,
     dismissedBanner,
