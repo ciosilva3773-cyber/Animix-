@@ -11,6 +11,7 @@ import {
 } from '../types/nuvio';
 import {
   cleanSourceMetaText,
+  createTimeoutSignal,
   getCachedPt,
   translateBatchToPtBr,
 } from './translatePt';
@@ -27,18 +28,76 @@ export const GENRE_PT_MAP: Record<string, string> = {
   Ecchi: 'Ecchi',
   Fantasy: 'Fantasia',
   Horror: 'Terror',
-  'Mahou Shoujo': 'Mahou Shoujo',
+  'Mahou Shoujo': 'Garotas Mágicas',
   Mecha: 'Mecha',
   Music: 'Música',
   Mystery: 'Mistério',
   Psychological: 'Psicológico',
   Romance: 'Romance',
   'Sci-Fi': 'Ficção Científica',
-  'Slice of Life': 'Slice of Life',
+  'Slice of Life': 'Cotidiano',
   Sports: 'Esportes',
   Supernatural: 'Sobrenatural',
   Thriller: 'Suspense',
 };
+
+export const FORMAT_PT_MAP: Record<string, string> = {
+  MOVIE: 'FILME',
+  TV: 'ANIME',
+  TV_SHORT: 'CURTA',
+  SPECIAL: 'ESPECIAL',
+  OVA: 'OVA',
+  ONA: 'ONA',
+  MUSIC: 'MÚSICA',
+};
+
+const PT_BR_TITLE_MAP: Record<string, string> = {
+  'a silent voice': 'A Voz do Silêncio',
+  'koe no katachi': 'A Voz do Silêncio',
+  'spirited away': 'A Viagem de Chihiro',
+  'sen to chihiro no kamikakushi': 'A Viagem de Chihiro',
+  'howls moving castle': 'O Castelo Animado',
+  'howl s moving castle': 'O Castelo Animado',
+  'my neighbor totoro': 'Meu Amigo Totoro',
+  'grave of the fireflies': 'Túmulo dos Vagalumes',
+  'kikis delivery service': 'O Serviço de Entregas da Kiki',
+  'kiki s delivery service': 'O Serviço de Entregas da Kiki',
+  'the boy and the heron': 'O Menino e a Garça',
+  'your name': 'Seu Nome',
+  'kimi no na wa': 'Seu Nome',
+  'weathering with you': 'O Tempo com Você',
+  'tenki no ko': 'O Tempo com Você',
+  '5 centimeters per second': '5 Centímetros por Segundo',
+  'i want to eat your pancreas': 'Quero Comer Seu Pâncreas',
+  'josee the tiger and the fish': 'Josee, o Tigre e os Peixes',
+  ponyo: 'Ponyo: Uma Amizade que Veio do Mar',
+  'princess mononoke': 'Princesa Mononoke',
+  'the wind rises': 'Vidas ao Vento',
+  'castle in the sky': 'O Castelo no Céu',
+  'nausicaa of the valley of the wind': 'Nausicaä do Vale do Vento',
+  'whisper of the heart': 'Sussurros do Coração',
+  'the secret world of arrietty': 'O Mundo dos Pequeninos',
+  'when marnie was there': 'As Memórias de Marnie',
+  'the tale of the princess kaguya': 'O Conto da Princesa Kaguya',
+  'porco rosso': 'Porco Rosso: O Último Herói Romântico',
+  'a whisker away': 'Olhos de Gato',
+  'violet evergarden the movie': 'Violet Evergarden: O Filme',
+  'the girl who leapt through time': 'A Garota que Conquistou o Tempo',
+  'summer wars': 'Guerras de Verão',
+  'wolf children': 'Crianças Lobo',
+  'the garden of words': 'O Jardim das Palavras',
+  'suzume': 'Suzume',
+};
+
+function localizeAnimeDisplayTitle(rawTitle: string): string {
+  const key = rawTitle
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+  return PT_BR_TITLE_MAP[key] ?? rawTitle;
+}
 
 const SEASON_PT_MAP: Record<string, string> = {
   WINTER: 'Inverno',
@@ -171,7 +230,7 @@ export const XPERIENCE_ANIME_ROWS: XperienceRowConfig[] = [
   },
   {
     id: 'anime_comedy_slice',
-    title: 'Comédia & Slice of Life',
+    title: 'Comédia & Cotidiano',
     subtitle: '',
     type: 'series',
     defaultShape: 'poster',
@@ -485,26 +544,68 @@ export function normalizeSeriesKey(value: string): string {
     .trim();
 }
 
+function sharesSeriesStem(a?: AniListMedia | null, b?: AniListMedia | null): boolean {
+  const keysA = [a?.title?.english, a?.title?.romaji]
+    .filter((t): t is string => Boolean(t && t.trim()))
+    .map((t) => normalizeSeriesKey(t))
+    .filter((k) => k.length >= 4);
+  const keysB = [b?.title?.english, b?.title?.romaji]
+    .filter((t): t is string => Boolean(t && t.trim()))
+    .map((t) => normalizeSeriesKey(t))
+    .filter((k) => k.length >= 4);
+  return keysA.some((ka) => keysB.some((kb) => ka === kb || ka.includes(kb) || kb.includes(ka)));
+}
+
+function getMediaYear(m?: AniListMedia | null): number | null {
+  const y = m?.startDate?.year || m?.seasonYear;
+  return typeof y === 'number' && y > 1900 ? y : null;
+}
+
+/**
+ * Evita que prequels/spin-offs cronológicos lançados depois (ex.: MONSTERS 2024 vs One Piece 1999)
+ * ou ONAs de título distinto sejam tratados como temporadas da mesma série principal.
+ */
+function isCompatibleSeasonRelation(
+  anchor: AniListMedia,
+  candidate: AniListMedia | null | undefined,
+  relationType?: string | null,
+): boolean {
+  if (!candidate?.id || candidate.type !== 'ANIME') return false;
+  if (!candidate.format || !SERIES_FORMATS.has(candidate.format)) return false;
+  if (relationType !== 'PREQUEL' && relationType !== 'SEQUEL') return false;
+
+  const sameTitle = sharesSeriesStem(anchor, candidate);
+  if (anchor.format && candidate.format !== anchor.format && !sameTitle) {
+    return false;
+  }
+
+  const anchorYear = getMediaYear(anchor);
+  const candYear = getMediaYear(candidate);
+  if (anchorYear && candYear) {
+    if (relationType === 'PREQUEL' && candYear > anchorYear) return false;
+    if (relationType === 'SEQUEL' && candYear < anchorYear) return false;
+  }
+
+  return true;
+}
+
 function mapAniListToMeta(m: AniListMedia): MetaPreview {
   const isMovie = m.format === 'MOVIE';
   const rawTitle = m.title?.english || m.title?.romaji || 'Anime';
 
-  const seriesRelations = (m.relations?.edges ?? []).filter(
-    (e) =>
-      (e.relationType === 'PREQUEL' || e.relationType === 'SEQUEL') &&
-      e.node?.id &&
-      e.node?.type === 'ANIME' &&
-      Boolean(e.node.format && SERIES_FORMATS.has(e.node.format)),
+  const seriesRelations = (m.relations?.edges ?? []).filter((e) =>
+    isCompatibleSeasonRelation(m, e.node, e.relationType),
   );
   const prequelNode = seriesRelations.find((e) => e.relationType === 'PREQUEL')?.node;
   const hasPrequel = Boolean(!isMovie && prequelNode);
 
-  // Se for continuação de série, mantém o nome base da série unificada no card
-  const title = hasPrequel
+  // Se for continuação real da série, mantém o nome base da série unificada no card
+  const baseTitle = hasPrequel
     ? stripSeasonSuffix(
         prequelNode?.title?.english || prequelNode?.title?.romaji || rawTitle,
       )
     : rawTitle;
+  const title = localizeAnimeDisplayTitle(baseTitle);
 
   const year = String(m.seasonYear || m.startDate?.year || '');
   const score10 = m.averageScore ? Number((m.averageScore / 10).toFixed(2)) : m.meanScore ? Number((m.meanScore / 10).toFixed(2)) : undefined;
@@ -523,7 +624,7 @@ function mapAniListToMeta(m: AniListMedia): MetaPreview {
   ]);
   const altTitles = Array.from(
     new Set(
-      [rawTitle, m.title?.romaji, m.title?.english, m.title?.native, ...(m.synonyms ?? []), ...relationTitles]
+      [title, rawTitle, m.title?.romaji, m.title?.english, m.title?.native, ...(m.synonyms ?? []), ...relationTitles]
         .filter((t): t is string => Boolean(t && t.trim()))
         .map((t) => t.trim()),
     ),
@@ -540,6 +641,8 @@ function mapAniListToMeta(m: AniListMedia): MetaPreview {
 
   const rawDesc = cleanSourceMetaText(stripPlainText(m.description));
   const cachedDesc = rawDesc ? getCachedPt(rawDesc) : undefined;
+  const formatBadge =
+    (m.format ? FORMAT_PT_MAP[m.format] : undefined) ?? (isMovie ? 'FILME' : 'ANIME');
 
   return {
     id: `anilist:${m.id}`,
@@ -553,7 +656,7 @@ function mapAniListToMeta(m: AniListMedia): MetaPreview {
     genres: genres.length > 0 ? genres : ['Anime'],
     runtime: formatDurationLabel(m.duration, isMovie, m.episodes),
     runtimeMinutes: m.duration ?? (isMovie ? 105 : 24),
-    badges: [m.format ?? (isMovie ? 'MOVIE' : 'TV'), 'HD'],
+    badges: [formatBadge, 'HD'],
     audioTags: ['LEG'],
     imdbRating: score10,
     ratings: score10
@@ -578,7 +681,7 @@ function mapAniListToMeta(m: AniListMedia): MetaPreview {
     totalEpisodes: m.episodes ?? undefined,
     nextAiringEpisode: m.nextAiringEpisode?.episode ?? undefined,
     nextAiringAt: m.nextAiringEpisode?.airingAt ?? undefined,
-    formatLabel: m.format ?? undefined,
+    formatLabel: formatBadge,
     relatedSeasonIds: relatedSeasonIds.length > 1 ? relatedSeasonIds : undefined,
     hasPrequel,
   };
@@ -719,7 +822,7 @@ async function queryAniList<T>(query: string, variables?: Record<string, unknown
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify({ query, variables }),
-    signal: AbortSignal.timeout(10000),
+    signal: createTimeoutSignal(11000),
   });
   if (!res.ok) {
     throw new Error(`AniList HTTP ${res.status}`);
@@ -950,12 +1053,18 @@ export async function fetchXperienceAnimeHomeCatalogs(): Promise<{
 
   calendar.sort((a, b) => a.airDate.localeCompare(b.airDate));
 
-  // Garante que os destaques do Hero já carreguem sinopse traduzida para PT-BR
-  const heroCandidates = [
-    ...trendingSeries.slice(0, 6),
-    ...trendingMovies.slice(0, 4),
-    ...bestSeries.slice(0, 3),
-  ];
+  // Garante que os destaques do Hero e rotação de destaques já carreguem sinopse traduzida para PT-BR
+  const heroCandidates = Array.from(
+    new Map(
+      [
+        ...trendingSeries.slice(0, 6),
+        ...airingNow.slice(0, 6),
+        ...thisSeason.slice(0, 5),
+        ...trendingMovies.slice(0, 5),
+        ...bestSeries.slice(0, 4),
+      ].map((m) => [m.id, m]),
+    ).values(),
+  );
   const descsToTranslate = heroCandidates.map((item) => item.description || '');
   if (descsToTranslate.some(Boolean)) {
     try {
@@ -1193,12 +1302,14 @@ function normalizeSearchKey(value: string): string {
     .trim();
 }
 
-const PT_TO_ANILIST_GENRE = new Map<string, string>(
-  Object.entries(GENRE_PT_MAP).flatMap(([en, pt]) => [
-    [normalizeSearchKey(pt), en],
-    [normalizeSearchKey(en), en],
+const PT_TO_ANILIST_GENRE = new Map<string, string>([
+  ...Object.entries(GENRE_PT_MAP).flatMap(([en, pt]) => [
+    [normalizeSearchKey(pt), en] as [string, string],
+    [normalizeSearchKey(en), en] as [string, string],
   ]),
-);
+  ['slice of life', 'Slice of Life'],
+  ['mahou shoujo', 'Mahou Shoujo'],
+]);
 
 export async function searchRealAnime(search: string, genre?: string): Promise<MetaPreview[]> {
   const cleanSearch = search.trim();
@@ -1317,7 +1428,7 @@ async function fetchAniZipEpisodes(anilistId: number): Promise<Record<number, An
 
   try {
     const res = await fetch(`https://api.ani.zip/mappings?anilist_id=${anilistId}`, {
-      signal: AbortSignal.timeout(7000),
+      signal: createTimeoutSignal(7000),
     });
     if (!res.ok) return {};
     const data = (await res.json()) as { episodes?: Record<string, AniZipEpisodeRaw> };
@@ -1344,7 +1455,7 @@ export async function fetchRealAnimeDetails(
   const initial = await fetchMediaDetailsNode(anilistId);
   if (!initial) return null;
 
-  // Para séries, coleta toda a cadeia PREQUEL/SEQUEL (TV/ONA) e unifica em uma só página com T1, T2, T3...
+  // Para séries, coleta apenas continuações/prequels compatíveis (TV/ONA do mesmo arco) e unifica em T1, T2, T3...
   const visited = new Map<number, AniListMedia>();
   visited.set(initial.id, initial);
 
@@ -1353,11 +1464,8 @@ export async function fetchRealAnimeDetails(
       (node.relations?.edges ?? [])
         .filter(
           (e) =>
-            (e.relationType === 'PREQUEL' || e.relationType === 'SEQUEL') &&
-            e.node?.id &&
-            e.node?.type === 'ANIME' &&
-            Boolean(e.node.format && SERIES_FORMATS.has(e.node.format)) &&
-            !visited.has(e.node.id),
+            isCompatibleSeasonRelation(node, e.node, e.relationType) &&
+            !visited.has(e.node!.id),
         )
         .map((e) => e.node!.id);
 
@@ -1546,14 +1654,13 @@ export async function fetchRealAnimeDetails(
     });
   }
 
-  // Traduz em lote sinopse principal, títulos/resumos de episódios e biografias para Português (BR)
+  // Traduz primeiro a sinopse principal, primeiros 24 episódios e biografias para PT-BR sem sobrecarregar a rede
   try {
+    const eagerVideos = videos ? videos.slice(0, 24) : [];
     const textsToTranslate: string[] = [base.description];
-    if (videos) {
-      videos.forEach((v) => {
-        textsToTranslate.push(v.title, v.overview);
-      });
-    }
+    eagerVideos.forEach((v) => {
+      textsToTranslate.push(v.title, v.overview);
+    });
     rawBiosToTranslate.forEach((b) => {
       textsToTranslate.push(b.raw);
     });
@@ -1565,14 +1672,12 @@ export async function fetchRealAnimeDetails(
     }
     cursor++;
 
-    if (videos) {
-      videos.forEach((v) => {
-        const tTitle = translated[cursor++];
-        const tOverview = translated[cursor++];
-        if (tTitle) v.title = tTitle;
-        if (tOverview) v.overview = tOverview;
-      });
-    }
+    eagerVideos.forEach((v) => {
+      const tTitle = translated[cursor++];
+      const tOverview = translated[cursor++];
+      if (tTitle) v.title = tTitle;
+      if (tOverview) v.overview = tOverview;
+    });
 
     rawBiosToTranslate.forEach((b) => {
       const tBio = translated[cursor++];

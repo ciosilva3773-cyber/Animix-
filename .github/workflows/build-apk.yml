@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       create_release:
-        description: 'Publicar também na aba Releases como v1.0.3?'
+        description: 'Publicar também na aba Releases como v1.0.4?'
         required: false
         default: false
         type: boolean
@@ -64,11 +64,11 @@ jobs:
         id: version_info
         run: |
           VERSION=$(node -p "require('./package.json').version")
-          VERSION_CODE=$(node -e "const fs=require('fs');const m=fs.readFileSync('android/app/build.gradle','utf8').match(/versionCode\s+(\d+)/);console.log(m?m[1]:4)")
-          echo "tag=v${VERSION:-1.0.3}" >> "$GITHUB_OUTPUT"
-          echo "version_code=${VERSION_CODE:-4}" >> "$GITHUB_OUTPUT"
+          VERSION_CODE=$(node -e "const fs=require('fs');const m=fs.readFileSync('android/app/build.gradle','utf8').match(/versionCode\s+(\d+)/);console.log(m?m[1]:5)")
+          echo "tag=v${VERSION:-1.0.4}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE:-5}" >> "$GITHUB_OUTPUT"
           mkdir -p release-artifacts
-          cp android/app/build/outputs/apk/debug/app-debug.apk "release-artifacts/Animix-v${VERSION:-1.0.3}.apk"
+          cp android/app/build/outputs/apk/debug/app-debug.apk "release-artifacts/Animix-v${VERSION:-1.0.4}.apk"
 
       - name: Upload APK workflow artifact
         uses: actions/upload-artifact@v4

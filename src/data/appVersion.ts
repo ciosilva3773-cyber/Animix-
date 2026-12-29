@@ -14,18 +14,18 @@ export interface AppReleaseInfo {
 export const APP_RELEASE: AppReleaseInfo = {
   appId: 'app.animix.mobile',
   appName: 'Animix',
-  version: '1.0.3',
-  versionCode: 4,
+  version: '1.0.4',
+  versionCode: 5,
   channel: 'stable',
-  releaseDate: '2026-12-28',
-  releaseTitle: 'Animix v1.0.3 · Assinatura Fixa de Atualizações e Tela Limpa de Login Google',
+  releaseDate: '2026-12-29',
+  releaseTitle: 'Animix v1.0.4 · Nova Identidade, Capas Oficiais, PT-BR Aprimorado e Experiência Nativa',
   minAndroidSdk: 24,
   targetAndroidSdk: 35,
   changelog: [
-    'Remoção completa da imagem de splash no diálogo de autenticação Google',
-    'Janela de login Google em tela cheia com barra superior limpa e moderna',
-    'Keystore permanente configurado para permitir atualização direta do APK sem desinstalar',
-    'Sincronização de insets seguros e compatibilidade aprimorada com Android 15',
+    'Nova logo e ícones oficiais do Animix no aplicativo e Android',
+    'Sinopses, episódios, gêneros e formatos aprimorados em português (PT-BR)',
+    'Destaques rotativos na tela inicial e exibição da capa oficial nos detalhes',
+    'Correção de títulos relacionados, bloqueio de zoom/cópia no Android e seção de contato em Sobre',
   ],
 };
 

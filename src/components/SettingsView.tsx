@@ -244,17 +244,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             onSelectGenre={onSelectGenre}
           />
 
-          {/* Destaque: Nova função "Termina às HH:MM" */}
-          <div className="mb-4">
-            <ToggleRow
-              title='Mostrar “Termina às HH:MM”'
-              subtitle="Exibe no player a hora prevista de término do episódio"
-              badge="NOVO"
-              checked={settings.player.endsAtEnabled}
-              onChange={(next) => onUpdatePlayerSettings({ endsAtEnabled: next })}
-            />
-          </div>
-
           {/* Lista de seções */}
           <div className="space-y-2.5">
             {[

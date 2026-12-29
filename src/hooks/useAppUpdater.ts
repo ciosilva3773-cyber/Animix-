@@ -11,6 +11,7 @@ import {
   type VersionCheckResponse,
 } from '../data/appVersion';
 import { installApkNative, type NativeUpdateStatus } from '../utils/nativeBridge';
+import { createTimeoutSignal } from '../services/translatePt';
 
 const GITHUB_REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
@@ -59,7 +60,7 @@ async function fetchGithubLatestReleaseDirect(repo: string): Promise<VersionChec
       Accept: 'application/vnd.github+json',
     },
     cache: 'no-store',
-    signal: AbortSignal.timeout(10000),
+    signal: createTimeoutSignal(10000),
   });
 
   if (ghResp.status === 404) {
@@ -217,7 +218,7 @@ export function useAppUpdater() {
           try {
             const resp = await fetch(`/api/app/version${suffix}`, {
               cache: 'no-store',
-              signal: AbortSignal.timeout(9000),
+              signal: createTimeoutSignal(9000),
             });
             const ct = resp.headers.get('content-type') || '';
             if (resp.ok && ct.includes('application/json')) {

@@ -36,7 +36,9 @@ import {
   fetchAddonCatalog,
   fetchAddonManifest,
   fetchAddonMeta,
+  resolveAnimeMappings,
 } from '../services/stremio';
+import { isLikelyPortuguese, translateToPtBr } from '../services/translatePt';
 import {
   fetchAiringCalendarForLibrary,
   fetchRealAnimeDetails,
@@ -1686,6 +1688,21 @@ export function useNuvioStore() {
     async (type: MediaType, id: string, hintMeta?: MetaPreview): Promise<MetaPreview | null> => {
       const local = hintMeta ?? allKnownMeta.find((m) => m.id === id);
 
+      const ensurePtMeta = async (item: MetaPreview | null): Promise<MetaPreview | null> => {
+        if (!item) return null;
+        if (item.description && !isLikelyPortuguese(item.description)) {
+          try {
+            const ptDesc = await translateToPtBr(item.description);
+            if (ptDesc && ptDesc !== item.description) {
+              return { ...item, description: ptDesc };
+            }
+          } catch {
+            // mantém descrição atual se tradução falhar
+          }
+        }
+        return item;
+      };
+
       const tryResolveAniListId = async (anilistNum: number): Promise<MetaPreview | null> => {
         if (!Number.isFinite(anilistNum) || anilistNum <= 0) return null;
         try {
@@ -1703,7 +1720,27 @@ export function useNuvioStore() {
       if (id.startsWith('anilist:')) {
         const numericId = Number(id.replace('anilist:', ''));
         const detailed = await tryResolveAniListId(numericId);
-        return detailed ?? local ?? null;
+        return (await ensurePtMeta(detailed ?? local ?? null));
+      }
+
+      if (local?.anilistId) {
+        const detailed = await tryResolveAniListId(local.anilistId);
+        if (detailed) return detailed;
+      }
+
+      // 1. Tenta mapeamento oficial via AniZip (kitsu_id / mal_id -> anilist_id exato)
+      try {
+        const mappings = await resolveAnimeMappings({
+          metaId: id,
+          kitsuId: local?.kitsuId,
+          idMal: local?.idMal,
+        });
+        if (mappings?.anilistId) {
+          const detailed = await tryResolveAniListId(mappings.anilistId);
+          if (detailed) return detailed;
+        }
+      } catch {
+        // segue para meta de addon / busca por título estrita
       }
 
       let candidateName = local?.name;
@@ -1731,17 +1768,24 @@ export function useNuvioStore() {
         }
       }
 
-      if (candidateName && candidateType === 'series') {
+      if (candidateName) {
         const targetKeys = new Set(
-          [candidateName, ...(local?.altTitles ?? [])]
+          [candidateName, ...(local?.altTitles ?? []), ...(fetchedAddonMeta?.altTitles ?? [])]
             .map((t) => normalizeSeriesKey(t))
             .filter((k) => k.length >= 2),
         );
+        const isStrictTitleMatch = (item: MetaPreview) => {
+          const candKeys = [item.name, ...(item.altTitles ?? [])]
+            .map((t) => normalizeSeriesKey(t))
+            .filter((k) => k.length >= 2);
+          return candKeys.some((ck) => targetKeys.has(ck));
+        };
+
         const knownAniList = allKnownMeta.find(
           (m) =>
             m.id.startsWith('anilist:') &&
-            m.type === 'series' &&
-            [m.name, ...(m.altTitles ?? [])].some((t) => targetKeys.has(normalizeSeriesKey(t))),
+            m.type === candidateType &&
+            isStrictTitleMatch(m),
         );
         if (knownAniList?.anilistId) {
           const detailed = await tryResolveAniListId(knownAniList.anilistId);
@@ -1751,13 +1795,12 @@ export function useNuvioStore() {
         try {
           const cleanQuery = stripSeasonSuffix(candidateName);
           const searched = await searchRealAnime(cleanQuery);
-          const matched =
-            searched.find(
-              (m) =>
-                m.type === 'series' &&
-                m.anilistId &&
-                [m.name, ...(m.altTitles ?? [])].some((t) => targetKeys.has(normalizeSeriesKey(t))),
-            ) ?? searched.find((m) => m.type === 'series' && m.anilistId);
+          const matched = searched.find(
+            (m) =>
+              m.anilistId &&
+              m.type === candidateType &&
+              isStrictTitleMatch(m),
+          );
           if (matched?.anilistId) {
             const detailed = await tryResolveAniListId(matched.anilistId);
             if (detailed) return detailed;
@@ -1767,9 +1810,9 @@ export function useNuvioStore() {
         }
       }
 
-      if (fetchedAddonMeta) return fetchedAddonMeta;
+      if (fetchedAddonMeta) return ensurePtMeta(fetchedAddonMeta);
       if (local && (local.videos || local.type === 'movie')) {
-        return local;
+        return ensurePtMeta(local);
       }
 
       const metaAddons = addons.filter(
@@ -1780,12 +1823,12 @@ export function useNuvioStore() {
       for (const addon of metaAddons) {
         try {
           const fetched = await fetchAddonMeta(addon, type, id);
-          if (fetched) return fetched;
+          if (fetched) return ensurePtMeta(fetched);
         } catch {
           // tenta o próximo addon
         }
       }
-      return local ?? null;
+      return ensurePtMeta(local ?? null);
     },
     [addons, allKnownMeta, mergePeople],
   );

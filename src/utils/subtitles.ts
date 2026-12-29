@@ -1,3 +1,5 @@
+import { createTimeoutSignal } from '../services/translatePt';
+
 export interface SubtitleCue {
   start: number;
   end: number;
@@ -113,7 +115,7 @@ export function getActiveSubtitleText(
 }
 
 export async function fetchAndParseSubtitleTrack(url: string): Promise<SubtitleCue[]> {
-  const res = await fetch(url, { signal: AbortSignal.timeout(9000) });
+  const res = await fetch(url, { signal: createTimeoutSignal(9000) });
   if (!res.ok) {
     throw new Error(`HTTP ${res.status} ao baixar legenda`);
   }

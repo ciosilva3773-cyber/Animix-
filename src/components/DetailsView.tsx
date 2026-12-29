@@ -14,7 +14,13 @@ import {
   MetaPreview,
   PersonProfile,
 } from '../types/nuvio';
-import { getCachedPt, isLikelyPortuguese, translateToPtBr } from '../services/translatePt';
+import {
+  getCachedPt,
+  isLikelyPortuguese,
+  translateBatchToPtBr,
+  translateToPtBr,
+} from '../services/translatePt';
+import { FORMAT_PT_MAP, GENRE_PT_MAP } from '../services/xperienceAnime';
 import { resolveAnimeAgeRating } from '../utils/ageRating';
 import { AgeRatingBadge } from './AgeRatingBadge';
 import { MediaImage } from './MediaImage';
@@ -86,7 +92,7 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
       return;
     }
     const cached = getCachedPt(raw);
-    if (cached) {
+    if (cached && isLikelyPortuguese(cached)) {
       setPtDescription(cached);
       return;
     }
@@ -108,6 +114,45 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
       .filter((v) => v.season === activeSeason)
       .sort((a, b) => a.episode - b.episode);
   }, [meta.videos, activeSeason]);
+
+  const [ptEpisodeMap, setPtEpisodeMap] = useState<
+    Record<string, { title?: string; overview?: string }>
+  >({});
+
+  useEffect(() => {
+    if (seasonEpisodes.length === 0) return;
+    const toTranslate: Array<{ id: string; field: 'title' | 'overview'; raw: string }> = [];
+    seasonEpisodes.slice(0, 60).forEach((ep) => {
+      if (ep.title && !getCachedPt(ep.title) && !isLikelyPortuguese(ep.title)) {
+        toTranslate.push({ id: ep.id, field: 'title', raw: ep.title });
+      }
+      if (ep.overview && !getCachedPt(ep.overview) && !isLikelyPortuguese(ep.overview)) {
+        toTranslate.push({ id: ep.id, field: 'overview', raw: ep.overview });
+      }
+    });
+    if (toTranslate.length === 0) return;
+
+    let cancelled = false;
+    translateBatchToPtBr(toTranslate.map((t) => t.raw)).then((results) => {
+      if (cancelled) return;
+      setPtEpisodeMap((prev) => {
+        const next = { ...prev };
+        toTranslate.forEach((entry, idx) => {
+          const translated = results[idx];
+          if (translated) {
+            next[entry.id] = {
+              ...(next[entry.id] ?? {}),
+              [entry.field]: translated,
+            };
+          }
+        });
+        return next;
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [meta.id, activeSeason, seasonEpisodes]);
 
   const inLibrary = libraryStatus !== null;
   const hasResume = Boolean(continueWatchingItem);
@@ -160,14 +205,14 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
   }, [meta.ratings]);
 
   return (
-    <div className="min-h-screen bg-[#090909] pb-[calc(7.5rem+var(--safe-bottom))] md:pb-16 animate-nuvio-sheet">
-      {/* Hero com Prévia HD animada */}
-      <div className="relative overflow-hidden min-h-[360px] sm:min-h-[460px] flex flex-col justify-end">
-        <div className="absolute inset-0 nuvio-grain preview-zoom">
+    <div className="min-h-screen w-full max-w-full overflow-x-clip bg-[#090909] pb-[calc(7.5rem+var(--safe-bottom))] md:pb-16 animate-nuvio-sheet">
+      {/* Hero em tela cheia com a capa oficial do anime */}
+      <div className="relative overflow-hidden min-h-[410px] sm:min-h-[500px] flex flex-col justify-end">
+        <div className="absolute inset-0 nuvio-grain">
           <MediaImage
-            src={meta.background || meta.poster}
+            src={meta.poster || meta.background}
             alt={meta.name}
-            className="w-full h-full object-cover"
+            className="w-full h-full object-cover object-[center_20%]"
             fallbackLabel={meta.name}
           />
         </div>
@@ -175,11 +220,11 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
           className="absolute inset-0"
           style={{
             background:
-              'linear-gradient(180deg, rgba(9,9,9,0.58) 0%, rgba(9,9,9,0.14) 38%, rgba(9,9,9,0.88) 80%, #090909 100%)',
+              'linear-gradient(180deg, rgba(9,9,9,0.52) 0%, rgba(9,9,9,0.12) 40%, rgba(9,9,9,0.88) 80%, #090909 100%)',
           }}
         />
 
-        {/* Botões superiores */}
+        {/* Botão voltar */}
         <div className="relative z-10 max-w-5xl w-full mx-auto px-4 sm:px-8 pt-[calc(4.75rem+var(--safe-top))] mb-auto flex items-center justify-between gap-2">
           <button
             type="button"
@@ -189,22 +234,10 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
           >
             <ChevronLeft className="w-5 h-5" />
           </button>
-
-          <button
-            type="button"
-            onClick={() => onSelectSource(meta, seasonEpisodes[0])}
-            className="px-3.5 h-9 rounded-full glass-chip text-[11.5px] font-medium text-white inline-flex items-center gap-2 cursor-pointer hover:bg-white/15 transition"
-          >
-            <span
-              className="w-1.5 h-1.5 rounded-full pulse-dot"
-              style={{ backgroundColor: 'var(--nuvio-accent)' }}
-            />
-            Prévia HD
-          </button>
         </div>
 
         {/* Título e metadados */}
-        <div className="relative z-10 max-w-5xl w-full mx-auto px-4 sm:px-8 pb-4 pt-16 sm:pt-24">
+        <div className="relative z-10 max-w-5xl w-full mx-auto px-4 sm:px-8 pb-4 pt-20 sm:pt-28">
           <div className="flex flex-wrap items-center gap-1.5 mb-2.5">
             <AgeRatingBadge rating={resolveAnimeAgeRating(meta)} size="sm" />
             {(meta.audioTags ?? []).map((tag) => (
@@ -216,29 +249,33 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
                 {tag}
               </span>
             ))}
-            {(meta.badges ?? ['1080p', 'BD']).map((b) => (
+            {(meta.badges ?? [meta.type === 'movie' ? 'FILME' : 'ANIME', 'HD']).map((b) => (
               <span
                 key={b}
                 className="px-2 py-0.5 rounded border border-white/20 text-[10.5px] text-white/90"
               >
-                {b}
+                {FORMAT_PT_MAP[b] ?? b}
               </span>
             ))}
           </div>
 
-          <h1 className="font-display text-[26px] sm:text-[42px] leading-[1.05] font-bold tracking-tight text-white">
+          <h1 className="font-display text-[26px] sm:text-[42px] leading-[1.05] font-bold tracking-tight text-white break-words">
             {meta.name}
           </h1>
 
-          <div className="flex flex-wrap items-center gap-2 text-[12.5px] sm:text-[13.5px] text-white/80 mt-2 font-medium">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] sm:text-[13.5px] text-white/80 mt-2 font-medium">
             {meta.imdbRating && (
               <span className="text-white font-semibold inline-flex items-center gap-1">
                 <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
                 {meta.imdbRating.toFixed(1)}
               </span>
             )}
-            <span>·</span>
-            <span>{meta.year}</span>
+            {meta.year && (
+              <>
+                <span>·</span>
+                <span>{meta.year}</span>
+              </>
+            )}
             {meta.runtime && (
               <>
                 <span>·</span>
@@ -348,7 +385,7 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
               key={g}
               className="px-3 py-1.5 rounded-full bg-[#171717] border border-white/10 text-[12px] text-[#A3A3A8]"
             >
-              {g}
+              {GENRE_PT_MAP[g] ?? g}
             </span>
           ))}
         </div>
@@ -477,14 +514,14 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[13.5px] font-semibold text-white truncate">
-                          {ep.episode}. {ep.title}
+                          {ep.episode}. {ptEpisodeMap[ep.id]?.title || getCachedPt(ep.title) || ep.title}
                         </span>
                         <span className="text-[11px] text-[#A3A3A8] shrink-0">
                           {isCurrentCw && epRemainingMin !== null ? `${epRemainingMin}m rest.` : `${epDur}m`}
                         </span>
                       </div>
                       <p className="text-[11.5px] text-[#A3A3A8] mt-0.5 line-clamp-1">
-                        {ep.overview}
+                        {ptEpisodeMap[ep.id]?.overview || getCachedPt(ep.overview) || ep.overview}
                       </p>
                       <div className="flex items-center justify-between mt-1 gap-2">
                         {isCurrentCw && epPct > 0 ? (

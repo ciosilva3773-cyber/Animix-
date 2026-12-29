@@ -7,7 +7,12 @@ import {
   StremioManifest,
   SubtitleTrack,
 } from '../types/nuvio';
-import { cleanSourceMetaText, getCachedPt, translateBatchToPtBr } from './translatePt';
+import {
+  cleanSourceMetaText,
+  createTimeoutSignal,
+  getCachedPt,
+  translateBatchToPtBr,
+} from './translatePt';
 import { GENRE_PT_MAP } from './xperienceAnime';
 import { classifyAnimeAgeRating } from '../utils/ageRating';
 import { formatSubtitleLang, isPortugueseSubLang } from '../utils/subtitles';
@@ -34,7 +39,7 @@ export function addonBaseUrl(manifestUrl: string): string {
 
 export async function fetchAddonManifest(rawUrl: string): Promise<{ url: string; manifest: StremioManifest }> {
   const url = normalizeManifestUrl(rawUrl);
-  const res = await fetch(url, { signal: AbortSignal.timeout(9000) });
+  const res = await fetch(url, { signal: createTimeoutSignal(9000) });
   if (!res.ok) {
     throw new Error(`Erro HTTP ${res.status} ao verificar o manifest do addon.`);
   }
@@ -86,6 +91,7 @@ function mapRawMetaToPreview(raw: Record<string, unknown>, addonId: string): Met
     description,
     genres,
     runtime: typeof raw.runtime === 'string' ? raw.runtime : undefined,
+    badges: [type === 'movie' ? 'FILME' : 'ANIME', 'HD'],
     imdbRating: rawRating && !Number.isNaN(rawRating) ? rawRating : undefined,
     ratings: rawRating && !Number.isNaN(rawRating) ? { imdb: rawRating } : undefined,
     certification: classifyAnimeAgeRating({
@@ -132,7 +138,7 @@ export async function fetchAddonCatalog(
   const suffix = extras.length > 0 ? `/${extras.join('&')}.json` : '.json';
   const endpoint = `${base}/catalog/${encodeURIComponent(type)}/${encodeURIComponent(catalogId)}${suffix}`;
 
-  const res = await fetch(endpoint, { signal: AbortSignal.timeout(8000) });
+  const res = await fetch(endpoint, { signal: createTimeoutSignal(8000) });
   if (!res.ok) throw new Error(`Catalog HTTP ${res.status}`);
   const data = (await res.json()) as { metas?: Array<Record<string, unknown>> };
   if (!Array.isArray(data.metas)) return [];
@@ -148,7 +154,7 @@ export async function fetchAddonMeta(
 ): Promise<MetaPreview | null> {
   const base = addonBaseUrl(addon.url);
   const endpoint = `${base}/meta/${encodeURIComponent(type)}/${encodeURIComponent(id)}.json`;
-  const res = await fetch(endpoint, { signal: AbortSignal.timeout(8000) });
+  const res = await fetch(endpoint, { signal: createTimeoutSignal(8000) });
   if (!res.ok) return null;
   const data = (await res.json()) as { meta?: Record<string, unknown> };
   if (!data.meta) return null;
@@ -203,7 +209,7 @@ export async function fetchAddonStreams(
     streamAddons.map(async (addon) => {
       const base = addonBaseUrl(addon.url);
       const endpoint = `${base}/stream/${encodeURIComponent(type)}/${encodeURIComponent(videoId)}.json`;
-      const res = await fetch(endpoint, { signal: AbortSignal.timeout(5500) });
+      const res = await fetch(endpoint, { signal: createTimeoutSignal(5500) });
       if (!res.ok) return [] as StreamItem[];
       const data = (await res.json()) as { streams?: Array<Record<string, unknown>> };
       if (!Array.isArray(data.streams)) return [];
@@ -251,7 +257,7 @@ export async function fetchAddonSubtitles(
     subAddons.map(async (addon) => {
       const base = addonBaseUrl(addon.url);
       const endpoint = `${base}/subtitles/${encodeURIComponent(type)}/${encodeURIComponent(videoId)}.json`;
-      const res = await fetch(endpoint, { signal: AbortSignal.timeout(6000) });
+      const res = await fetch(endpoint, { signal: createTimeoutSignal(6000) });
       if (!res.ok) return [] as SubtitleTrack[];
       const data = (await res.json()) as { subtitles?: Array<Record<string, unknown>> };
       if (!Array.isArray(data.subtitles)) return [];
@@ -475,7 +481,7 @@ export async function resolveAnimeMappings(hints?: AnimeLookupHints): Promise<An
 
   try {
     const res = await fetch(`https://api.ani.zip/mappings?${queryParam}`, {
-      signal: AbortSignal.timeout(5000),
+      signal: createTimeoutSignal(5000),
     });
     if (!res.ok) {
       animeMappingsCache.set(queryParam, null);
@@ -542,7 +548,7 @@ export async function resolveImdbIdForAnime(
   for (const name of uniqueCandidates) {
     try {
       const endpoint = `https://v3-cinemeta.strem.io/catalog/${catType}/top/search=${encodeURIComponent(name)}.json`;
-      const res = await fetch(endpoint, { signal: AbortSignal.timeout(5000) });
+      const res = await fetch(endpoint, { signal: createTimeoutSignal(5000) });
       if (!res.ok) continue;
       const data = (await res.json()) as {
         metas?: Array<{ id?: string; name?: string; releaseInfo?: string; year?: string | number }>;
@@ -560,7 +566,7 @@ export async function resolveImdbIdForAnime(
         rawMetas.slice(0, 6).map(async (item) => {
           const metaRes = await fetch(
             `https://v3-cinemeta.strem.io/meta/${catType}/${encodeURIComponent(item.id)}.json`,
-            { signal: AbortSignal.timeout(4500) },
+            { signal: createTimeoutSignal(4500) },
           );
           if (!metaRes.ok) return null;
           const metaJson = (await metaRes.json()) as {

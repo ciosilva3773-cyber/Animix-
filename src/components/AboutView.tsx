@@ -3,10 +3,14 @@ import {
   CheckCircle2,
   Code2,
   Database,
+  ExternalLink,
   Globe,
   Info,
   Layers,
   Lock,
+  Mail,
+  MessageSquare,
+  Phone,
   Scale,
   ShieldCheck,
 } from 'lucide-react';
@@ -98,6 +102,69 @@ export const AboutView: React.FC = () => {
               <span className="text-white font-medium text-right">{item.value}</span>
             </div>
           ))}
+        </div>
+      </section>
+
+      {/* Contato, suporte e sugestões */}
+      <section className="rounded-2xl bg-[#171717] border border-white/10 p-4 sm:p-5 space-y-3">
+        <div className="flex items-center gap-2.5 text-white">
+          <MessageSquare className="w-4 h-4" style={{ color: 'var(--nuvio-accent)' }} />
+          <h3 className="text-[14.5px] font-semibold">Contato, suporte e sugestões</h3>
+        </div>
+        <p className="text-[12.5px] text-[#B5B5BC] leading-relaxed">
+          Encontrou algum problema, precisa de suporte ou quer enviar sugestões para o Animix?
+          Fale diretamente pelos canais abaixo:
+        </p>
+        <div className="space-y-2">
+          <a
+            href="tel:+557599974114"
+            className="flex items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/8 hover:border-white/20 px-3.5 py-2.5 transition"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-8 h-8 rounded-lg bg-white/5 border border-white/8 flex items-center justify-center text-white/85 shrink-0">
+                <Phone className="w-3.5 h-3.5" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-[11px] text-[#A3A3A8]">Telefone</div>
+                <div className="text-[13px] font-medium text-white truncate">+55 75 9997-4114</div>
+              </div>
+            </div>
+            <ExternalLink className="w-3.5 h-3.5 text-[#6E6E73] shrink-0" />
+          </a>
+
+          <a
+            href="mailto:ciosilva3773@gmail.com"
+            className="flex items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/8 hover:border-white/20 px-3.5 py-2.5 transition"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-8 h-8 rounded-lg bg-white/5 border border-white/8 flex items-center justify-center text-white/85 shrink-0">
+                <Mail className="w-3.5 h-3.5" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-[11px] text-[#A3A3A8]">E-mail</div>
+                <div className="text-[13px] font-medium text-white truncate">ciosilva3773@gmail.com</div>
+              </div>
+            </div>
+            <ExternalLink className="w-3.5 h-3.5 text-[#6E6E73] shrink-0" />
+          </a>
+
+          <a
+            href="https://instagram.com/goldwiinng"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/8 hover:border-white/20 px-3.5 py-2.5 transition"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-8 h-8 rounded-lg bg-white/5 border border-white/8 flex items-center justify-center text-white/85 shrink-0">
+                <Globe className="w-3.5 h-3.5" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-[11px] text-[#A3A3A8]">Instagram</div>
+                <div className="text-[13px] font-medium text-white truncate">@goldwiinng</div>
+              </div>
+            </div>
+            <ExternalLink className="w-3.5 h-3.5 text-[#6E6E73] shrink-0" />
+          </a>
         </div>
       </section>
 

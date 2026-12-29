@@ -1,5 +1,6 @@
 import { MetaPreview } from '../types/nuvio';
 import { resolveAnimeMappings } from './stremio';
+import { createTimeoutSignal } from './translatePt';
 
 export type SkipSegmentType = 'op' | 'ed' | 'recap';
 
@@ -72,7 +73,7 @@ async function queryAniSkip(
       : 0;
   const url = `https://api.aniskip.com/v2/skip-times/${malId}/${episodeNumber}?types=op&types=ed&types=recap&episodeLength=${lenParam}`;
 
-  const res = await fetch(url, { signal: AbortSignal.timeout(6000) });
+  const res = await fetch(url, { signal: createTimeoutSignal(6000) });
   if (res.status === 404) return null;
   if (!res.ok) return null;
 

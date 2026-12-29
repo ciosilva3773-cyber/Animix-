@@ -32,6 +32,7 @@ import {
   XperienceFolder,
 } from '../types/nuvio';
 import { getCachedPt, isLikelyPortuguese, translateToPtBr } from '../services/translatePt';
+import { FORMAT_PT_MAP, GENRE_PT_MAP } from '../services/xperienceAnime';
 import { resolveAnimeAgeRating } from '../utils/ageRating';
 import { AgeRatingBadge } from './AgeRatingBadge';
 import { MediaImage } from './MediaImage';
@@ -115,7 +116,7 @@ const HOME_CATEGORY_CHIPS = [
   'Psicológico',
   'Ficção Científica',
   'Mecha',
-  'Slice of Life',
+  'Cotidiano',
   'Esportes',
   'Sobrenatural',
   'Terror',
@@ -334,7 +335,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
         const yr = Number(item.year);
         return Number.isFinite(yr) && yr > 1960 && yr < 2015;
       }
-      return item.genres.some((g) => g.toLowerCase() === target);
+      if (activeCategory === 'Cotidiano') {
+        return item.genres.some((g) => {
+          const lower = g.toLowerCase();
+          return lower === 'cotidiano' || lower === 'slice of life';
+        });
+      }
+      return item.genres.some((g) => (GENRE_PT_MAP[g] ?? g).toLowerCase() === target);
     });
   }, [activeCategory, allKnownMeta]);
 
@@ -806,8 +813,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
   };
 
   return (
-    <div className="min-h-screen pb-[calc(7.5rem+var(--safe-bottom))] md:pb-16 animate-nuvio-fade">
-      {/* Hero Carrossel (Rolagem Manual e Automática) */}
+    <div className="min-h-screen w-full max-w-full overflow-x-clip pb-[calc(7.5rem+var(--safe-bottom))] md:pb-16 animate-nuvio-fade">
+      {/* Hero Carrossel (Rolagem por gesto e automática) */}
       <section
         className="relative overflow-hidden min-h-[470px] sm:min-h-[560px] lg:min-h-[620px] flex flex-col justify-end select-none"
         onMouseEnter={() => setHeroPausedByUser(true)}
@@ -851,28 +858,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
           }}
         />
 
-        {/* Setas laterais de navegação manual (desktop/tablet) */}
-        {slideCount > 1 && (
-          <>
-            <button
-              type="button"
-              onClick={goToPrevHero}
-              className="hidden sm:flex absolute left-4 lg:left-6 top-1/2 -translate-y-1/2 z-20 w-10 h-10 rounded-full glass-chip text-white items-center justify-center hover:bg-white/20 transition cursor-pointer"
-              aria-label="Destaque anterior"
-            >
-              <ChevronLeft className="w-5 h-5" />
-            </button>
-            <button
-              type="button"
-              onClick={goToNextHero}
-              className="hidden sm:flex absolute right-4 lg:right-6 top-1/2 -translate-y-1/2 z-20 w-10 h-10 rounded-full glass-chip text-white items-center justify-center hover:bg-white/20 transition cursor-pointer"
-              aria-label="Próximo destaque"
-            >
-              <ChevronRight className="w-5 h-5" />
-            </button>
-          </>
-        )}
-
         {/* Conteúdo principal do Hero */}
         <div className="relative z-10 max-w-[1440px] w-full mx-auto px-4 sm:px-14 lg:px-20 pb-6 pt-[calc(5.25rem+var(--safe-top))] sm:pt-[calc(8.5rem+var(--safe-top))]">
           <div className="max-w-xl">
@@ -884,7 +869,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 Em Destaque
               </span>
               <span className="text-[12px] text-white/85 font-medium">
-                {hero.type === 'series' ? 'Anime' : 'Filme'} · {hero.genres.slice(0, 2).join(' · ')}
+                {hero.type === 'series' ? 'Anime' : 'Filme'} ·{' '}
+                {hero.genres
+                  .slice(0, 2)
+                  .map((g) => GENRE_PT_MAP[g] ?? g)
+                  .join(' · ')}
                 {hero.seasonLabel ? ` · ${hero.seasonLabel}` : ''}
               </span>
             </div>
@@ -917,7 +906,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               )}
               {hero.badges?.[0] && (
                 <span className="px-2 py-0.5 rounded border border-white/25 text-[10.5px] text-white/90">
-                  {hero.badges[0]}
+                  {FORMAT_PT_MAP[hero.badges[0]] ?? hero.badges[0]}
                 </span>
               )}
             </div>
@@ -979,26 +968,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
                       />
                     );
                   })}
-                </div>
-
-                {/* Controles compactos para mobile */}
-                <div className="flex sm:hidden items-center gap-1.5 ml-auto">
-                  <button
-                    type="button"
-                    onClick={goToPrevHero}
-                    className="w-8 h-8 rounded-full glass-chip text-white flex items-center justify-center active:scale-95 transition cursor-pointer"
-                    aria-label="Destaque anterior"
-                  >
-                    <ChevronLeft className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={goToNextHero}
-                    className="w-8 h-8 rounded-full glass-chip text-white flex items-center justify-center active:scale-95 transition cursor-pointer"
-                    aria-label="Próximo destaque"
-                  >
-                    <ChevronRight className="w-4 h-4" />
-                  </button>
                 </div>
 
                 <span className="hidden sm:inline text-[11px] font-medium text-white/55 tabular-nums ml-1">

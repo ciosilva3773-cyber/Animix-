@@ -61,6 +61,9 @@ export default function App() {
   const [activeFolder, setActiveFolder] = useState<XperienceFolder | null>(null);
   const [resolvingMeta, setResolvingMeta] = useState(false);
   const [settingsPanelRequest, setSettingsPanelRequest] = useState<SettingsPanel | undefined>(undefined);
+  const [heroRotationSeed] = useState<number>(
+    () => Math.floor(Date.now() / (1000 * 60 * 5)) + Math.floor(Math.random() * 97),
+  );
 
   useEffect(() => {
     if (selectedTab !== 'settings' && settingsPanelRequest) {
@@ -131,10 +134,57 @@ export default function App() {
       Boolean,
     ) as MetaPreview[];
     if (pinned.length > 0) return pinned;
-    return store.allKnownMeta.filter((m) => Boolean(m.background)).slice(0, 5).length > 0
-      ? store.allKnownMeta.filter((m) => Boolean(m.background)).slice(0, 5)
-      : store.allKnownMeta.slice(0, 5);
-  }, [store.allKnownMeta]);
+
+    const priorityRowIds = [
+      'anime_this_season',
+      'streaming_hidive_series',
+      'anime_trending_series',
+      'anime_trending_movies',
+      'kb_crunchyroll_top50_series',
+      'anime_favorites',
+      'anime_best_series',
+      'anime_action_shonen',
+      'anime_fantasy_isekai',
+    ];
+    const sectionItemsById = new Map(store.homeSections.map((s) => [s.id, s.items]));
+    const rowLists = priorityRowIds
+      .map((id) => (sectionItemsById.get(id) ?? []).filter((m) => Boolean(m.background || m.poster)))
+      .filter((arr) => arr.length > 0);
+
+    // Intercala itens de diferentes fileiras ao vivo para evitar repetição fixa
+    const poolMap = new Map<string, MetaPreview>();
+    const maxLen = rowLists.reduce((max, arr) => Math.max(max, arr.length), 0);
+    for (let i = 0; i < Math.min(maxLen, 10); i++) {
+      for (const list of rowLists) {
+        const candidate = list[i];
+        if (candidate && !poolMap.has(candidate.id)) {
+          poolMap.set(candidate.id, candidate);
+        }
+      }
+    }
+
+    if (poolMap.size === 0) {
+      store.allKnownMeta.slice(0, 18).forEach((m) => {
+        if (!poolMap.has(m.id)) poolMap.set(m.id, m);
+      });
+    }
+
+    const pool = Array.from(poolMap.values()).filter((m) => Boolean(m.background || m.poster));
+    if (pool.length <= 6) return pool;
+
+    // Embaralhamento determinístico por sessão/rotação garantindo mix de séries e filmes em alta
+    const withBg = pool.filter((m) => Boolean(m.background && m.background !== m.poster));
+    const source = withBg.length >= 8 ? withBg : pool;
+    const scored = source.map((item, idx) => {
+      let hash = (heroRotationSeed * 2654435761 + idx * 1597334677) >>> 0;
+      for (let c = 0; c < item.id.length; c++) {
+        hash = ((hash << 5) - hash + item.id.charCodeAt(c)) >>> 0;
+      }
+      return { item, key: hash };
+    });
+    scored.sort((a, b) => a.key - b.key);
+    return scored.slice(0, 6).map((entry) => entry.item);
+  }, [store.homeSections, store.allKnownMeta, heroRotationSeed]);
 
   const openMeta = (meta: MetaPreview) => {
     setSelectedPersonId(null);
