@@ -1,5 +1,7 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
+  ArrowLeft,
   Bookmark,
   BookmarkPlus,
   Clock,
@@ -45,6 +47,7 @@ interface PartyChatPanelProps {
   isHost: boolean;
   compact?: boolean;
   fillHeight?: boolean;
+  mediaOverlayContainer?: HTMLElement | null;
   currentVideoSeconds?: number;
   getCurrentVideoSeconds?: () => number;
   onTriggerFloatingEmoji?: (emoji: string) => void;
@@ -74,6 +77,7 @@ export const PartyChatPanel: React.FC<PartyChatPanelProps> = memo(({
   isHost,
   compact = false,
   fillHeight = false,
+  mediaOverlayContainer = null,
   currentVideoSeconds,
   getCurrentVideoSeconds,
   onTriggerFloatingEmoji,
@@ -595,61 +599,80 @@ export const PartyChatPanel: React.FC<PartyChatPanelProps> = memo(({
         )}
       </div>
 
-      {/* Gaveta espaçosa de GIFs / Figurinhas / Frases — sobrepõe a área de mensagens no modo lateral para aproveitar 100% da altura */}
-      {drawerTab && (
-        <div
-          className={
-            fillHeight
-              ? 'absolute inset-0 z-20 rounded-2xl bg-[#16161b]/95 backdrop-blur-xl border border-white/15 p-3 flex flex-col animate-nuvio-tab shadow-2xl'
-              : 'mt-2.5 rounded-2xl player-glass-card p-3 animate-nuvio-tab shrink-0 flex flex-col'
-          }
-        >
-          <div className="flex items-center justify-between gap-2 mb-2.5 shrink-0">
-            <div className="flex items-center gap-1 p-1 rounded-xl player-glass-track">
-              <button
-                type="button"
-                onClick={() => setDrawerTab('gifs')}
-                className={`px-3 py-1.5 rounded-lg text-[12px] font-semibold cursor-pointer transition whitespace-nowrap ${
-                  drawerTab === 'gifs'
-                    ? 'bg-white text-[#090909] shadow-sm'
-                    : 'text-[#A3A3A8] hover:text-white'
-                }`}
-              >
-                GIFs
-              </button>
-              <button
-                type="button"
-                onClick={() => setDrawerTab('stickers')}
-                className={`px-3 py-1.5 rounded-lg text-[12px] font-semibold cursor-pointer transition whitespace-nowrap ${
-                  drawerTab === 'stickers'
-                    ? 'bg-white text-[#090909] shadow-sm'
-                    : 'text-[#A3A3A8] hover:text-white'
-                }`}
-              >
-                Figurinhas
-              </button>
-              <button
-                type="button"
-                onClick={() => setDrawerTab('quick')}
-                className={`px-3 py-1.5 rounded-lg text-[12px] font-semibold cursor-pointer transition whitespace-nowrap ${
-                  drawerTab === 'quick'
-                    ? 'bg-white text-[#090909] shadow-sm'
-                    : 'text-[#A3A3A8] hover:text-white'
-                }`}
-              >
-                Frases
-              </button>
+      {/* Gaveta espaçosa de GIFs / Figurinhas / Frases — no modo lateral cobre 100% da altura da gaveta via portal */}
+      {drawerTab && (() => {
+        const useFullDrawerPortal = Boolean(fillHeight && mediaOverlayContainer);
+        const mediaPickerContent = (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={
+              useFullDrawerPortal
+                ? 'absolute inset-0 z-40 bg-[#141418]/[0.96] p-3 flex flex-col animate-nuvio-tab rounded-t-[28px] sm:rounded-t-none sm:rounded-l-[28px]'
+                : fillHeight
+                  ? 'absolute inset-0 z-20 rounded-2xl bg-[#141418]/[0.96] border border-white/15 p-3 flex flex-col animate-nuvio-tab shadow-2xl'
+                  : 'mt-2.5 rounded-2xl player-glass-card p-3 animate-nuvio-tab shrink-0 flex flex-col'
+            }
+          >
+            {/* Cabeçalho ultra-compacto: Voltar · Tabs · Fechar */}
+            <div className="flex items-center gap-2 mb-2 shrink-0">
+              {useFullDrawerPortal && (
+                <button
+                  type="button"
+                  onClick={() => setDrawerTab(null)}
+                  className="w-8 h-8 rounded-full bg-white/[0.09] hover:bg-white/[0.16] text-white flex items-center justify-center cursor-pointer transition shrink-0 active:scale-95"
+                  aria-label="Voltar ao chat"
+                  title="Voltar ao chat"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                </button>
+              )}
+              <div className="flex-1 min-w-0 grid grid-cols-3 gap-1 p-0.5 rounded-xl player-glass-track">
+                <button
+                  type="button"
+                  onClick={() => setDrawerTab('gifs')}
+                  className={`h-8 rounded-lg text-[11.5px] font-semibold cursor-pointer transition whitespace-nowrap ${
+                    drawerTab === 'gifs'
+                      ? 'bg-white text-[#090909] shadow-sm'
+                      : 'text-[#A3A3A8] hover:text-white'
+                  }`}
+                >
+                  GIFs
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDrawerTab('stickers')}
+                  className={`h-8 rounded-lg text-[11.5px] font-semibold cursor-pointer transition whitespace-nowrap ${
+                    drawerTab === 'stickers'
+                      ? 'bg-white text-[#090909] shadow-sm'
+                      : 'text-[#A3A3A8] hover:text-white'
+                  }`}
+                >
+                  Figurinhas
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDrawerTab('quick')}
+                  className={`h-8 rounded-lg text-[11.5px] font-semibold cursor-pointer transition whitespace-nowrap ${
+                    drawerTab === 'quick'
+                      ? 'bg-white text-[#090909] shadow-sm'
+                      : 'text-[#A3A3A8] hover:text-white'
+                  }`}
+                >
+                  Frases
+                </button>
+              </div>
+              {!useFullDrawerPortal && (
+                <button
+                  type="button"
+                  onClick={() => setDrawerTab(null)}
+                  className="w-8 h-8 rounded-full bg-white/[0.08] text-white/80 hover:text-white hover:bg-white/15 flex items-center justify-center cursor-pointer transition shrink-0"
+                  aria-label="Fechar painel"
+                  title="Fechar"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
             </div>
-            <button
-              type="button"
-              onClick={() => setDrawerTab(null)}
-              className="w-8 h-8 rounded-full bg-white/[0.08] text-white/80 hover:text-white hover:bg-white/15 flex items-center justify-center cursor-pointer transition shrink-0"
-              aria-label="Fechar painel"
-              title="Fechar"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
 
           {/* Repositório integrado de GIFs de anime (OtakuGIFs) */}
           {drawerTab === 'gifs' && (
@@ -694,7 +717,7 @@ export const PartyChatPanel: React.FC<PartyChatPanelProps> = memo(({
                 )}
               </div>
 
-              {/* Categorias em faixa confortável */}
+              {/* Categorias em faixa compacta e rolável */}
               <div className="flex items-center gap-1.5 overflow-x-auto nuvio-scrollbar-hide pb-0.5 shrink-0">
                 {GIF_CATEGORIES.map((cat) => (
                   <button
@@ -704,7 +727,7 @@ export const PartyChatPanel: React.FC<PartyChatPanelProps> = memo(({
                       setGifSearch('');
                       setGifMode(cat.id);
                     }}
-                    className={`h-8 px-3 rounded-xl text-[11.5px] font-medium cursor-pointer shrink-0 whitespace-nowrap transition ${
+                    className={`h-7 px-2.5 rounded-lg text-[11px] font-medium cursor-pointer shrink-0 whitespace-nowrap transition ${
                       gifMode === cat.id && !gifSearch.trim()
                         ? 'bg-[var(--nuvio-accent)] text-white shadow-sm'
                         : 'bg-white/[0.07] text-[#B8B8BE] hover:text-white hover:bg-white/[0.12]'
@@ -719,7 +742,7 @@ export const PartyChatPanel: React.FC<PartyChatPanelProps> = memo(({
                     setGifSearch('');
                     setGifMode('saved');
                   }}
-                  className={`h-8 px-3 rounded-xl text-[11.5px] font-medium cursor-pointer shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 transition ${
+                  className={`h-7 px-2.5 rounded-lg text-[11px] font-medium cursor-pointer shrink-0 whitespace-nowrap inline-flex items-center gap-1 transition ${
                     gifMode === 'saved'
                       ? 'bg-[var(--nuvio-accent)] text-white shadow-sm'
                       : 'bg-white/[0.07] text-[#B8B8BE] hover:text-white hover:bg-white/[0.12]'
@@ -734,7 +757,7 @@ export const PartyChatPanel: React.FC<PartyChatPanelProps> = memo(({
                     setGifSearch('');
                     setGifMode('link');
                   }}
-                  className={`h-8 px-3 rounded-xl text-[11.5px] font-medium cursor-pointer shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 transition ${
+                  className={`h-7 px-2.5 rounded-lg text-[11px] font-medium cursor-pointer shrink-0 whitespace-nowrap inline-flex items-center gap-1 transition ${
                     gifMode === 'link'
                       ? 'bg-[var(--nuvio-accent)] text-white shadow-sm'
                       : 'bg-white/[0.07] text-[#B8B8BE] hover:text-white hover:bg-white/[0.12]'
@@ -874,7 +897,7 @@ export const PartyChatPanel: React.FC<PartyChatPanelProps> = memo(({
                               src={g.url}
                               alt={g.label}
                               retryCompact
-                              className="w-full h-24 object-cover group-hover:scale-105 transition-transform"
+                              className="w-full h-28 sm:h-[118px] object-cover group-hover:scale-105 transition-transform"
                             />
                             <span className="absolute inset-x-0 bottom-0 px-2 py-1 text-[10.5px] font-medium text-white bg-gradient-to-t from-black/90 via-black/50 to-transparent truncate text-left">
                               {g.label}
@@ -977,7 +1000,11 @@ export const PartyChatPanel: React.FC<PartyChatPanelProps> = memo(({
             </div>
           )}
         </div>
-      )}
+        );
+        return useFullDrawerPortal && mediaOverlayContainer
+          ? createPortal(mediaPickerContent, mediaOverlayContainer)
+          : mediaPickerContent;
+      })()}
       </div>
 
       {/* Bandeja retrátil fácil de Emojis e Reações ao vivo (não ocupa espaço permanente no chat) */}
@@ -1113,7 +1140,7 @@ export const PartyChatPanel: React.FC<PartyChatPanelProps> = memo(({
             onChange={(e) => setText(e.target.value)}
             placeholder="Mensagem..."
             maxLength={600}
-            className={`w-full h-10 pl-3.5 rounded-xl bg-white/[0.07] border border-white/[0.14] backdrop-blur-md text-[13px] text-white placeholder-white/45 outline-none focus:border-[var(--nuvio-accent)] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] ${
+            className={`w-full h-10 pl-3.5 rounded-xl bg-white/[0.08] border border-white/[0.14] text-[13px] text-white placeholder-white/45 outline-none focus:border-[var(--nuvio-accent)] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] ${
               hasVideoClock ? 'pr-9' : 'pr-3.5'
             }`}
           />

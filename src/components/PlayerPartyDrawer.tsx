@@ -80,6 +80,7 @@ export const PlayerPartyDrawer: React.FC<PlayerPartyDrawerProps> = memo(({
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [mediaOverlayContainer, setMediaOverlayContainer] = useState<HTMLElement | null>(null);
   const prevMsgCountRef = useRef(partyMessages.length);
 
   // Conta mensagens novas enquanto o usuário está na aba Sessão
@@ -129,25 +130,31 @@ export const PlayerPartyDrawer: React.FC<PlayerPartyDrawerProps> = memo(({
 
   return (
     <aside
+      ref={setMediaOverlayContainer}
       onClick={(e) => e.stopPropagation()}
-      className={`relative overflow-hidden w-full h-[58%] sm:h-full sm:w-[44%] sm:min-w-[295px] sm:max-w-[440px] shrink-0 player-glass-drawer border-t sm:border-t-0 sm:border-l rounded-t-[28px] sm:rounded-t-none sm:rounded-l-[28px] flex flex-col p-4 sm:p-5 z-30 will-change-transform transition-[transform,opacity] duration-260 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-        drawerVisible
-          ? 'translate-y-0 sm:translate-x-0 opacity-100'
-          : 'translate-y-6 sm:translate-y-0 sm:translate-x-8 opacity-0 pointer-events-none'
-      }`}
+      data-open={drawerVisible ? 'true' : 'false'}
+      className="absolute inset-x-0 bottom-0 h-[62%] sm:inset-y-0 sm:left-auto sm:right-0 sm:h-full sm:w-[44%] sm:min-w-[300px] sm:max-w-[440px] overflow-hidden player-glass-drawer player-motion-drawer border-t sm:border-t-0 sm:border-l rounded-t-[28px] sm:rounded-t-none sm:rounded-l-[28px] flex flex-col p-3.5 sm:p-4 z-30"
     >
-      {/* Brilho ambiente sutil da arte do anime por trás do vidro */}
+      {/* Brilho sutil zero-custo de GPU (substitui blur-3xl pesado sobre vídeo) */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 -z-10"
+        style={{
+          background:
+            'radial-gradient(120% 80% at 100% 0%, rgba(255,255,255,0.08) 0%, rgba(255,255,255,0.02) 42%, rgba(0,0,0,0.34) 100%)',
+        }}
+      />
       {ambientArt && (
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 -z-10 opacity-30 blur-3xl scale-125 bg-cover bg-center"
-          style={{ backgroundImage: `url(${ambientArt})` }}
+          className="pointer-events-none absolute inset-x-0 top-0 h-28 -z-10 opacity-[0.14] bg-cover bg-center"
+          style={{
+            backgroundImage: `url(${ambientArt})`,
+            maskImage: 'linear-gradient(to bottom, black 0%, transparent 100%)',
+            WebkitMaskImage: 'linear-gradient(to bottom, black 0%, transparent 100%)',
+          }}
         />
       )}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 -z-10 bg-gradient-to-b from-white/[0.06] via-transparent to-black/35"
-      />
 
       {/* Cabeçalho estilo vidro */}
       <div className="relative flex items-center justify-between gap-3 shrink-0">
@@ -270,7 +277,7 @@ export const PlayerPartyDrawer: React.FC<PlayerPartyDrawerProps> = memo(({
                   value={joinInput}
                   onChange={(e) => setJoinInput(e.target.value)}
                   placeholder="Ex.: FBAP8Z"
-                  className="w-full h-11 px-3.5 rounded-xl bg-white/[0.07] border border-white/[0.15] backdrop-blur-md text-[15px] font-mono-num text-white placeholder-white/40 outline-none focus:border-white/50 uppercase tracking-[0.2em] text-center shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
+                  className="w-full h-11 px-3.5 rounded-xl bg-white/[0.07] border border-white/[0.15] text-[15px] font-mono-num text-white placeholder-white/40 outline-none focus:border-white/50 uppercase tracking-[0.2em] text-center shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
                 />
                 {roomError && (
                   <div className="text-[11.5px] text-[#FF4D5A] leading-snug">{roomError}</div>
@@ -461,6 +468,7 @@ export const PlayerPartyDrawer: React.FC<PlayerPartyDrawerProps> = memo(({
                 isHost={partyIsHost}
                 fillHeight
                 compact
+                mediaOverlayContainer={mediaOverlayContainer}
                 currentVideoSeconds={currentVideoSeconds}
                 getCurrentVideoSeconds={getCurrentVideoSeconds}
                 onTriggerFloatingEmoji={onTriggerFloatingEmoji}

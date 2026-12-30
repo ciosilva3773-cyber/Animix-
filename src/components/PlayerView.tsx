@@ -1282,13 +1282,11 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     return () => window.clearTimeout(timer);
   }, [sheet]);
 
-  // Sincroniza relógio e barra de progresso instantaneamente ao revelar HUD ou abrir aba
+  // Sincroniza barra de progresso diretamente no DOM ao revelar HUD (sem disparar segundo render)
   useEffect(() => {
     if (showControls || sheet) {
       const t = currentTimeRef.current;
       const dur = durationRef.current;
-      lastRenderedSecRef.current = Math.floor(t);
-      setCurrentTime(t);
       if (dur > 0) {
         const pct = Math.min(100, Math.max(0, (t / dur) * 100));
         if (progressFillRef.current) progressFillRef.current.style.width = `${pct}%`;
@@ -1298,10 +1296,10 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     }
   }, [showControls, sheet]);
 
-  // Atualiza relógio de término apenas enquanto HUD ou painel Reprodução estiver visível
+  // Atualiza relógio de término periodicamente apenas enquanto HUD ou Reprodução estiver visível
   useEffect(() => {
     if (!showControls && sheet !== 'source') return;
-    setNowTick((n) => n + 1);
+    if (sheet === 'source') setNowTick((n) => n + 1);
     const id = window.setInterval(() => setNowTick((n) => n + 1), 20000);
     return () => window.clearInterval(id);
   }, [showControls, sheet]);
@@ -1433,6 +1431,12 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   const hasModalSheet = Boolean(sheet && sheet !== 'party');
 
   const resetControlsTimer = useCallback(() => {
+    const t = currentTimeRef.current;
+    const wholeSec = Math.floor(t);
+    if (wholeSec !== lastRenderedSecRef.current) {
+      lastRenderedSecRef.current = wholeSec;
+      setCurrentTime(t);
+    }
     setShowControls(true);
     if (controlsTimeoutRef.current) window.clearTimeout(controlsTimeoutRef.current);
     if (playing && !hasModalSheet && !screenLocked && !showSpeedPopover) {
@@ -1720,7 +1724,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
       setShowSpeedPopover(false);
       return;
     }
-    if (sheet && sheet !== 'party') {
+    if (sheet) {
       setSheet(null);
       return;
     }
@@ -1731,7 +1735,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
 
     const now = Date.now();
     const isDoubleTap =
-      now - lastTapRef.current.time < 270 && lastTapRef.current.zone === zone;
+      now - lastTapRef.current.time < 245 && lastTapRef.current.zone === zone;
 
     if (tapTimeoutRef.current) {
       window.clearTimeout(tapTimeoutRef.current);
@@ -1749,7 +1753,13 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     lastTapRef.current = { time: now, zone };
 
     if (!showControlsRef.current) {
-      // Ao mostrar o HUD oculto, responde imediatamente sem espera artificial
+      // Atualiza tempo e exibe HUD em um único batch de renderização
+      const t = currentTimeRef.current;
+      const wholeSec = Math.floor(t);
+      if (wholeSec !== lastRenderedSecRef.current) {
+        lastRenderedSecRef.current = wholeSec;
+        setCurrentTime(t);
+      }
       setShowControls(true);
       return;
     }
@@ -1758,7 +1768,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
       tapTimeoutRef.current = null;
       setShowControls(false);
       setShowSpeedPopover(false);
-    }, 185);
+    }, 145);
   };
 
   const handleStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -1940,14 +1950,13 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   const bufferedPct = duration > 0 ? Math.min(100, Math.max(playedPct, (bufferedEnd / duration) * 100)) : 0;
   const fitLabel = fitMode === 'contain' ? 'Ajustar' : fitMode === 'cover' ? 'Preencher' : 'Zoom';
   const subAppearance = playerSettings.subtitles;
-  const effectiveBottomPct =
-    showControls && !screenLocked
-      ? Math.max(subAppearance.bottomOffset, 16)
-      : subAppearance.bottomOffset;
-
   const isPartyDrawerOpen = sheet === 'party';
   const hudVisible = showControls && !screenLocked;
   const hudCenterVisible = hudVisible && !sheet && !(buffering && !streamError && !autoplayBlocked);
+  const subtitleLiftPx =
+    hudVisible && !isPartyDrawerOpen && subAppearance.bottomOffset < 16
+      ? -(16 - subAppearance.bottomOffset) * 4.5
+      : 0;
 
   const currentAudioLang = useMemo(() => detectStreamAudioLang(currentStream), [currentStream]);
 
@@ -2005,9 +2014,9 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
           resetControlsTimer();
         }
       }}
-      className="fixed inset-0 w-full h-full z-[65] bg-black flex flex-col sm:flex-row overflow-hidden select-none touch-manipulation"
+      className="fixed inset-0 w-full h-full z-[65] bg-black overflow-hidden select-none touch-manipulation"
     >
-      <div className="relative flex-1 min-w-0 min-h-0 h-full flex flex-col justify-between overflow-hidden">
+      <div className="absolute inset-0 w-full h-full flex flex-col justify-between overflow-hidden">
       <input
         ref={localSubInputRef}
         type="file"
@@ -2234,8 +2243,11 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
       {/* Camada de renderização de legendas estilizadas */}
       {activeSubtitleText && (
         <div
-          className="absolute inset-x-6 sm:inset-x-16 z-[15] pointer-events-none flex justify-center transition-all duration-200"
-          style={{ bottom: `${effectiveBottomPct}%` }}
+          className="absolute inset-x-6 sm:inset-x-16 z-[15] pointer-events-none flex justify-center will-change-transform transition-transform duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
+          style={{
+            bottom: `${subAppearance.bottomOffset}%`,
+            transform: `translate3d(0, ${subtitleLiftPx}px, 0)`,
+          }}
         >
           <span
             className="inline-block max-w-3xl px-3.5 py-1.5 rounded-lg text-center whitespace-pre-line leading-snug"
@@ -2396,14 +2408,25 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
         </div>
       )}
 
-      {/* Gradiente contrastante para leitura do HUD */}
+      {/* Faixas de gradiente topo e base (menos overdraw sobre vídeo e animação travada em 60/120fps) */}
       <div
-        className={`absolute inset-0 pointer-events-none transition-opacity duration-200 ${
-          showControls && !screenLocked ? 'opacity-100' : 'opacity-0'
+        aria-hidden="true"
+        className={`absolute inset-x-0 top-0 h-32 pointer-events-none player-motion-hud-fade ${
+          hudVisible && !isPartyDrawerOpen ? 'opacity-100' : 'opacity-0'
         }`}
         style={{
           background:
-            'linear-gradient(180deg, rgba(0,0,0,0.86) 0%, rgba(0,0,0,0.12) 38%, rgba(0,0,0,0.92) 100%)',
+            'linear-gradient(180deg, rgba(0,0,0,0.82) 0%, rgba(0,0,0,0.36) 55%, rgba(0,0,0,0) 100%)',
+        }}
+      />
+      <div
+        aria-hidden="true"
+        className={`absolute inset-x-0 bottom-0 h-48 pointer-events-none player-motion-hud-fade ${
+          hudVisible && !isPartyDrawerOpen ? 'opacity-100' : 'opacity-0'
+        }`}
+        style={{
+          background:
+            'linear-gradient(0deg, rgba(0,0,0,0.9) 0%, rgba(0,0,0,0.45) 58%, rgba(0,0,0,0) 100%)',
         }}
       />
 
@@ -2417,7 +2440,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
               setScreenLocked(false);
               setShowControls(true);
             }}
-            className="min-h-[40px] px-4 rounded-full bg-black/80 border border-white/20 text-white text-[12px] font-medium flex items-center gap-2 shadow-2xl backdrop-blur-md cursor-pointer hover:bg-black"
+            className="min-h-[40px] px-4 rounded-full bg-black/82 border border-white/20 text-white text-[12px] font-medium flex items-center gap-2 shadow-2xl cursor-pointer hover:bg-black"
           >
             <Unlock className="w-4 h-4 text-[var(--nuvio-accent)]" />
             <span>Desbloquear tela</span>
@@ -2427,10 +2450,10 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
 
       {/* Topo do Player personalizado: Voltar à esquerda junto com Anime/Classificação/Episódio · Ajustar/Travar/Sala à direita */}
       <div
-        className={`relative z-20 pointer-events-none flex items-center justify-between gap-3 sm:gap-4 pl-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] sm:px-8 pt-[max(0.75rem,var(--safe-top))] sm:pt-5 will-change-[transform,opacity] transition-[opacity,transform] duration-240 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-          hudVisible
-            ? 'opacity-100 translate-y-0'
-            : 'opacity-0 -translate-y-3'
+        className={`relative z-20 flex items-center justify-between gap-3 sm:gap-4 pl-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] sm:px-8 pt-[max(0.75rem,var(--safe-top))] sm:pt-5 player-motion-hud ${
+          hudVisible && !isPartyDrawerOpen
+            ? 'opacity-100 translate-y-0 pointer-events-auto'
+            : 'opacity-0 -translate-y-2.5 pointer-events-none'
         }`}
       >
         <div className="flex items-center gap-2.5 sm:gap-3.5 min-w-0 flex-1 mr-2">
@@ -2441,9 +2464,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
               e.stopPropagation();
               handleClose();
             }}
-            className={`w-10 h-10 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 text-white flex items-center justify-center transition cursor-pointer shrink-0 backdrop-blur-md shadow-lg active:scale-95 ${
-              hudVisible ? 'pointer-events-auto' : 'pointer-events-none'
-            }`}
+            className="w-10 h-10 rounded-full player-hud-glass text-white flex items-center justify-center transition-transform cursor-pointer shrink-0 active:scale-95"
             aria-label="Voltar"
             title="Voltar"
           >
@@ -2451,10 +2472,10 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
           </button>
 
           <div className="min-w-0 text-left">
-            <h1 className="text-[14.5px] sm:text-[17px] font-bold text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.85)] truncate leading-tight">
+            <h1 className="text-[14.5px] sm:text-[17px] font-bold text-white [text-shadow:0_1px_5px_rgba(0,0,0,0.9)] truncate leading-tight">
               {meta.name}
             </h1>
-            <div className="flex items-center gap-1.5 mt-0.5 text-[10.5px] sm:text-[11.5px] text-white/85 font-medium drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)] min-w-0">
+            <div className="flex items-center gap-1.5 mt-0.5 text-[10.5px] sm:text-[11.5px] text-white/85 font-medium [text-shadow:0_1px_3px_rgba(0,0,0,0.88)] min-w-0">
               <AgeRatingBadge rating={resolveAnimeAgeRating(meta)} size="xs" />
               <span className="truncate">
                 {episode ? `T${episode.season || 1} E${episode.episode || 1}` : 'Filme'}
@@ -2467,19 +2488,17 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
         <div
           onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
-          className={`flex items-center gap-1.5 sm:gap-2 shrink-0 ${
-            hudVisible ? 'pointer-events-auto' : 'pointer-events-none'
-          }`}
+          className="flex items-center gap-1.5 sm:gap-2 shrink-0"
         >
           <button
             type="button"
             onClick={handleCycleFitMode}
-            className="h-9 px-2.5 sm:px-3.5 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 text-white text-[12px] font-medium flex items-center gap-1.5 transition cursor-pointer backdrop-blur-md shadow-lg active:scale-95 whitespace-nowrap"
+            className="h-9 px-2.5 sm:px-3.5 rounded-full player-hud-glass text-white text-[12px] font-medium flex items-center gap-1.5 transition-transform cursor-pointer active:scale-95 whitespace-nowrap"
             title={`Proporção: ${fitLabel}`}
             aria-label="Ajustar proporção da tela"
           >
             <Maximize2 className="w-3.5 h-3.5 shrink-0" />
-            <span className={isPartyDrawerOpen ? 'hidden lg:inline' : 'hidden sm:inline'}>{fitLabel}</span>
+            <span className="hidden sm:inline">{fitLabel}</span>
           </button>
 
           <button
@@ -2488,27 +2507,27 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
               setScreenLocked(true);
               setShowControls(false);
             }}
-            className="h-9 px-2.5 sm:px-3.5 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 text-white text-[12px] font-medium flex items-center gap-1.5 transition cursor-pointer backdrop-blur-md shadow-lg active:scale-95 whitespace-nowrap"
+            className="h-9 px-2.5 sm:px-3.5 rounded-full player-hud-glass text-white text-[12px] font-medium flex items-center gap-1.5 transition-transform cursor-pointer active:scale-95 whitespace-nowrap"
             title="Travar tela"
             aria-label="Travar tela"
           >
             <Lock className="w-3.5 h-3.5 shrink-0" />
-            <span className={isPartyDrawerOpen ? 'hidden lg:inline' : 'hidden sm:inline'}>Travar</span>
+            <span className="hidden sm:inline">Travar</span>
           </button>
 
           <button
             type="button"
             onClick={() => setSheet(isPartyDrawerOpen ? null : 'party')}
-            className={`h-9 px-2.5 sm:px-3.5 rounded-full border text-[12px] font-medium flex items-center gap-1.5 transition cursor-pointer backdrop-blur-md shadow-lg active:scale-95 whitespace-nowrap ${
+            className={`h-9 px-2.5 sm:px-3.5 rounded-full border text-[12px] font-medium flex items-center gap-1.5 transition-transform cursor-pointer shadow-lg active:scale-95 whitespace-nowrap ${
               isPartyDrawerOpen || partyRoom?.active
-                ? 'bg-[#22c55e]/20 border-[#22c55e] text-[#22c55e]'
-                : 'bg-white/[0.08] hover:bg-white/[0.16] border-white/15 text-white'
+                ? 'bg-[#22c55e]/22 border-[#22c55e] text-[#22c55e]'
+                : 'player-hud-glass text-white'
             }`}
             aria-label="Sala"
             title={partyRoom?.active ? `Assistir em grupo · Sala ativa (${partyParticipants.length})` : 'Assistir em grupo (Sala)'}
           >
             <Users className="w-3.5 h-3.5 shrink-0" />
-            <span className={isPartyDrawerOpen ? 'hidden lg:inline' : 'hidden sm:inline'}>
+            <span className="hidden sm:inline">
               {partyRoom?.active ? `Sala (${partyParticipants.length})` : 'Sala'}
             </span>
           </button>
@@ -2517,10 +2536,10 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
 
       {/* Controles centrais centralizados no quadro do vídeo: (-10) translúcido · (Play/Pause) branco sólido · (+10) translúcido */}
       <div
-        className={`absolute inset-0 z-20 pointer-events-none flex items-center justify-center will-change-[transform,opacity] transition-[opacity,transform] duration-220 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+        className={`absolute inset-0 z-20 pointer-events-none flex items-center justify-center player-motion-hud ${
           hudCenterVisible
-            ? 'opacity-100 scale-100'
-            : 'opacity-0 scale-95'
+            ? 'opacity-100 translate-y-0'
+            : 'opacity-0 translate-y-1.5'
         }`}
       >
         <div
@@ -2533,7 +2552,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
           <button
             type="button"
             onClick={() => handleSkipBackward(10)}
-            className="w-[45px] h-[45px] sm:w-[53px] sm:h-[53px] rounded-full bg-white/[0.09] hover:bg-white/[0.18] border border-white/15 text-white text-[12.5px] sm:text-[13.5px] font-semibold font-mono-num flex items-center justify-center backdrop-blur-md shadow-xl hover:scale-105 active:scale-95 transition cursor-pointer shrink-0"
+            className="w-[45px] h-[45px] sm:w-[53px] sm:h-[53px] rounded-full player-hud-glass text-white text-[12.5px] sm:text-[13.5px] font-semibold font-mono-num flex items-center justify-center hover:scale-105 active:scale-95 transition-transform cursor-pointer shrink-0"
             title="Voltar 10 segundos"
             aria-label="Voltar 10 segundos"
           >
@@ -2543,7 +2562,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
           <button
             type="button"
             onClick={handleTogglePlay}
-            className="w-[60px] h-[60px] sm:w-[76px] sm:h-[76px] rounded-full bg-white hover:bg-white/95 text-[#090909] flex items-center justify-center shadow-[0_12px_36px_rgba(0,0,0,0.6)] hover:scale-105 active:scale-95 transition cursor-pointer shrink-0"
+            className="w-[60px] h-[60px] sm:w-[76px] sm:h-[76px] rounded-full bg-white hover:bg-white/95 text-[#090909] flex items-center justify-center shadow-[0_12px_32px_rgba(0,0,0,0.55)] hover:scale-105 active:scale-95 transition-transform cursor-pointer shrink-0"
             aria-label={playing ? 'Pausar' : 'Reproduzir'}
           >
             {playing ? (
@@ -2556,7 +2575,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
           <button
             type="button"
             onClick={() => handleSkipForward(10)}
-            className="w-[45px] h-[45px] sm:w-[53px] sm:h-[53px] rounded-full bg-white/[0.09] hover:bg-white/[0.18] border border-white/15 text-white text-[12.5px] sm:text-[13.5px] font-semibold font-mono-num flex items-center justify-center backdrop-blur-md shadow-xl hover:scale-105 active:scale-95 transition cursor-pointer shrink-0"
+            className="w-[45px] h-[45px] sm:w-[53px] sm:h-[53px] rounded-full player-hud-glass text-white text-[12.5px] sm:text-[13.5px] font-semibold font-mono-num flex items-center justify-center hover:scale-105 active:scale-95 transition-transform cursor-pointer shrink-0"
             title="Avançar 10 segundos"
             aria-label="Avançar 10 segundos"
           >
@@ -2565,19 +2584,19 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
         </div>
       </div>
 
-      {/* Botão flutuante inteligente de abertura/encerramento AniSkip — sempre somente no lado direito */}
+      {/* Botão flutuante inteligente de abertura/encerramento AniSkip — desliza via GPU junto com o HUD */}
       {activeSkipSegment && !screenLocked && !streamError && !sheet && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
-          className={`absolute right-[max(1rem,var(--safe-right))] sm:right-8 z-[24] animate-nuvio-fade transition-all duration-200 ${
-            showControls ? 'bottom-[136px] sm:bottom-[154px]' : 'bottom-6 sm:bottom-10'
+          className={`absolute right-[max(1rem,var(--safe-right))] sm:right-8 bottom-6 sm:bottom-10 z-[24] animate-nuvio-fade will-change-transform transition-transform duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            showControls ? '-translate-y-[112px] sm:-translate-y-[114px]' : 'translate-y-0'
           }`}
         >
           <button
             type="button"
             onClick={() => handleSkipSegment(activeSkipSegment, false)}
-            className="min-h-[38px] px-4 py-1.5 rounded-full bg-white/95 text-[#090909] border border-white/40 text-[12px] sm:text-[12.5px] font-semibold shadow-2xl hover:bg-white active:scale-95 transition cursor-pointer inline-flex items-center gap-2 whitespace-nowrap"
+            className="min-h-[38px] px-4 py-1.5 rounded-full bg-white/95 text-[#090909] border border-white/40 text-[12px] sm:text-[12.5px] font-semibold shadow-2xl hover:bg-white active:scale-95 transition-transform cursor-pointer inline-flex items-center gap-2 whitespace-nowrap"
           >
             <SkipForward className="w-3.5 h-3.5 shrink-0" />
             <span>
@@ -2596,14 +2615,14 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
 
       {/* Base personalizada: tempos acima · barra vermelha · término abaixo · dock de 5 botões */}
       <div
-        className={`relative z-20 pointer-events-none w-full max-w-6xl mx-auto pl-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] sm:px-8 pb-[max(0.75rem,var(--safe-bottom))] sm:pb-5 will-change-[transform,opacity] transition-[opacity,transform] duration-240 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-          hudVisible
-            ? 'opacity-100 translate-y-0'
-            : 'opacity-0 translate-y-3'
+        className={`relative z-20 w-full max-w-6xl mx-auto pl-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] sm:px-8 pb-[max(0.75rem,var(--safe-bottom))] sm:pb-5 player-motion-hud ${
+          hudVisible && !isPartyDrawerOpen
+            ? 'opacity-100 translate-y-0 pointer-events-auto'
+            : 'opacity-0 translate-y-2.5 pointer-events-none'
         }`}
       >
         {/* Linha de tempo decorrido / total acima da barra */}
-        <div className="flex items-center justify-between gap-3 mb-1 text-[11.5px] sm:text-[13px] font-mono-num font-medium text-white/95 drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]">
+        <div className="flex items-center justify-between gap-3 mb-1 text-[11.5px] sm:text-[13px] font-mono-num font-medium text-white/95 [text-shadow:0_1px_4px_rgba(0,0,0,0.9)]">
           <span>{endsInfo.elapsedLabel}</span>
           <span>{endsInfo.totalLabel}</span>
         </div>
@@ -2612,13 +2631,11 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
         <div
           onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
-          className={`relative h-5 flex items-center group ${
-            hudVisible ? 'pointer-events-auto' : 'pointer-events-none'
-          }`}
+          className="relative h-5 flex items-center group"
         >
           <div className="w-full h-1 sm:h-1.5 rounded-full bg-white/20 overflow-hidden relative">
             <div
-              className="absolute inset-y-0 left-0 bg-white/30 transition-all duration-200"
+              className="absolute inset-y-0 left-0 bg-white/30"
               style={{ width: `${bufferedPct}%` }}
             />
             {duration > 0 &&
@@ -2669,7 +2686,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
         </div>
 
         {/* Linha inferior: Termina às / Faltam X min */}
-        <div className="flex items-center justify-between gap-3 mt-1 mb-2.5 sm:mb-3 text-[11px] sm:text-[12.5px] font-medium drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
+        <div className="flex items-center justify-between gap-3 mt-1 mb-2.5 sm:mb-3 text-[11px] sm:text-[12.5px] font-medium [text-shadow:0_1px_3px_rgba(0,0,0,0.9)]">
           <span className="inline-flex items-center gap-1.5 text-white/85 whitespace-nowrap">
             <Clock className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--nuvio-accent)' }} />
             <span>
@@ -2687,7 +2704,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
           onClick={(e) => e.stopPropagation()}
           className={`grid gap-1.5 sm:gap-2.5 ${
             episode && meta.videos && meta.videos.length > 1 ? 'grid-cols-5' : 'grid-cols-3'
-          } ${hudVisible ? 'pointer-events-auto' : 'pointer-events-none'}`}
+          }`}
         >
           {/* 1. Legendas ON/OFF */}
           <button
@@ -2696,18 +2713,16 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
               setShowSpeedPopover(false);
               setSheet(sheet === 'subtitles' ? null : 'subtitles');
             }}
-            className={`h-10 sm:h-11 px-2 sm:px-3 rounded-xl border text-[11.5px] sm:text-[12.5px] font-medium flex items-center justify-center gap-1.5 backdrop-blur-md transition cursor-pointer active:scale-95 whitespace-nowrap overflow-hidden ${
+            className={`h-10 sm:h-11 px-2 sm:px-3 rounded-xl border text-[11.5px] sm:text-[12.5px] font-medium flex items-center justify-center gap-1.5 transition-transform cursor-pointer active:scale-95 whitespace-nowrap overflow-hidden ${
               sheet === 'subtitles'
-                ? 'bg-white/18 border-white/40 text-white'
-                : 'bg-white/[0.06] hover:bg-white/[0.13] border-white/12 text-white/95'
+                ? 'bg-white/20 border-white/40 text-white'
+                : 'player-hud-glass text-white/95'
             }`}
             title="Legendas e sincronização"
             aria-label="Legendas"
           >
             <Subtitles className="w-4 h-4 shrink-0" />
-            <span className={isPartyDrawerOpen ? 'hidden lg:inline truncate' : 'hidden sm:inline truncate'}>
-              Legendas
-            </span>
+            <span className="hidden sm:inline truncate">Legendas</span>
             <span
               className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold leading-none shrink-0 ${
                 selectedSubId !== 'off'
@@ -2726,18 +2741,16 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
               setShowSpeedPopover(false);
               setSheet(sheet === 'audio' ? null : 'audio');
             }}
-            className={`h-10 sm:h-11 px-2 sm:px-3 rounded-xl border text-[11.5px] sm:text-[12.5px] font-medium flex items-center justify-center gap-1.5 backdrop-blur-md transition cursor-pointer active:scale-95 whitespace-nowrap overflow-hidden ${
+            className={`h-10 sm:h-11 px-2 sm:px-3 rounded-xl border text-[11.5px] sm:text-[12.5px] font-medium flex items-center justify-center gap-1.5 transition-transform cursor-pointer active:scale-95 whitespace-nowrap overflow-hidden ${
               sheet === 'audio'
-                ? 'bg-white/18 border-white/40 text-white'
-                : 'bg-white/[0.06] hover:bg-white/[0.13] border-white/12 text-white/95'
+                ? 'bg-white/20 border-white/40 text-white'
+                : 'player-hud-glass text-white/95'
             }`}
             title="Áudio e faixa"
             aria-label="Áudio"
           >
             {muted ? <VolumeX className="w-4 h-4 shrink-0" /> : <Volume2 className="w-4 h-4 shrink-0" />}
-            <span className={isPartyDrawerOpen ? 'hidden lg:inline truncate' : 'hidden sm:inline truncate'}>
-              Áudio
-            </span>
+            <span className="hidden sm:inline truncate">Áudio</span>
           </button>
 
           {/* 3. Reprodução (Qualidade + Velocidade + Fontes) */}
@@ -2752,18 +2765,16 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                 setSheet('source');
               }
             }}
-            className={`h-10 sm:h-11 px-2 sm:px-3 rounded-xl border text-[11.5px] sm:text-[12.5px] font-medium flex items-center justify-center gap-1.5 backdrop-blur-md transition cursor-pointer active:scale-95 whitespace-nowrap overflow-hidden ${
+            className={`h-10 sm:h-11 px-2 sm:px-3 rounded-xl border text-[11.5px] sm:text-[12.5px] font-medium flex items-center justify-center gap-1.5 transition-transform cursor-pointer active:scale-95 whitespace-nowrap overflow-hidden ${
               sheet === 'source'
-                ? 'bg-white/18 border-white/40 text-white'
-                : 'bg-white/[0.06] hover:bg-white/[0.13] border-white/12 text-white/95'
+                ? 'bg-white/20 border-white/40 text-white'
+                : 'player-hud-glass text-white/95'
             }`}
             title={`Reprodução · ${activeQualityDisplay} · ${speed}x`}
             aria-label="Reprodução"
           >
             <SlidersHorizontal className="w-4 h-4 shrink-0" />
-            <span className={isPartyDrawerOpen ? 'hidden lg:inline truncate' : 'hidden sm:inline truncate'}>
-              Reprodução
-            </span>
+            <span className="hidden sm:inline truncate">Reprodução</span>
             {speed !== 1.0 && (
               <span className="px-1 py-0.5 rounded bg-white/18 text-[9.5px] font-mono-num font-bold leading-none text-white shrink-0">
                 {speed}x
@@ -2779,18 +2790,16 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                 setShowSpeedPopover(false);
                 setSheet(sheet === 'episodes' ? null : 'episodes');
               }}
-              className={`h-10 sm:h-11 px-2 sm:px-3 rounded-xl border text-[11.5px] sm:text-[12.5px] font-medium flex items-center justify-center gap-1.5 backdrop-blur-md transition cursor-pointer active:scale-95 whitespace-nowrap overflow-hidden ${
+              className={`h-10 sm:h-11 px-2 sm:px-3 rounded-xl border text-[11.5px] sm:text-[12.5px] font-medium flex items-center justify-center gap-1.5 transition-transform cursor-pointer active:scale-95 whitespace-nowrap overflow-hidden ${
                 sheet === 'episodes'
-                  ? 'bg-white/18 border-white/40 text-white'
-                  : 'bg-white/[0.06] hover:bg-white/[0.13] border-white/12 text-white/95'
+                  ? 'bg-white/20 border-white/40 text-white'
+                  : 'player-hud-glass text-white/95'
               }`}
               title="Lista de episódios"
               aria-label="Episódios"
             >
               <ListVideo className="w-4 h-4 shrink-0" />
-              <span className={isPartyDrawerOpen ? 'hidden lg:inline truncate' : 'hidden sm:inline truncate'}>
-                Episódios
-              </span>
+              <span className="hidden sm:inline truncate">Episódios</span>
             </button>
           )}
 
@@ -2804,39 +2813,33 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                 if (nextEp) onNextEpisode(nextEp);
               }}
               disabled={meta.videos.findIndex((v) => v.id === episode.id) >= meta.videos.length - 1}
-              className="h-10 sm:h-11 px-2 sm:px-3 rounded-xl border bg-white/[0.06] hover:bg-white/[0.13] border-white/12 text-white/95 text-[11.5px] sm:text-[12.5px] font-medium flex items-center justify-center gap-1.5 backdrop-blur-md transition cursor-pointer active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed whitespace-nowrap overflow-hidden"
+              className="h-10 sm:h-11 px-2 sm:px-3 rounded-xl border player-hud-glass text-white/95 text-[11.5px] sm:text-[12.5px] font-medium flex items-center justify-center gap-1.5 transition-transform cursor-pointer active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed whitespace-nowrap overflow-hidden"
               title="Próximo episódio"
               aria-label="Próximo"
             >
               <SkipForward className="w-4 h-4 shrink-0" />
-              <span className={isPartyDrawerOpen ? 'hidden lg:inline truncate' : 'hidden sm:inline truncate'}>
-                Próximo
-              </span>
+              <span className="hidden sm:inline truncate">Próximo</span>
             </button>
           )}
         </div>
       </div>
 
-      {/* Scrim fosco sem blur pesado sobre vídeo para manter 60fps durante animações */}
+      {/* Scrim fosco sem blur pesado sobre vídeo para manter 60/120fps durante animações */}
       {renderedModalSheet && (
         <div
           onClick={() => setSheet(null)}
-          className={`absolute inset-0 z-[28] bg-black/60 cursor-pointer transition-opacity duration-[240ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
-            modalSheetOpen ? 'opacity-100' : 'opacity-0 pointer-events-none'
-          }`}
+          data-open={modalSheetOpen ? 'true' : 'false'}
+          className="absolute inset-0 z-[28] bg-black/58 cursor-pointer player-motion-scrim"
           aria-hidden="true"
         />
       )}
 
-      {/* Painel inferior (Sheet) com animação suave de entrada e saída GPU-composited */}
+      {/* Painel inferior (Sheet) com animação suave GPU-composited pura */}
       {renderedModalSheet && (
         <div
           onClick={(e) => e.stopPropagation()}
-          className={`absolute inset-x-0 bottom-0 z-30 max-w-2xl mx-auto max-h-[82%] flex flex-col rounded-t-[28px] player-glass-sheet border-t border-x p-4 sm:p-6 will-change-[transform,opacity] transition-[transform,opacity] duration-[260ms] ease-[cubic-bezier(0.32,0.72,0,1)] ${
-            modalSheetOpen
-              ? 'translate-y-0 opacity-100'
-              : 'translate-y-12 opacity-0 pointer-events-none'
-          }`}
+          data-open={modalSheetOpen ? 'true' : 'false'}
+          className="absolute inset-x-0 bottom-0 z-30 max-w-2xl mx-auto max-h-[82%] flex flex-col rounded-t-[28px] player-glass-sheet player-motion-sheet border-t border-x p-4 sm:p-6"
         >
           <div className="w-10 h-1 rounded-full bg-white/30 mx-auto mb-3 shrink-0" />
 
@@ -3013,7 +3016,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                 ) : (
                   <div className="space-y-4">
                     {/* Prévia ao vivo */}
-                    <div className="rounded-2xl bg-black/45 border border-white/15 backdrop-blur-md h-20 flex items-center justify-center px-4">
+                    <div className="rounded-2xl bg-black/45 border border-white/15 h-20 flex items-center justify-center px-4">
                       <span
                         className="px-3 py-1 rounded-lg text-center"
                         style={{
