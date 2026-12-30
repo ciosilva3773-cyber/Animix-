@@ -172,6 +172,7 @@ import {
 } from '../utils/subtitles';
 import { AgeRatingBadge } from './AgeRatingBadge';
 import { AnimixLoader } from './AnimixLoader';
+import { LivePartyPopups, type LivePartyPopupItem } from './LivePartyPopups';
 import { PlayerPartyDrawer } from './PlayerPartyDrawer';
 import { enterPlayerLandscape, exitPlayerLandscape } from '../utils/nativeBridge';
 import {
@@ -437,12 +438,14 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   const [modalSheetOpen, setModalSheetOpen] = useState(false);
   const [partyMounted, setPartyMounted] = useState(false);
   const [partyMotionOpen, setPartyMotionOpen] = useState(false);
+  const [partyDrawerTab, setPartyDrawerTab] = useState<'session' | 'chat'>('session');
+  const [unreadPartyChatCount, setUnreadPartyChatCount] = useState(0);
+  const [liveChatPopups, setLiveChatPopups] = useState<LivePartyPopupItem[]>([]);
 
   const [showSpeedPopover, setShowSpeedPopover] = useState(false);
   const [rippleAnim, setRippleAnim] = useState<{ side: 'left' | 'right'; label: string } | null>(null);
   const [nowTick, setNowTick] = useState(0);
   const [floatingBursts, setFloatingBursts] = useState<Array<{ id: string; emoji: string; leftPct: number }>>([]);
-  const [lastSeenReactionSig, setLastSeenReactionSig] = useState('');
   const [skipSegments, setSkipSegments] = useState<EpisodeSkipSegments | null>(null);
   const [activeSkipSegment, setActiveSkipSegment] = useState<SkipSegment | null>(null);
 
@@ -486,7 +489,12 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     pos: number;
     atMs: number;
   } | null>(null);
-  const lastMsgCountRef = useRef(partyMessages.length);
+  const seenPartyMsgIdsRef = useRef<Set<string>>(new Set());
+  const prevPartyReactionsRef = useRef<Map<string, Record<string, string[]>>>(new Map());
+  const partyBaselineRoomRef = useRef<string | null>(null);
+  const partyBaselineHydratedRef = useRef(false);
+  const partyJoinedAtMsRef = useRef(Date.now());
+  const popupTimersRef = useRef<number[]>([]);
   const skipSegmentsRef = useRef<EpisodeSkipSegments | null>(null);
   const autoSkippedTypesRef = useRef<Set<string>>(new Set());
   const qualityModeRef = useRef(qualityMode);
@@ -544,7 +552,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     };
   }, [meta, episode?.episode, videoReady, duration]);
 
-  // Dispara reações flutuantes quando novas mensagens/reações chegam na sala
+  // Dispara reações flutuantes e notificações pop-up estilo live quando novas mensagens/reações chegam
   const triggerFloatingEmoji = useCallback((emoji: string) => {
     const id = `burst_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const leftPct = 15 + Math.random() * 60;
@@ -554,27 +562,196 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     }, 2300);
   }, []);
 
+  const enqueueLivePopup = useCallback((item: Omit<LivePartyPopupItem, 'exiting'>) => {
+    setLiveChatPopups((prev) => [...prev.slice(-2), { ...item, exiting: false }]);
+    const fadeTimer = window.setTimeout(() => {
+      setLiveChatPopups((prev) =>
+        prev.map((p) => (p.id === item.id ? { ...p, exiting: true } : p)),
+      );
+    }, 3000);
+    const removeTimer = window.setTimeout(() => {
+      setLiveChatPopups((prev) => prev.filter((p) => p.id !== item.id));
+    }, 3240);
+    popupTimersRef.current.push(fadeTimer, removeTimer);
+  }, []);
+
   useEffect(() => {
-    if (!partyRoom) return;
-    if (partyMessages.length > lastMsgCountRef.current) {
-      const newest = partyMessages[partyMessages.length - 1];
-      if (newest && newest.kind === 'sticker') {
-        triggerFloatingEmoji('🔥');
+    return () => {
+      popupTimersRef.current.forEach((id) => window.clearTimeout(id));
+      popupTimersRef.current = [];
+    };
+  }, []);
+
+  const isViewingPartyChat = sheet === 'party' && partyDrawerTab === 'chat';
+
+  useEffect(() => {
+    if (isViewingPartyChat) {
+      setUnreadPartyChatCount(0);
+      setLiveChatPopups([]);
+    }
+  }, [isViewingPartyChat]);
+
+  useEffect(() => {
+    const roomCode = partyRoom?.active ? partyRoom.roomCode : null;
+    if (partyBaselineRoomRef.current !== roomCode) {
+      partyBaselineRoomRef.current = roomCode;
+      partyJoinedAtMsRef.current = Date.now();
+      partyBaselineHydratedRef.current = false;
+      seenPartyMsgIdsRef.current.clear();
+      prevPartyReactionsRef.current.clear();
+      setLiveChatPopups([]);
+      setUnreadPartyChatCount(0);
+      if (roomCode && partyMessages.length > 0) {
+        partyMessages.forEach((m) => {
+          seenPartyMsgIdsRef.current.add(m.id);
+          if (m.reactions) prevPartyReactionsRef.current.set(m.id, m.reactions);
+        });
+        partyBaselineHydratedRef.current = true;
+      }
+      return;
+    }
+
+    if (!roomCode) return;
+
+    // Primeira hidratação de histórico da sala após entrar — evita flood de mensagens antigas
+    if (!partyBaselineHydratedRef.current) {
+      if (partyMessages.length > 0) {
+        const recentCutoff = partyJoinedAtMsRef.current - 2500;
+        const allOld = partyMessages.every((m) => (m.createdAtMs ?? 0) < recentCutoff);
+        if (allOld || partyMessages.length > 1) {
+          partyMessages.forEach((m) => {
+            seenPartyMsgIdsRef.current.add(m.id);
+            if (m.reactions) prevPartyReactionsRef.current.set(m.id, m.reactions);
+          });
+          partyBaselineHydratedRef.current = true;
+          return;
+        }
+        partyBaselineHydratedRef.current = true;
+      } else {
+        return;
       }
     }
-    lastMsgCountRef.current = partyMessages.length;
 
-    const latestSig = partyMessages
-      .slice(-5)
-      .map((m) => `${m.id}:${Object.entries(m.reactions ?? {}).map(([k, v]) => `${k}${v.length}`).join(',')}`)
-      .join('|');
-    if (lastSeenReactionSig && latestSig !== lastSeenReactionSig) {
-      const latestWithReaction = [...partyMessages].reverse().find((m) => m.reactions && Object.keys(m.reactions).length > 0);
-      const firstEmoji = latestWithReaction?.reactions ? Object.keys(latestWithReaction.reactions)[0] : null;
-      if (firstEmoji) triggerFloatingEmoji(firstEmoji);
+    const isPureEmojiBurst = (raw: string): boolean => {
+      const trimmed = raw.trim();
+      if (!trimmed || trimmed.length > 12) return false;
+      if (/[a-zA-Z0-9]/.test(trimmed)) return false;
+      return /\p{Extended_Pictographic}/u.test(trimmed);
+    };
+
+    const summarizeMsg = (m: PartyMessage): string => {
+      if (m.kind === 'sticker') return 'figurinha';
+      if (m.kind === 'gif') return 'GIF';
+      const txt = m.text.trim();
+      return txt.length > 18 ? `"${txt.slice(0, 18)}…"` : `"${txt}"`;
+    };
+
+    let newUnread = 0;
+
+    for (const msg of partyMessages) {
+      const isNewMsg = !seenPartyMsgIdsRef.current.has(msg.id);
+      if (isNewMsg) {
+        seenPartyMsgIdsRef.current.add(msg.id);
+        const isMine = Boolean(currentUserUid && msg.senderUid === currentUserUid);
+        if (!isMine && msg.kind !== 'system') {
+          if (msg.kind === 'sticker') {
+            triggerFloatingEmoji('🔥');
+          } else if (msg.kind !== 'gif' && isPureEmojiBurst(msg.text)) {
+            triggerFloatingEmoji(msg.text.trim());
+          }
+
+          if (!isViewingPartyChat) {
+            newUnread += 1;
+            const initials = (msg.initials || msg.user[0] || 'A').slice(0, 2).toUpperCase();
+            if (msg.kind === 'sticker') {
+              enqueueLivePopup({
+                id: `pop_${msg.id}`,
+                kind: 'sticker',
+                user: msg.user,
+                initials,
+                color: msg.color,
+                stickerId: msg.stickerId,
+                text: msg.text,
+              });
+            } else if (msg.kind === 'gif' && msg.mediaUrl) {
+              enqueueLivePopup({
+                id: `pop_${msg.id}`,
+                kind: 'gif',
+                user: msg.user,
+                initials,
+                color: msg.color,
+                mediaUrl: msg.mediaUrl,
+                text: msg.text,
+              });
+            } else if (isPureEmojiBurst(msg.text)) {
+              enqueueLivePopup({
+                id: `pop_${msg.id}`,
+                kind: 'emoji',
+                user: msg.user,
+                initials,
+                color: msg.color,
+                emoji: msg.text.trim(),
+              });
+            } else {
+              enqueueLivePopup({
+                id: `pop_${msg.id}`,
+                kind: 'text',
+                user: msg.user,
+                initials,
+                color: msg.color,
+                text: msg.text,
+              });
+            }
+          }
+        }
+      }
+
+      // Detecta novas reações com emojis em qualquer mensagem
+      const prevReactions = prevPartyReactionsRef.current.get(msg.id) ?? {};
+      const nextReactions = msg.reactions ?? {};
+      for (const [emoji, uids] of Object.entries(nextReactions)) {
+        if (!Array.isArray(uids)) continue;
+        const prevUids = Array.isArray(prevReactions[emoji]) ? prevReactions[emoji] : [];
+        for (const uid of uids) {
+          if (!prevUids.includes(uid) && uid !== currentUserUid) {
+            triggerFloatingEmoji(emoji);
+            if (!isViewingPartyChat) {
+              const reactor = partyParticipants.find((p) => p.uid === uid);
+              const reactorName = reactor?.name || 'Alguém';
+              const reactorInitials = (reactor?.initials || reactorName[0] || 'A')
+                .slice(0, 2)
+                .toUpperCase();
+              enqueueLivePopup({
+                id: `react_${msg.id}_${emoji}_${uid}_${Date.now()}`,
+                kind: 'reaction',
+                user: reactorName,
+                initials: reactorInitials,
+                color: reactor?.color || '#E52338',
+                emoji,
+                text: summarizeMsg(msg),
+              });
+            }
+          }
+        }
+      }
+      if (msg.reactions) {
+        prevPartyReactionsRef.current.set(msg.id, msg.reactions);
+      }
     }
-    setLastSeenReactionSig(latestSig);
-  }, [partyRoom, partyMessages, lastSeenReactionSig, triggerFloatingEmoji]);
+
+    if (newUnread > 0 && !isViewingPartyChat) {
+      setUnreadPartyChatCount((prev) => prev + newUnread);
+    }
+  }, [
+    partyRoom?.active,
+    partyRoom?.roomCode,
+    partyMessages,
+    partyParticipants,
+    currentUserUid,
+    isViewingPartyChat,
+    triggerFloatingEmoji,
+    enqueueLivePopup,
+  ]);
 
   const applyRemotePartyState = useCallback(
     (payload: {
@@ -1608,6 +1785,13 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     setSheet(null);
   }, []);
 
+  const handleOpenPartyChatFromPopup = useCallback(() => {
+    setPartyDrawerTab('chat');
+    setUnreadPartyChatCount(0);
+    setLiveChatPopups([]);
+    setSheet('party');
+  }, []);
+
   const handlePartyCreateRoom = useCallback(
     (lock: PartyControlLock) => {
       onPartyCreateRoom?.(lock, {
@@ -2279,6 +2463,15 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
         </div>
       )}
 
+      {/* Notificações pop-up estilo live (mensagens, emojis, figurinhas e GIFs) — canto superior esquerdo não invasivo */}
+      {partyRoom?.active && !screenLocked && !isViewingPartyChat && (
+        <LivePartyPopups
+          items={liveChatPopups}
+          hudShiftDown={hudVisible && !isPartyDrawerOpen}
+          onTapPopup={handleOpenPartyChatFromPopup}
+        />
+      )}
+
       {/* Camada interativa para toque único (HUD) e duplo toque (-10s / play / +10s) */}
       <div
         className="absolute inset-0 z-[5] cursor-pointer touch-manipulation"
@@ -2518,7 +2711,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
           <button
             type="button"
             onClick={() => setSheet(isPartyDrawerOpen ? null : 'party')}
-            className={`h-9 px-2.5 sm:px-3.5 rounded-full border text-[12px] font-medium flex items-center gap-1.5 transition-transform cursor-pointer shadow-lg active:scale-95 whitespace-nowrap ${
+            className={`relative h-9 px-2.5 sm:px-3.5 rounded-full border text-[12px] font-medium flex items-center gap-1.5 transition-transform cursor-pointer shadow-lg active:scale-95 whitespace-nowrap ${
               isPartyDrawerOpen || partyRoom?.active
                 ? 'bg-[#22c55e]/22 border-[#22c55e] text-[#22c55e]'
                 : 'player-hud-glass text-white'
@@ -2530,6 +2723,11 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
             <span className="hidden sm:inline">
               {partyRoom?.active ? `Sala (${partyParticipants.length})` : 'Sala'}
             </span>
+            {unreadPartyChatCount > 0 && !isViewingPartyChat && (
+              <span className="min-w-[17px] h-[17px] px-1 rounded-full bg-[var(--nuvio-accent)] text-[10px] font-bold text-white flex items-center justify-center tabular-nums shadow-sm">
+                {unreadPartyChatCount > 9 ? '9+' : unreadPartyChatCount}
+              </span>
+            )}
           </button>
         </div>
       </div>
@@ -3621,6 +3819,8 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
           roomBusy={partyRoomBusy}
           roomError={partyRoomError}
           drawerVisible={partyMotionOpen}
+          activeTab={partyDrawerTab}
+          onTabChange={setPartyDrawerTab}
           getCurrentVideoSeconds={getCurrentVideoSeconds}
           onSignIn={onPartySignIn}
           onCreateRoom={handlePartyCreateRoom}

@@ -27,6 +27,8 @@ interface PlayerPartyDrawerProps {
   currentVideoSeconds?: number;
   getCurrentVideoSeconds?: () => number;
   drawerVisible?: boolean;
+  activeTab?: 'session' | 'chat';
+  onTabChange?: (tab: 'session' | 'chat') => void;
   onSignIn?: () => void;
   onCreateRoom?: (controlLock: PartyControlLock) => void;
   onJoinRoom?: (code: string) => void;
@@ -58,6 +60,8 @@ export const PlayerPartyDrawer: React.FC<PlayerPartyDrawerProps> = memo(({
   currentVideoSeconds,
   getCurrentVideoSeconds,
   drawerVisible = true,
+  activeTab: controlledActiveTab,
+  onTabChange,
   onSignIn: _onSignIn,
   onCreateRoom,
   onJoinRoom,
@@ -74,7 +78,12 @@ export const PlayerPartyDrawer: React.FC<PlayerPartyDrawerProps> = memo(({
   onJumpToTimestamp,
   onClose,
 }) => {
-  const [activeTab, setActiveTab] = useState<'session' | 'chat'>('session');
+  const [internalTab, setInternalTab] = useState<'session' | 'chat'>('session');
+  const activeTab = controlledActiveTab ?? internalTab;
+  const setActiveTab = (tab: 'session' | 'chat') => {
+    setInternalTab(tab);
+    onTabChange?.(tab);
+  };
   const [createLock, setCreateLock] = useState<PartyControlLock>('host_only');
   const [joinInput, setJoinInput] = useState('');
   const [copiedCode, setCopiedCode] = useState(false);
