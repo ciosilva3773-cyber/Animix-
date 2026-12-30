@@ -420,6 +420,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   const [subtitleLoadingId, setSubtitleLoadingId] = useState<string | null>(null);
   const [subtitleError, setSubtitleError] = useState<string | null>(null);
   const [activeCues, setActiveCues] = useState<SubtitleCue[]>([]);
+  const [activeCueLine, setActiveCueLine] = useState<string | null>(null);
   const [nativeCueText, setNativeCueText] = useState<string | null>(null);
   const [subtitleOffsetSec, setSubtitleOffsetSec] = useState(0);
   const [subSheetTab, setSubSheetTab] = useState<'tracks' | 'style'>('tracks');
@@ -431,21 +432,40 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   const [showControls, setShowControls] = useState(true);
   const [screenLocked, setScreenLocked] = useState(false);
   const [sheet, setSheet] = useState<PlayerSheet>(null);
+  // Estados de animação suave de entrada e saída para painéis inferiores e gaveta da sala
+  const [renderedModalSheet, setRenderedModalSheet] = useState<Exclude<PlayerSheet, 'party' | null> | null>(null);
+  const [modalSheetOpen, setModalSheetOpen] = useState(false);
+  const [partyMounted, setPartyMounted] = useState(false);
+  const [partyMotionOpen, setPartyMotionOpen] = useState(false);
+
   const [showSpeedPopover, setShowSpeedPopover] = useState(false);
   const [rippleAnim, setRippleAnim] = useState<{ side: 'left' | 'right'; label: string } | null>(null);
   const [nowTick, setNowTick] = useState(0);
   const [floatingBursts, setFloatingBursts] = useState<Array<{ id: string; emoji: string; leftPct: number }>>([]);
   const [lastSeenReactionSig, setLastSeenReactionSig] = useState('');
   const [skipSegments, setSkipSegments] = useState<EpisodeSkipSegments | null>(null);
+  const [activeSkipSegment, setActiveSkipSegment] = useState<SkipSegment | null>(null);
 
   const hasPlayedRef = useRef(initialPositionSeconds > 0);
   const currentTimeRef = useRef(initialPositionSeconds);
   const durationRef = useRef(fallbackDurationSec);
+  const bufferedEndRef = useRef(0);
+  const seekingTimeRef = useRef<number | null>(null);
+  const lastRenderedSecRef = useRef(Math.floor(initialPositionSeconds));
+  const progressFillRef = useRef<HTMLDivElement | null>(null);
+  const progressThumbRef = useRef<HTMLDivElement | null>(null);
+  const rangeInputRef = useRef<HTMLInputElement | null>(null);
   const currentStreamRef = useRef(initialStream);
   const allStreamsRef = useRef(allStreams);
   const speedRef = useRef(speed);
   const initialPositionRef = useRef(initialPositionSeconds);
   const streamErrorRef = useRef<string | null>(null);
+  const sheetRef = useRef<PlayerSheet>(null);
+  const selectedSubIdRef = useRef(selectedSubId);
+  const activeCuesRef = useRef(activeCues);
+  const activeCueLineRef = useRef<string | null>(null);
+  const subtitleOffsetSecRef = useRef(subtitleOffsetSec);
+  const activeSkipSigRef = useRef('');
   const onProgressRef = useRef(onProgress);
   const onWatchTimeRef = useRef(onWatchTime);
   const lastWatchTickMsRef = useRef<number | null>(null);
@@ -479,8 +499,12 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   measuredMbpsRef.current = measuredMbps;
   hlsBandwidthBpsRef.current = hlsBandwidthBps;
   showControlsRef.current = showControls;
+  sheetRef.current = sheet;
+  seekingTimeRef.current = seekingTime;
+  selectedSubIdRef.current = selectedSubId;
+  activeCuesRef.current = activeCues;
+  subtitleOffsetSecRef.current = subtitleOffsetSec;
 
-  currentTimeRef.current = currentTime;
   durationRef.current = duration;
   currentStreamRef.current = currentStream;
   allStreamsRef.current = allStreams;
@@ -867,7 +891,9 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     [addonSubtitles, localSubtitles],
   );
 
+  // Legendas permanecem desativadas por padrão (só ativa automaticamente se o usuário habilitar nas configurações)
   useEffect(() => {
+    if (!playerSettings.autoEnableSubtitles) return;
     if (userTouchedSubRef.current) return;
     if (selectedSubId !== 'off') return;
     if (addonSubtitles.length === 0) return;
@@ -887,6 +913,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
       void activateSubtitleTrack(match.id, addonSubtitles);
     }
   }, [
+    playerSettings.autoEnableSubtitles,
     addonSubtitles,
     selectedSubId,
     currentStream.title,
@@ -894,6 +921,26 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     playerSettings.preferredSubtitleLang,
     activateSubtitleTrack,
   ]);
+
+  // Mantém a linha de legenda sincronizada quando usuário busca manualmente na timeline ou ajusta atraso
+  useEffect(() => {
+    if (selectedSubId === 'off' || selectedSubId.startsWith('embedded:')) {
+      activeCueLineRef.current = null;
+      setActiveCueLine(null);
+      return;
+    }
+    const line = getActiveSubtitleText(activeCues, seekingTime ?? currentTime, subtitleOffsetSec);
+    activeCueLineRef.current = line;
+    setActiveCueLine(line);
+  }, [selectedSubId, activeCues, subtitleOffsetSec, seekingTime, currentTime]);
+
+  // Sincroniza o botão Pular Abertura quando segmentos carregam ou usuário salta na timeline
+  useEffect(() => {
+    const seg = getActiveSkipSegment(skipSegments, seekingTime ?? currentTime);
+    const sig = seg ? `${seg.type}:${seg.startTime}` : '';
+    activeSkipSigRef.current = sig;
+    setActiveSkipSegment(seg);
+  }, [skipSegments, seekingTime, currentTime]);
 
   // Coleta faixas de legenda embutidas do elemento <video> (quando existirem)
   const syncNativeTextTracks = useCallback(() => {
@@ -1020,6 +1067,11 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
           enableWorker: true,
           lowLatencyMode: false,
           startPosition: startPos > 2 ? startPos : -1,
+          maxBufferLength: 24,
+          maxMaxBufferLength: 45,
+          backBufferLength: 15,
+          startFragPrefetch: true,
+          abrEwmaDefaultEstimate: 3_500_000,
         });
         hlsRef.current = hls;
 
@@ -1185,14 +1237,79 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     tryNextAvailableStream,
   ]);
 
-  // Atualiza relógio de término a cada 20s
+  // Transições suaves de entrada e saída dos painéis inferiores
   useEffect(() => {
+    const targetModal = sheet && sheet !== 'party' ? sheet : null;
+    if (targetModal) {
+      setRenderedModalSheet(targetModal);
+      let raf2 = 0;
+      const raf1 = window.requestAnimationFrame(() => {
+        raf2 = window.requestAnimationFrame(() => {
+          setModalSheetOpen(true);
+        });
+      });
+      return () => {
+        window.cancelAnimationFrame(raf1);
+        if (raf2) window.cancelAnimationFrame(raf2);
+      };
+    }
+    setModalSheetOpen(false);
+    const timer = window.setTimeout(() => {
+      setRenderedModalSheet(null);
+    }, 260);
+    return () => window.clearTimeout(timer);
+  }, [sheet]);
+
+  // Transição suave de entrada e saída da gaveta Sessão em grupo
+  useEffect(() => {
+    if (sheet === 'party') {
+      setPartyMounted(true);
+      let raf2 = 0;
+      const raf1 = window.requestAnimationFrame(() => {
+        raf2 = window.requestAnimationFrame(() => {
+          setPartyMotionOpen(true);
+        });
+      });
+      return () => {
+        window.cancelAnimationFrame(raf1);
+        if (raf2) window.cancelAnimationFrame(raf2);
+      };
+    }
+    setPartyMotionOpen(false);
+    const timer = window.setTimeout(() => {
+      setPartyMounted(false);
+    }, 240);
+    return () => window.clearTimeout(timer);
+  }, [sheet]);
+
+  // Sincroniza relógio e barra de progresso instantaneamente ao revelar HUD ou abrir aba
+  useEffect(() => {
+    if (showControls || sheet) {
+      const t = currentTimeRef.current;
+      const dur = durationRef.current;
+      lastRenderedSecRef.current = Math.floor(t);
+      setCurrentTime(t);
+      if (dur > 0) {
+        const pct = Math.min(100, Math.max(0, (t / dur) * 100));
+        if (progressFillRef.current) progressFillRef.current.style.width = `${pct}%`;
+        if (progressThumbRef.current) progressThumbRef.current.style.left = `${pct}%`;
+        if (rangeInputRef.current) rangeInputRef.current.value = String(Math.min(dur, t));
+      }
+    }
+  }, [showControls, sheet]);
+
+  // Atualiza relógio de término apenas enquanto HUD ou painel Reprodução estiver visível
+  useEffect(() => {
+    if (!showControls && sheet !== 'source') return;
+    setNowTick((n) => n + 1);
     const id = window.setInterval(() => setNowTick((n) => n + 1), 20000);
     return () => window.clearInterval(id);
-  }, []);
+  }, [showControls, sheet]);
 
-  // Monitora velocidade de rede em tempo real (Network Information API + HLS bandwidth)
+  // Monitora velocidade de rede apenas quando painel Reprodução está aberto ou fallback automático ativo
   useEffect(() => {
+    if (sheet !== 'source') return;
+    setNetTick((t) => t + 1);
     const pollId = window.setInterval(() => setNetTick((t) => t + 1), 4000);
     const nav = navigator as unknown as {
       connection?: { addEventListener?: (e: string, fn: () => void) => void; removeEventListener?: (e: string, fn: () => void) => void };
@@ -1203,7 +1320,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
       window.clearInterval(pollId);
       nav.connection?.removeEventListener?.('change', onNetChange);
     };
-  }, []);
+  }, [sheet]);
 
   const networkSnapshot = useMemo(() => {
     void netTick;
@@ -1392,8 +1509,15 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     (nextSec: number) => {
       lastWatchTickMsRef.current = null;
       const clamped = Math.max(0, Math.min(duration, nextSec));
+      lastRenderedSecRef.current = Math.floor(clamped);
       setCurrentTime(clamped);
       currentTimeRef.current = clamped;
+      if (duration > 0) {
+        const pct = Math.min(100, Math.max(0, (clamped / duration) * 100));
+        if (progressFillRef.current) progressFillRef.current.style.width = `${pct}%`;
+        if (progressThumbRef.current) progressThumbRef.current.style.left = `${pct}%`;
+        if (rangeInputRef.current) rangeInputRef.current.value = String(clamped);
+      }
       if (videoRef.current) {
         videoRef.current.currentTime = clamped;
         if (videoReady) hasPlayedRef.current = true;
@@ -1472,9 +1596,52 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     [handleSeek, partyRoom, partyCanControl, episode, meta.videos, flushWatchTime, commitProgress, onNextEpisode],
   );
 
-  const activeSkipSegment = useMemo(
-    () => getActiveSkipSegment(skipSegments, displayedTime),
-    [skipSegments, displayedTime],
+  // activeSkipSegment agora é atualizado sob demanda em onTimeUpdate e seek (evita re-renders a cada frame)
+
+  const getCurrentVideoSeconds = useCallback(() => currentTimeRef.current, []);
+
+  const handleClosePartyDrawer = useCallback(() => {
+    setSheet(null);
+  }, []);
+
+  const handlePartyCreateRoom = useCallback(
+    (lock: PartyControlLock) => {
+      onPartyCreateRoom?.(lock, {
+        playbackStatus: playing ? 'playing' : 'paused',
+        positionSeconds: currentTimeRef.current,
+        playbackRate: speed,
+      });
+    },
+    [onPartyCreateRoom, playing, speed],
+  );
+
+  const handlePartyResync = useCallback(() => {
+    if (!partyRoom) return;
+    let elapsed = 0;
+    if (partyRoom.playbackStatus === 'playing') {
+      const refMs = partyRoom.serverUpdatedAtMs ?? partyRoom.stateUpdatedAtMs;
+      const delta = (Date.now() - refMs) / 1000;
+      if (delta > 0 && delta < 20) {
+        elapsed = delta * (partyRoom.playbackRate || 1);
+      }
+    }
+    applyRemotePartyState({
+      targetSec: partyRoom.positionSeconds + elapsed,
+      status: partyRoom.playbackStatus,
+      rate: partyRoom.playbackRate || 1,
+      receivedAtMs: Date.now(),
+    });
+  }, [partyRoom, applyRemotePartyState]);
+
+  const handlePartyCopyCode = useCallback(
+    (code: string) => {
+      if (onPartyCopyCode) {
+        onPartyCopyCode(code);
+      } else {
+        navigator.clipboard?.writeText(code).catch(() => {});
+      }
+    },
+    [onPartyCopyCode],
   );
 
   const handleSpeedChange = (nextSpeed: number) => {
@@ -1724,11 +1891,12 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     }
   };
 
-  const activeSubtitleText = useMemo(() => {
-    if (selectedSubId === 'off') return null;
-    if (selectedSubId.startsWith('embedded:')) return nativeCueText;
-    return getActiveSubtitleText(activeCues, displayedTime, subtitleOffsetSec);
-  }, [selectedSubId, nativeCueText, activeCues, displayedTime, subtitleOffsetSec]);
+  const activeSubtitleText =
+    selectedSubId === 'off'
+      ? null
+      : selectedSubId.startsWith('embedded:')
+        ? nativeCueText
+        : activeCueLine;
 
   const allSubtitleOptions = useMemo(
     () => [...localSubtitles, ...addonSubtitles],
@@ -1894,7 +2062,11 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
           onProgress={(e) => {
             const v = e.currentTarget;
             if (v.buffered && v.buffered.length > 0) {
-              setBufferedEnd(v.buffered.end(v.buffered.length - 1));
+              const nextEnd = v.buffered.end(v.buffered.length - 1);
+              if (Math.abs(nextEnd - bufferedEndRef.current) >= 1.5) {
+                bufferedEndRef.current = nextEnd;
+                setBufferedEnd(nextEnd);
+              }
             }
           }}
           onWaiting={() => {
@@ -1926,8 +2098,53 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
             const v = e.currentTarget;
             const t = v.currentTime;
             if (t > 1) hasPlayedRef.current = true;
-            setCurrentTime(t);
             currentTimeRef.current = t;
+
+            // Atualiza barra de progresso direto no DOM sem disparar re-render React 4x/s
+            const dur = durationRef.current;
+            if (seekingTimeRef.current === null && dur > 0) {
+              const pct = Math.min(100, Math.max(0, (t / dur) * 100));
+              if (progressFillRef.current) {
+                progressFillRef.current.style.width = `${pct}%`;
+              }
+              if (progressThumbRef.current) {
+                progressThumbRef.current.style.left = `${pct}%`;
+              }
+              if (rangeInputRef.current) {
+                rangeInputRef.current.value = String(Math.min(dur, t));
+              }
+            }
+
+            // Atualiza legenda apenas quando a fala realmente mudar (busca binária O(log n))
+            const subId = selectedSubIdRef.current;
+            if (subId !== 'off' && !subId.startsWith('embedded:')) {
+              const nextLine = getActiveSubtitleText(
+                activeCuesRef.current,
+                t,
+                subtitleOffsetSecRef.current,
+              );
+              if (nextLine !== activeCueLineRef.current) {
+                activeCueLineRef.current = nextLine;
+                setActiveCueLine(nextLine);
+              }
+            }
+
+            // Atualiza botão Pular Abertura apenas na borda de entrada/saída do segmento
+            const seg = getActiveSkipSegment(skipSegmentsRef.current, t);
+            const segSig = seg ? `${seg.type}:${seg.startTime}` : '';
+            if (segSig !== activeSkipSigRef.current) {
+              activeSkipSigRef.current = segSig;
+              setActiveSkipSegment(seg);
+            }
+
+            // Só atualiza estado de texto do tempo (1x/s) quando o HUD ou um painel estiver visível
+            if (showControlsRef.current || sheetRef.current !== null) {
+              const wholeSec = Math.floor(t);
+              if (wholeSec !== lastRenderedSecRef.current) {
+                lastRenderedSecRef.current = wholeSec;
+                setCurrentTime(t);
+              }
+            }
 
             // Auto-skip real de abertura (apenas uma vez por episódio para permitir voltar manualmente)
             const opSeg = skipSegmentsRef.current?.op;
@@ -2002,7 +2219,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
               'Esta transmissão não pôde ser reproduzida no navegador. Escolha outra fonte em Fontes.',
             );
           }}
-          className={`absolute inset-0 w-full h-full bg-black transition-all duration-200 ${
+          className={`absolute inset-0 w-full h-full bg-black transition-opacity duration-200 ${
             videoReady ? 'opacity-100' : 'opacity-0'
           } ${
             fitMode === 'contain'
@@ -2210,10 +2427,10 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
 
       {/* Topo do Player personalizado: Voltar à esquerda junto com Anime/Classificação/Episódio · Ajustar/Travar/Sala à direita */}
       <div
-        className={`relative z-20 pointer-events-none flex items-center justify-between gap-3 sm:gap-4 pl-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] sm:px-8 pt-[max(0.75rem,var(--safe-top))] sm:pt-5 transition-all duration-200 ${
+        className={`relative z-20 pointer-events-none flex items-center justify-between gap-3 sm:gap-4 pl-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] sm:px-8 pt-[max(0.75rem,var(--safe-top))] sm:pt-5 will-change-[transform,opacity] transition-[opacity,transform] duration-240 ease-[cubic-bezier(0.22,1,0.36,1)] ${
           hudVisible
             ? 'opacity-100 translate-y-0'
-            : 'opacity-0 -translate-y-4'
+            : 'opacity-0 -translate-y-3'
         }`}
       >
         <div className="flex items-center gap-2.5 sm:gap-3.5 min-w-0 flex-1 mr-2">
@@ -2300,7 +2517,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
 
       {/* Controles centrais centralizados no quadro do vídeo: (-10) translúcido · (Play/Pause) branco sólido · (+10) translúcido */}
       <div
-        className={`absolute inset-0 z-20 pointer-events-none flex items-center justify-center transition-all duration-200 ${
+        className={`absolute inset-0 z-20 pointer-events-none flex items-center justify-center will-change-[transform,opacity] transition-[opacity,transform] duration-220 ease-[cubic-bezier(0.22,1,0.36,1)] ${
           hudCenterVisible
             ? 'opacity-100 scale-100'
             : 'opacity-0 scale-95'
@@ -2379,10 +2596,10 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
 
       {/* Base personalizada: tempos acima · barra vermelha · término abaixo · dock de 5 botões */}
       <div
-        className={`relative z-20 pointer-events-none w-full max-w-6xl mx-auto pl-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] sm:px-8 pb-[max(0.75rem,var(--safe-bottom))] sm:pb-5 transition-all duration-200 ${
+        className={`relative z-20 pointer-events-none w-full max-w-6xl mx-auto pl-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] sm:px-8 pb-[max(0.75rem,var(--safe-bottom))] sm:pb-5 will-change-[transform,opacity] transition-[opacity,transform] duration-240 ease-[cubic-bezier(0.22,1,0.36,1)] ${
           hudVisible
             ? 'opacity-100 translate-y-0'
-            : 'opacity-0 translate-y-4'
+            : 'opacity-0 translate-y-3'
         }`}
       >
         {/* Linha de tempo decorrido / total acima da barra */}
@@ -2421,20 +2638,23 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                 );
               })}
             <div
+              ref={progressFillRef}
               className="absolute inset-y-0 left-0"
               style={{ width: `${playedPct}%`, backgroundColor: 'var(--nuvio-accent)' }}
             />
           </div>
           <div
+            ref={progressThumbRef}
             className="absolute w-3.5 h-3.5 rounded-full bg-white shadow-md pointer-events-none -translate-x-1/2 transition-transform group-hover:scale-125"
             style={{ left: `${playedPct}%` }}
           />
           <input
+            ref={rangeInputRef}
             type="range"
             min={0}
             max={Math.max(10, duration)}
             step={1}
-            value={Math.min(duration, displayedTime)}
+            defaultValue={Math.min(duration, displayedTime)}
             onInput={(e) => setSeekingTime(Number((e.target as HTMLInputElement).value))}
             onChange={(e) => {
               const targetVal = Number(e.target.value);
@@ -2597,30 +2817,36 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
         </div>
       </div>
 
-      {/* Scrim fosco com leve desfoque atrás do painel, inspirado na central de notificações */}
-      {sheet && sheet !== 'party' && (
+      {/* Scrim fosco sem blur pesado sobre vídeo para manter 60fps durante animações */}
+      {renderedModalSheet && (
         <div
           onClick={() => setSheet(null)}
-          className="absolute inset-0 z-28 bg-black/55 backdrop-blur-[4px] transition-opacity animate-nuvio-fade cursor-pointer"
+          className={`absolute inset-0 z-[28] bg-black/60 cursor-pointer transition-opacity duration-[240ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            modalSheetOpen ? 'opacity-100' : 'opacity-0 pointer-events-none'
+          }`}
           aria-hidden="true"
         />
       )}
 
-      {/* Painel inferior (Sheet) com estética vidro fosco estilo central de notificações: Legendas, Áudio, Reprodução, Episódios */}
-      {sheet && sheet !== 'party' && (
+      {/* Painel inferior (Sheet) com animação suave de entrada e saída GPU-composited */}
+      {renderedModalSheet && (
         <div
           onClick={(e) => e.stopPropagation()}
-          className="absolute inset-x-0 bottom-0 z-30 max-w-2xl mx-auto max-h-[82%] flex flex-col rounded-t-[28px] player-glass-sheet border-t border-x p-4 sm:p-6 animate-nuvio-sheet"
+          className={`absolute inset-x-0 bottom-0 z-30 max-w-2xl mx-auto max-h-[82%] flex flex-col rounded-t-[28px] player-glass-sheet border-t border-x p-4 sm:p-6 will-change-[transform,opacity] transition-[transform,opacity] duration-[260ms] ease-[cubic-bezier(0.32,0.72,0,1)] ${
+            modalSheetOpen
+              ? 'translate-y-0 opacity-100'
+              : 'translate-y-12 opacity-0 pointer-events-none'
+          }`}
         >
           <div className="w-10 h-1 rounded-full bg-white/30 mx-auto mb-3 shrink-0" />
 
           <div className="flex items-center justify-between mb-3 shrink-0 gap-3">
             <h3 className="text-[16px] font-semibold text-white truncate drop-shadow-[0_1px_4px_rgba(0,0,0,0.45)]">
-              {sheet === 'subtitles'
+              {renderedModalSheet === 'subtitles'
                 ? 'Legendas e Sincronização'
-                : sheet === 'audio'
+                : renderedModalSheet === 'audio'
                   ? 'Áudio'
-                  : sheet === 'source'
+                  : renderedModalSheet === 'source'
                     ? 'Reprodução'
                     : 'Episódios'}
             </h3>
@@ -2636,8 +2862,8 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
 
           <div className="space-y-3 overflow-y-auto nuvio-scrollbar-hide text-[13px] pb-2">
             {/* Sheet de Legendas estilo vidro */}
-            {sheet === 'subtitles' && (
-              <div className="space-y-3.5">
+            {renderedModalSheet === 'subtitles' && (
+              <div className="space-y-3.5 animate-nuvio-tab">
                 <div className="flex items-center gap-1.5 p-1 rounded-xl player-glass-track">
                   <button
                     type="button"
@@ -2664,7 +2890,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                 </div>
 
                 {subSheetTab === 'tracks' ? (
-                  <div className="space-y-2">
+                  <div className="space-y-2 animate-nuvio-tab">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-[11.5px] text-[#A3A3A8]">
                         {loadingSubtitles
@@ -2951,8 +3177,8 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
             )}
 
             {/* Sheet de Áudio (somente volume, faixas do vídeo e troca de idioma entre fontes) */}
-            {sheet === 'audio' && (
-              <div className="space-y-3.5">
+            {renderedModalSheet === 'audio' && (
+              <div className="space-y-3.5 animate-nuvio-tab">
                 <div className="p-3.5 rounded-2xl player-glass-card space-y-2.5">
                   <div className="flex items-center justify-between">
                     <span className="text-[12.5px] font-medium text-white">Volume</span>
@@ -3088,8 +3314,8 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
             )}
 
             {/* Painel unificado: Reprodução (Velocidade + Qualidade + Fontes dos Addons) */}
-            {sheet === 'source' && (
-              <div className="space-y-3.5">
+            {renderedModalSheet === 'source' && (
+              <div className="space-y-3.5 animate-nuvio-tab">
                 {/* Velocidade integrada diretamente em Reprodução */}
                 <div className="p-3 rounded-2xl player-glass-card space-y-2">
                   <div className="flex items-center justify-between gap-2 text-[12px]">
@@ -3308,8 +3534,8 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
             )}
 
             {/* Episódios integrados com seletor de temporada */}
-            {sheet === 'episodes' && (
-              <div className="space-y-3">
+            {renderedModalSheet === 'episodes' && (
+              <div className="space-y-3 animate-nuvio-tab">
                 {seasons.length > 1 && (
                   <div className="flex gap-1.5 overflow-x-auto nuvio-scrollbar-hide pb-0.5">
                     {seasons.map((sn) => {
@@ -3378,8 +3604,8 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
       )}
       </div>
 
-      {/* Painel lateral acoplado à direita — Sessão em grupo estilo Nuvio */}
-      {isPartyDrawerOpen && (
+      {/* Painel lateral acoplado à direita — Sessão em grupo com transição suave e sem re-render por tick de vídeo */}
+      {partyMounted && (
         <PlayerPartyDrawer
           meta={meta}
           signedIn={signedIn}
@@ -3391,52 +3617,23 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
           partyCanControl={partyCanControl}
           roomBusy={partyRoomBusy}
           roomError={partyRoomError}
-          currentVideoSeconds={currentTime}
+          drawerVisible={partyMotionOpen}
+          getCurrentVideoSeconds={getCurrentVideoSeconds}
           onSignIn={onPartySignIn}
-          onCreateRoom={(lock) => {
-            onPartyCreateRoom?.(lock, {
-              playbackStatus: playing ? 'playing' : 'paused',
-              positionSeconds: currentTimeRef.current,
-              playbackRate: speed,
-            });
-          }}
+          onCreateRoom={handlePartyCreateRoom}
           onJoinRoom={onPartyJoinRoom}
           onLeaveRoom={onPartyLeaveRoom}
           onCloseRoom={onPartyCloseRoom}
           onSetControlLock={onPartySetControlLock}
-          onResyncToHost={() => {
-            if (!partyRoom) return;
-            let elapsed = 0;
-            if (partyRoom.playbackStatus === 'playing') {
-              const refMs = partyRoom.serverUpdatedAtMs ?? partyRoom.stateUpdatedAtMs;
-              const delta = (Date.now() - refMs) / 1000;
-              if (delta > 0 && delta < 20) {
-                elapsed = delta * (partyRoom.playbackRate || 1);
-              }
-            }
-            applyRemotePartyState({
-              targetSec: partyRoom.positionSeconds + elapsed,
-              status: partyRoom.playbackStatus,
-              rate: partyRoom.playbackRate || 1,
-              receivedAtMs: Date.now(),
-            });
-          }}
+          onResyncToHost={handlePartyResync}
           onSendMessage={onPartySendMessage}
           onReact={onPartyReact}
           onDeleteMessage={onPartyDeleteMessage}
           onCopyInvite={onPartyCopyInvite}
-          onCopyCode={(code) => {
-            if (onPartyCopyCode) {
-              onPartyCopyCode(code);
-            } else {
-              navigator.clipboard?.writeText(code).catch(() => {});
-            }
-          }}
+          onCopyCode={handlePartyCopyCode}
           onTriggerFloatingEmoji={triggerFloatingEmoji}
-          onJumpToTimestamp={(sec) => {
-            handleSeek(sec);
-          }}
-          onClose={() => setSheet(null)}
+          onJumpToTimestamp={handleSeek}
+          onClose={handleClosePartyDrawer}
         />
       )}
     </div>

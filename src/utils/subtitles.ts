@@ -48,8 +48,28 @@ function cleanCueLine(line: string): string {
     .trim();
 }
 
+function repairUtf8Mojibake(input: string): string {
+  // Corrige casos onde UTF-8 foi interpretado como Latin-1 e salvo novamente como UTF-8 (ex.: "HerÃ¯", "nÃ£o")
+  if (!/(?:Ã[\u0080-\u00BF]|Â[\u0080-\u00BF])/.test(input)) {
+    return input;
+  }
+  try {
+    const bytes = new Uint8Array(input.length);
+    for (let i = 0; i < input.length; i++) {
+      const code = input.charCodeAt(i);
+      if (code > 255) return input;
+      bytes[i] = code;
+    }
+    const decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    return decoded;
+  } catch {
+    return input;
+  }
+}
+
 export function parseSubtitleText(raw: string): SubtitleCue[] {
-  const normalized = raw
+  const repaired = repairUtf8Mojibake(raw);
+  const normalized = repaired
     .replace(/^\uFEFF/, '')
     .replace(/\r\n/g, '\n')
     .replace(/\r/g, '\n');
@@ -99,13 +119,30 @@ export function getActiveSubtitleText(
   currentTime: number,
   offsetSeconds = 0,
 ): string | null {
-  if (cues.length === 0) return null;
+  const len = cues.length;
+  if (len === 0) return null;
   const target = currentTime - offsetSeconds;
-  const active: string[] = [];
 
-  for (let i = 0; i < cues.length; i++) {
+  // Busca binária do último cue com start <= target
+  let lo = 0;
+  let hi = len - 1;
+  let candidate = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    if (cues[mid].start <= target) {
+      candidate = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  if (candidate === -1) return null;
+
+  // Verifica apenas uma pequena janela ao redor (legendas sobrepostas simultâneas)
+  const active: string[] = [];
+  const windowStart = Math.max(0, candidate - 4);
+  for (let i = windowStart; i <= candidate; i++) {
     const cue = cues[i];
-    if (cue.start > target) break;
     if (cue.end >= target) {
       active.push(cue.text);
     }

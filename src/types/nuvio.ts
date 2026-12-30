@@ -309,6 +309,7 @@ export interface PlayerSettings {
   autoSkipOutro: boolean;
   endsAtEnabled: boolean;
   defaultQuality: 'auto' | '4K' | '1080p' | '720p';
+  autoEnableSubtitles?: boolean;
   preferredSubtitleLang: string;
   preferredAudioLang: string;
   rememberPlaybackSpeed: boolean;

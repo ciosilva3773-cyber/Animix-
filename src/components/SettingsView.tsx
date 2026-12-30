@@ -481,6 +481,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             checked={settings.player.autoSkipIntro}
             onChange={(next) => onUpdatePlayerSettings({ autoSkipIntro: next })}
           />
+          <ToggleRow
+            title="Ativar legendas em Português automaticamente"
+            subtitle="Mantém desligada por padrão quando desmarcado"
+            checked={Boolean(settings.player.autoEnableSubtitles)}
+            onChange={(next) => onUpdatePlayerSettings({ autoEnableSubtitles: next })}
+          />
 
           <div className="rounded-2xl bg-[#171717] border border-white/10 p-4 space-y-4 mt-2">
             <div className="text-[13.5px] font-semibold text-white">Prévia da legenda</div>

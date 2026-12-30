@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bookmark,
   BookmarkPlus,
@@ -37,6 +37,8 @@ import type { SendMessageInput } from '../services/watchParty';
 import { formatMmSs } from '../utils/endsAt';
 import { SmartMediaImg } from './SmartMediaImg';
 
+const CHAT_TEXT_EMOJIS = ['🤩', '💀', '✨', '🍿', '🙌', '💯', '🥺', '🫡'];
+
 interface PartyChatPanelProps {
   messages: PartyMessage[];
   currentUserUid?: string;
@@ -44,6 +46,8 @@ interface PartyChatPanelProps {
   compact?: boolean;
   fillHeight?: boolean;
   currentVideoSeconds?: number;
+  getCurrentVideoSeconds?: () => number;
+  onTriggerFloatingEmoji?: (emoji: string) => void;
   onSendMessage: (input: SendMessageInput) => Promise<void> | void;
   onReact: (message: PartyMessage, emoji: string) => void;
   onDelete: (messageId: string) => void;
@@ -64,13 +68,15 @@ function messagePreviewText(msg: PartyMessage): string {
   return msg.text.slice(0, 90);
 }
 
-export const PartyChatPanel: React.FC<PartyChatPanelProps> = ({
+export const PartyChatPanel: React.FC<PartyChatPanelProps> = memo(({
   messages,
   currentUserUid,
   isHost,
   compact = false,
   fillHeight = false,
   currentVideoSeconds,
+  getCurrentVideoSeconds,
+  onTriggerFloatingEmoji,
   onSendMessage,
   onReact,
   onDelete,
@@ -78,9 +84,11 @@ export const PartyChatPanel: React.FC<PartyChatPanelProps> = ({
 }) => {
   const [text, setText] = useState('');
   const [drawerTab, setDrawerTab] = useState<DrawerTab>(null);
+  const [emojiOpen, setEmojiOpen] = useState(false);
   const [replyTo, setReplyTo] = useState<PartyMessage | null>(null);
   const [activeActionMsgId, setActiveActionMsgId] = useState<string | null>(null);
   const [attachTime, setAttachTime] = useState(false);
+  const inputRef = useRef<HTMLInputElement | null>(null);
 
   // Integrated GIF repository state
   const [gifMode, setGifMode] = useState<GifSubMode>('trending');
@@ -153,11 +161,18 @@ export const PartyChatPanel: React.FC<PartyChatPanelProps> = ({
   const isGifUrlValid = useMemo(() => isSafeMediaUrl(trimmedGifUrl), [trimmedGifUrl]);
   const savedUrlSet = useMemo(() => new Set(savedGifs.map((g) => g.url)), [savedGifs]);
 
+  const resolveTimestamp = (): number | undefined => {
+    if (!attachTime) return undefined;
+    if (getCurrentVideoSeconds) return getCurrentVideoSeconds();
+    return typeof currentVideoSeconds === 'number' ? currentVideoSeconds : undefined;
+  };
+
   const handleSubmitText = async (e?: React.FormEvent) => {
     e?.preventDefault();
     const clean = text.trim();
     if (!clean) return;
     setText('');
+    setEmojiOpen(false);
     const currentReply = replyTo;
     setReplyTo(null);
     await onSendMessage({
@@ -170,8 +185,7 @@ export const PartyChatPanel: React.FC<PartyChatPanelProps> = ({
             preview: messagePreviewText(currentReply),
           }
         : undefined,
-      videoTimestampSec:
-        attachTime && typeof currentVideoSeconds === 'number' ? currentVideoSeconds : undefined,
+      videoTimestampSec: resolveTimestamp(),
     });
   };
 
@@ -190,8 +204,7 @@ export const PartyChatPanel: React.FC<PartyChatPanelProps> = ({
             preview: messagePreviewText(currentReply),
           }
         : undefined,
-      videoTimestampSec:
-        attachTime && typeof currentVideoSeconds === 'number' ? currentVideoSeconds : undefined,
+      videoTimestampSec: resolveTimestamp(),
     });
   };
 
@@ -217,8 +230,7 @@ export const PartyChatPanel: React.FC<PartyChatPanelProps> = ({
             preview: messagePreviewText(currentReply),
           }
         : undefined,
-      videoTimestampSec:
-        attachTime && typeof currentVideoSeconds === 'number' ? currentVideoSeconds : undefined,
+      videoTimestampSec: resolveTimestamp(),
     });
   };
 
@@ -244,17 +256,24 @@ export const PartyChatPanel: React.FC<PartyChatPanelProps> = ({
     }
   };
 
+  const hasVideoClock = Boolean(getCurrentVideoSeconds || typeof currentVideoSeconds === 'number');
+
   return (
     <div className={`flex flex-col min-h-0 ${fillHeight ? 'flex-1 h-full' : ''}`}>
+      {/* Área principal (mensagens + painel expansivo de mídia quando aberto) */}
+      <div className={`relative min-h-0 flex flex-col ${fillHeight ? 'flex-1' : ''}`}>
       {/* Lista de mensagens com proporções equilibradas */}
       <div
         ref={listRef}
-        onClick={() => setActiveActionMsgId(null)}
+        onClick={() => {
+          setActiveActionMsgId(null);
+          if (emojiOpen) setEmojiOpen(false);
+        }}
         className={`overflow-y-auto nuvio-scrollbar-hide pr-1 space-y-1.5 ${
           fillHeight
             ? 'flex-1 min-h-0'
             : compact
-              ? 'h-[195px] sm:h-[220px]'
+              ? 'h-[210px] sm:h-[240px]'
               : 'min-h-[260px] max-h-[380px]'
         }`}
       >
@@ -576,17 +595,23 @@ export const PartyChatPanel: React.FC<PartyChatPanelProps> = ({
         )}
       </div>
 
-      {/* Gaveta integrada de GIFs / Figurinhas / Frases */}
+      {/* Gaveta espaçosa de GIFs / Figurinhas / Frases — sobrepõe a área de mensagens no modo lateral para aproveitar 100% da altura */}
       {drawerTab && (
-        <div className="mt-2.5 rounded-2xl player-glass-card p-2.5 sm:p-3 animate-nuvio-fade shrink-0">
-          <div className="flex items-center justify-between gap-2 mb-2">
-            <div className="flex items-center gap-1 p-0.5 rounded-xl player-glass-track">
+        <div
+          className={
+            fillHeight
+              ? 'absolute inset-0 z-20 rounded-2xl bg-[#16161b]/95 backdrop-blur-xl border border-white/15 p-3 flex flex-col animate-nuvio-tab shadow-2xl'
+              : 'mt-2.5 rounded-2xl player-glass-card p-3 animate-nuvio-tab shrink-0 flex flex-col'
+          }
+        >
+          <div className="flex items-center justify-between gap-2 mb-2.5 shrink-0">
+            <div className="flex items-center gap-1 p-1 rounded-xl player-glass-track">
               <button
                 type="button"
                 onClick={() => setDrawerTab('gifs')}
-                className={`px-3 py-1 rounded-lg text-[11.5px] font-semibold cursor-pointer transition whitespace-nowrap ${
+                className={`px-3 py-1.5 rounded-lg text-[12px] font-semibold cursor-pointer transition whitespace-nowrap ${
                   drawerTab === 'gifs'
-                    ? 'bg-white text-[#090909]'
+                    ? 'bg-white text-[#090909] shadow-sm'
                     : 'text-[#A3A3A8] hover:text-white'
                 }`}
               >
@@ -595,9 +620,9 @@ export const PartyChatPanel: React.FC<PartyChatPanelProps> = ({
               <button
                 type="button"
                 onClick={() => setDrawerTab('stickers')}
-                className={`px-3 py-1 rounded-lg text-[11.5px] font-semibold cursor-pointer transition whitespace-nowrap ${
+                className={`px-3 py-1.5 rounded-lg text-[12px] font-semibold cursor-pointer transition whitespace-nowrap ${
                   drawerTab === 'stickers'
-                    ? 'bg-white text-[#090909]'
+                    ? 'bg-white text-[#090909] shadow-sm'
                     : 'text-[#A3A3A8] hover:text-white'
                 }`}
               >
@@ -606,9 +631,9 @@ export const PartyChatPanel: React.FC<PartyChatPanelProps> = ({
               <button
                 type="button"
                 onClick={() => setDrawerTab('quick')}
-                className={`px-3 py-1 rounded-lg text-[11.5px] font-semibold cursor-pointer transition whitespace-nowrap ${
+                className={`px-3 py-1.5 rounded-lg text-[12px] font-semibold cursor-pointer transition whitespace-nowrap ${
                   drawerTab === 'quick'
-                    ? 'bg-white text-[#090909]'
+                    ? 'bg-white text-[#090909] shadow-sm'
                     : 'text-[#A3A3A8] hover:text-white'
                 }`}
               >
@@ -618,8 +643,9 @@ export const PartyChatPanel: React.FC<PartyChatPanelProps> = ({
             <button
               type="button"
               onClick={() => setDrawerTab(null)}
-              className="w-7 h-7 rounded-lg text-[#A3A3A8] hover:text-white hover:bg-white/10 flex items-center justify-center cursor-pointer"
+              className="w-8 h-8 rounded-full bg-white/[0.08] text-white/80 hover:text-white hover:bg-white/15 flex items-center justify-center cursor-pointer transition shrink-0"
               aria-label="Fechar painel"
+              title="Fechar"
             >
               <X className="w-4 h-4" />
             </button>
@@ -627,11 +653,11 @@ export const PartyChatPanel: React.FC<PartyChatPanelProps> = ({
 
           {/* Repositório integrado de GIFs de anime (OtakuGIFs) */}
           {drawerTab === 'gifs' && (
-            <div className="space-y-2">
+            <div className={`flex flex-col gap-2.5 min-h-0 ${fillHeight ? 'flex-1' : ''}`}>
               {/* Busca + Sortear mais */}
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5 shrink-0">
                 <div className="relative flex-1 min-w-0">
-                  <Search className="w-3.5 h-3.5 text-[#6E6E73] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <Search className="w-3.5 h-3.5 text-[#6E6E73] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="text"
                     value={gifSearch}
@@ -639,14 +665,14 @@ export const PartyChatPanel: React.FC<PartyChatPanelProps> = ({
                       setGifSearch(e.target.value);
                       if (gifMode === 'saved' || gifMode === 'link') setGifMode('trending');
                     }}
-                    placeholder="Buscar GIF (rindo, choque, luta, hype...)"
-                    className="w-full h-8 pl-8 pr-7 rounded-lg bg-white/[0.07] border border-white/[0.14] text-[12px] text-white placeholder-white/40 outline-none focus:border-[var(--nuvio-accent)]"
+                    placeholder="Buscar GIF (rindo, choque, luta...)"
+                    className="w-full h-9 pl-8 pr-7 rounded-xl bg-white/[0.07] border border-white/[0.14] text-[12.5px] text-white placeholder-white/40 outline-none focus:border-[var(--nuvio-accent)]"
                   />
                   {gifSearch && (
                     <button
                       type="button"
                       onClick={() => setGifSearch('')}
-                      className="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 rounded text-[#8E8E93] hover:text-white flex items-center justify-center cursor-pointer"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 w-5 h-5 rounded text-[#8E8E93] hover:text-white flex items-center justify-center cursor-pointer"
                       aria-label="Limpar busca"
                     >
                       <X className="w-3 h-3" />
@@ -659,17 +685,17 @@ export const PartyChatPanel: React.FC<PartyChatPanelProps> = ({
                     type="button"
                     onClick={() => void loadRepoGifs(gifMode, gifSearch, true)}
                     disabled={gifsLoading}
-                    className="h-8 px-2.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] text-[11px] font-medium text-white inline-flex items-center gap-1 cursor-pointer shrink-0 disabled:opacity-50 whitespace-nowrap"
+                    className="h-9 px-3 rounded-xl bg-white/[0.09] hover:bg-white/[0.15] text-[11.5px] font-medium text-white inline-flex items-center gap-1.5 cursor-pointer shrink-0 disabled:opacity-50 whitespace-nowrap transition"
                     title="Carregar outros GIFs"
                   >
-                    <RefreshCw className={`w-3 h-3 ${gifsLoading ? 'animate-spin' : ''}`} />
-                    <span className="hidden sm:inline">Mais</span>
+                    <RefreshCw className={`w-3.5 h-3.5 ${gifsLoading ? 'animate-spin' : ''}`} />
+                    <span>Mais</span>
                   </button>
                 )}
               </div>
 
-              {/* Categorias */}
-              <div className="flex items-center gap-1 overflow-x-auto nuvio-scrollbar-hide pb-0.5">
+              {/* Categorias em faixa confortável */}
+              <div className="flex items-center gap-1.5 overflow-x-auto nuvio-scrollbar-hide pb-0.5 shrink-0">
                 {GIF_CATEGORIES.map((cat) => (
                   <button
                     key={cat.id}
@@ -678,10 +704,10 @@ export const PartyChatPanel: React.FC<PartyChatPanelProps> = ({
                       setGifSearch('');
                       setGifMode(cat.id);
                     }}
-                    className={`h-7 px-2.5 rounded-lg text-[11px] font-medium cursor-pointer shrink-0 whitespace-nowrap transition ${
+                    className={`h-8 px-3 rounded-xl text-[11.5px] font-medium cursor-pointer shrink-0 whitespace-nowrap transition ${
                       gifMode === cat.id && !gifSearch.trim()
-                        ? 'bg-[var(--nuvio-accent)] text-white'
-                        : 'bg-white/[0.06] text-[#A3A3A8] hover:text-white hover:bg-white/[0.11]'
+                        ? 'bg-[var(--nuvio-accent)] text-white shadow-sm'
+                        : 'bg-white/[0.07] text-[#B8B8BE] hover:text-white hover:bg-white/[0.12]'
                     }`}
                   >
                     {cat.label}
@@ -693,10 +719,10 @@ export const PartyChatPanel: React.FC<PartyChatPanelProps> = ({
                     setGifSearch('');
                     setGifMode('saved');
                   }}
-                  className={`h-7 px-2.5 rounded-lg text-[11px] font-medium cursor-pointer shrink-0 whitespace-nowrap inline-flex items-center gap-1 transition ${
+                  className={`h-8 px-3 rounded-xl text-[11.5px] font-medium cursor-pointer shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 transition ${
                     gifMode === 'saved'
-                      ? 'bg-[var(--nuvio-accent)] text-white'
-                      : 'bg-white/[0.06] text-[#A3A3A8] hover:text-white hover:bg-white/[0.11]'
+                      ? 'bg-[var(--nuvio-accent)] text-white shadow-sm'
+                      : 'bg-white/[0.07] text-[#B8B8BE] hover:text-white hover:bg-white/[0.12]'
                   }`}
                 >
                   <Bookmark className="w-3 h-3" />
@@ -708,10 +734,10 @@ export const PartyChatPanel: React.FC<PartyChatPanelProps> = ({
                     setGifSearch('');
                     setGifMode('link');
                   }}
-                  className={`h-7 px-2.5 rounded-lg text-[11px] font-medium cursor-pointer shrink-0 whitespace-nowrap inline-flex items-center gap-1 transition ${
+                  className={`h-8 px-3 rounded-xl text-[11.5px] font-medium cursor-pointer shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 transition ${
                     gifMode === 'link'
-                      ? 'bg-[var(--nuvio-accent)] text-white'
-                      : 'bg-white/[0.06] text-[#A3A3A8] hover:text-white hover:bg-white/[0.11]'
+                      ? 'bg-[var(--nuvio-accent)] text-white shadow-sm'
+                      : 'bg-white/[0.07] text-[#B8B8BE] hover:text-white hover:bg-white/[0.12]'
                   }`}
                 >
                   <Link2 className="w-3 h-3" />
@@ -719,15 +745,15 @@ export const PartyChatPanel: React.FC<PartyChatPanelProps> = ({
                 </button>
               </div>
 
-              {/* Conteúdo da aba de GIFs */}
+              {/* Conteúdo da aba de GIFs — grade espaçosa de 2 colunas no drawer */}
               <div
-                className={`overflow-y-auto nuvio-scrollbar-hide ${
-                  compact ? 'max-h-[140px]' : 'max-h-[210px]'
+                className={`overflow-y-auto nuvio-scrollbar-hide pr-0.5 ${
+                  fillHeight ? 'flex-1 min-h-0' : 'max-h-[250px]'
                 }`}
               >
                 {gifMode === 'link' ? (
-                  <div className="space-y-2 pt-1">
-                    <div className="flex gap-1.5">
+                  <div className="space-y-2.5 pt-1">
+                    <div className="flex gap-2">
                       <input
                         type="url"
                         value={gifUrl}
@@ -736,53 +762,53 @@ export const PartyChatPanel: React.FC<PartyChatPanelProps> = ({
                           setLinkError(null);
                         }}
                         placeholder="https://... (.gif ou .webp)"
-                        className="flex-1 h-8 px-2.5 rounded-lg bg-black/55 border border-white/10 text-[12px] text-white placeholder-[#6E6E73] outline-none focus:border-[var(--nuvio-accent)] min-w-0"
+                        className="flex-1 h-9 px-3 rounded-xl bg-black/55 border border-white/12 text-[12.5px] text-white placeholder-[#6E6E73] outline-none focus:border-[var(--nuvio-accent)] min-w-0"
                       />
                       <button
                         type="button"
                         onClick={() => void handleSendGif(trimmedGifUrl, gifLabel)}
                         disabled={!isGifUrlValid}
-                        className="h-8 px-3 rounded-lg text-[11.5px] font-semibold text-white disabled:opacity-40 cursor-pointer shrink-0"
+                        className="h-9 px-3.5 rounded-xl text-[12px] font-semibold text-white disabled:opacity-40 cursor-pointer shrink-0"
                         style={{ backgroundColor: 'var(--nuvio-accent)' }}
                       >
                         Enviar
                       </button>
                     </div>
-                    <div className="flex gap-1.5">
+                    <div className="flex gap-2">
                       <input
                         type="text"
                         value={gifLabel}
                         onChange={(e) => setGifLabel(e.target.value)}
                         placeholder="Legenda opcional..."
-                        className="flex-1 h-8 px-2.5 rounded-lg bg-black/40 border border-white/8 text-[11.5px] text-white placeholder-[#6E6E73] outline-none min-w-0"
+                        className="flex-1 h-9 px-3 rounded-xl bg-black/40 border border-white/10 text-[12px] text-white placeholder-[#6E6E73] outline-none min-w-0"
                       />
                       <button
                         type="button"
                         disabled={!isGifUrlValid}
                         onClick={() => toggleSaveGif(trimmedGifUrl, gifLabel.trim() || 'GIF salvo')}
-                        className="h-8 px-2.5 rounded-lg bg-white/8 hover:bg-white/14 disabled:opacity-40 text-[11px] text-white inline-flex items-center gap-1 cursor-pointer shrink-0"
+                        className="h-9 px-3 rounded-xl bg-white/10 hover:bg-white/16 disabled:opacity-40 text-[11.5px] text-white inline-flex items-center gap-1.5 cursor-pointer shrink-0"
                       >
                         <BookmarkPlus className="w-3.5 h-3.5" />
                         Salvar
                       </button>
                     </div>
-                    {linkError && <div className="text-[11px] text-[#FF4D5A]">{linkError}</div>}
+                    {linkError && <div className="text-[11.5px] text-[#FF4D5A]">{linkError}</div>}
                     {isGifUrlValid && (
                       <SmartMediaImg
                         src={trimmedGifUrl}
                         alt="Prévia"
                         retryCompact
-                        className="w-24 h-20 object-cover rounded-lg border border-white/10 bg-black"
+                        className="w-28 h-24 object-cover rounded-xl border border-white/10 bg-black"
                       />
                     )}
                   </div>
                 ) : gifMode === 'saved' ? (
                   savedGifs.length === 0 ? (
-                    <div className="py-6 text-center text-[12px] text-[#8E8E93]">
-                      Toque no ícone de marcador em qualquer GIF para salvar seus favoritos aqui.
+                    <div className="py-10 text-center text-[12.5px] text-[#8E8E93] px-4">
+                      Toque no marcador em qualquer GIF para salvar seus favoritos aqui.
                     </div>
                   ) : (
-                    <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                       {savedGifs.map((g) => (
                         <div
                           key={g.id}
@@ -798,39 +824,39 @@ export const PartyChatPanel: React.FC<PartyChatPanelProps> = ({
                               src={g.url}
                               alt={g.label}
                               retryCompact
-                              className="w-full h-20 object-cover group-hover:scale-105 transition-transform"
+                              className="w-full h-24 object-cover group-hover:scale-105 transition-transform"
                             />
                           </button>
                           <button
                             type="button"
                             onClick={() => toggleSaveGif(g.url, g.label)}
-                            className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/75 text-white flex items-center justify-center cursor-pointer"
+                            className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-black/75 text-white flex items-center justify-center cursor-pointer"
                             aria-label="Remover dos salvos"
                           >
-                            <X className="w-3 h-3" />
+                            <X className="w-3.5 h-3.5" />
                           </button>
                         </div>
                       ))}
                     </div>
                   )
                 ) : gifsLoading ? (
-                  <div className="py-7 flex items-center justify-center gap-2 text-[12px] text-[#A3A3A8]">
+                  <div className="py-10 flex items-center justify-center gap-2 text-[12.5px] text-[#A3A3A8]">
                     <Loader2 className="w-4 h-4 animate-spin text-[var(--nuvio-accent)]" />
                     <span>Carregando GIFs de anime...</span>
                   </div>
                 ) : gifsError ? (
-                  <div className="py-6 text-center text-[12px] text-[#A3A3A8] space-y-2">
+                  <div className="py-8 text-center text-[12.5px] text-[#A3A3A8] space-y-2.5">
                     <p>{gifsError}</p>
                     <button
                       type="button"
                       onClick={() => void loadRepoGifs(gifMode, gifSearch, true)}
-                      className="h-7 px-3 rounded-lg bg-white/10 hover:bg-white/16 text-white text-[11.5px] cursor-pointer"
+                      className="h-8 px-3.5 rounded-xl bg-white/12 hover:bg-white/18 text-white text-[12px] cursor-pointer"
                     >
                       Tentar novamente
                     </button>
                   </div>
                 ) : (
-                  <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5">
+                  <div className="grid grid-cols-2 gap-2">
                     {repoGifs.map((g) => {
                       const isSaved = savedUrlSet.has(g.url);
                       return (
@@ -848,9 +874,9 @@ export const PartyChatPanel: React.FC<PartyChatPanelProps> = ({
                               src={g.url}
                               alt={g.label}
                               retryCompact
-                              className="w-full h-20 object-cover group-hover:scale-105 transition-transform"
+                              className="w-full h-24 object-cover group-hover:scale-105 transition-transform"
                             />
-                            <span className="absolute inset-x-0 bottom-0 px-1.5 py-0.5 text-[9.5px] font-medium text-white bg-gradient-to-t from-black/85 to-transparent truncate text-left">
+                            <span className="absolute inset-x-0 bottom-0 px-2 py-1 text-[10.5px] font-medium text-white bg-gradient-to-t from-black/90 via-black/50 to-transparent truncate text-left">
                               {g.label}
                             </span>
                           </button>
@@ -860,10 +886,10 @@ export const PartyChatPanel: React.FC<PartyChatPanelProps> = ({
                               e.stopPropagation();
                               toggleSaveGif(g.url, g.label);
                             }}
-                            className={`absolute top-1 right-1 w-6 h-6 rounded-full flex items-center justify-center transition cursor-pointer ${
+                            className={`absolute top-1.5 right-1.5 w-6 h-6 rounded-full flex items-center justify-center transition cursor-pointer ${
                               isSaved
                                 ? 'bg-[var(--nuvio-accent)] text-white'
-                                : 'bg-black/65 text-white/80 opacity-0 group-hover:opacity-100 hover:bg-black/85'
+                                : 'bg-black/65 text-white/85 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 hover:bg-black/85'
                             }`}
                             title={isSaved ? 'Remover dos salvos' : 'Salvar GIF'}
                           >
@@ -880,38 +906,38 @@ export const PartyChatPanel: React.FC<PartyChatPanelProps> = ({
 
           {drawerTab === 'stickers' && (
             <div
-              className={`space-y-2.5 overflow-y-auto nuvio-scrollbar-hide ${
-                compact ? 'max-h-[165px]' : 'max-h-[220px]'
+              className={`space-y-3 overflow-y-auto nuvio-scrollbar-hide pr-0.5 ${
+                fillHeight ? 'flex-1 min-h-0' : 'max-h-[260px]'
               }`}
             >
-              <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
+              <div className="grid grid-cols-3 gap-2">
                 {ANIME_IMAGE_STICKERS.map((stk) => (
                   <button
                     key={stk.id}
                     type="button"
                     onClick={() => void handleSendSticker(stk.id, stk.label)}
-                    className="group relative rounded-xl overflow-hidden bg-[#19191d] border border-white/10 hover:border-[var(--nuvio-accent)] transition p-1 cursor-pointer active:scale-95"
+                    className="group relative rounded-2xl overflow-hidden bg-[#1b1b21] border border-white/10 hover:border-[var(--nuvio-accent)] transition p-1.5 cursor-pointer active:scale-95"
                     title={stk.label}
                   >
                     <img
                       src={stk.imageUrl}
                       alt={stk.label}
                       referrerPolicy="no-referrer"
-                      className="w-full aspect-square object-cover rounded-lg group-hover:scale-105 transition-transform"
+                      className="w-full aspect-square object-cover rounded-xl group-hover:scale-105 transition-transform"
                     />
-                    <span className="block text-[9.5px] font-medium text-[#D1D1D6] mt-0.5 truncate">
+                    <span className="block text-[10.5px] font-semibold text-[#E4E4E7] mt-1 truncate text-center">
                       {stk.shortText}
                     </span>
                   </button>
                 ))}
               </div>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+              <div className="grid grid-cols-2 gap-2 pt-0.5">
                 {ANIMATED_BADGE_STICKERS.map((stk) => (
                   <button
                     key={stk.id}
                     type="button"
                     onClick={() => void handleSendSticker(stk.id, stk.label)}
-                    className="px-2.5 py-2 rounded-xl font-display font-bold text-[11.5px] tracking-tight border border-white/15 hover:scale-[1.02] active:scale-95 transition cursor-pointer"
+                    className="min-h-[42px] px-3 py-2 rounded-xl font-display font-bold text-[12px] tracking-tight border border-white/15 hover:scale-[1.02] active:scale-95 transition cursor-pointer"
                     style={{
                       background: stk.bgGradient,
                       color: stk.accentColor,
@@ -925,7 +951,11 @@ export const PartyChatPanel: React.FC<PartyChatPanelProps> = ({
           )}
 
           {drawerTab === 'quick' && (
-            <div className="flex flex-wrap gap-1.5">
+            <div
+              className={`space-y-1.5 overflow-y-auto nuvio-scrollbar-hide pr-0.5 ${
+                fillHeight ? 'flex-1 min-h-0' : 'max-h-[240px]'
+              }`}
+            >
               {QUICK_HYPE_PHRASES.map((phrase) => (
                 <button
                   key={phrase}
@@ -935,19 +965,82 @@ export const PartyChatPanel: React.FC<PartyChatPanelProps> = ({
                     await onSendMessage({
                       kind: 'text',
                       text: phrase,
-                      videoTimestampSec:
-                        attachTime && typeof currentVideoSeconds === 'number'
-                          ? currentVideoSeconds
-                          : undefined,
+                      videoTimestampSec: resolveTimestamp(),
                     });
                   }}
-                  className="px-3 py-1.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.14] text-[12px] text-white cursor-pointer transition active:scale-95"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.14] border border-white/[0.08] text-left text-[12.5px] font-medium text-white cursor-pointer transition active:scale-[0.99] flex items-center justify-between gap-2"
                 >
-                  {phrase}
+                  <span className="truncate">{phrase}</span>
+                  <Send className="w-3.5 h-3.5 text-white/45 shrink-0" />
                 </button>
               ))}
             </div>
           )}
+        </div>
+      )}
+      </div>
+
+      {/* Bandeja retrátil fácil de Emojis e Reações ao vivo (não ocupa espaço permanente no chat) */}
+      {emojiOpen && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="mt-2 rounded-2xl player-glass-card p-2.5 space-y-2 animate-nuvio-tab shrink-0"
+        >
+          {onTriggerFloatingEmoji && (
+            <div className="space-y-1">
+              <div className="flex items-center justify-between px-1">
+                <span className="text-[10.5px] font-medium text-white/60">
+                  Reações rápidas na tela
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setEmojiOpen(false)}
+                  className="text-white/50 hover:text-white cursor-pointer"
+                  aria-label="Fechar emojis"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="grid grid-cols-6 gap-1">
+                {QUICK_REACTIONS.map((emoji) => (
+                  <button
+                    key={emoji}
+                    type="button"
+                    onClick={() => {
+                      onTriggerFloatingEmoji(emoji);
+                      setEmojiOpen(false);
+                      void onSendMessage({
+                        kind: 'text',
+                        text: emoji,
+                        videoTimestampSec: resolveTimestamp(),
+                      });
+                    }}
+                    className="h-9 rounded-xl bg-white/[0.06] hover:bg-white/[0.14] text-[17px] flex items-center justify-center transition hover:scale-110 active:scale-95 cursor-pointer"
+                    title={`Reagir com ${emoji}`}
+                  >
+                    {emoji}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-8 gap-1 pt-0.5">
+            {CHAT_TEXT_EMOJIS.map((emoji) => (
+              <button
+                key={emoji}
+                type="button"
+                onClick={() => {
+                  setText((prev) => `${prev}${emoji}`);
+                  inputRef.current?.focus();
+                }}
+                className="h-8 rounded-lg hover:bg-white/[0.12] text-[16px] flex items-center justify-center transition active:scale-90 cursor-pointer"
+                title={`Inserir ${emoji}`}
+              >
+                {emoji}
+              </button>
+            ))}
+          </div>
         </div>
       )}
 
@@ -972,76 +1065,79 @@ export const PartyChatPanel: React.FC<PartyChatPanelProps> = ({
         </div>
       )}
 
-      {/* Composer */}
-      <form onSubmit={handleSubmitText} className="mt-2.5 flex items-center gap-1.5 shrink-0">
+      {/* Composer limpo e espaçoso: Mídia (GIF/Figurinhas/Frases) · Emojis · Campo amplo (com @tempo interno) · Enviar */}
+      <form onSubmit={handleSubmitText} className="mt-2 flex items-center gap-1.5 shrink-0">
         <button
           type="button"
-          onClick={() => setDrawerTab((curr) => (curr === 'gifs' ? null : 'gifs'))}
-          className={`h-10 px-2.5 rounded-xl text-[11.5px] font-semibold inline-flex items-center gap-1 transition cursor-pointer shrink-0 ${
-            drawerTab === 'gifs'
-              ? 'bg-white text-[#090909]'
-              : 'bg-white/[0.07] text-[#D1D1D6] hover:text-white hover:bg-white/[0.12]'
+          onClick={() => {
+            setEmojiOpen(false);
+            setDrawerTab((curr) => (curr ? null : 'gifs'));
+          }}
+          className={`w-10 h-10 rounded-xl flex items-center justify-center transition cursor-pointer shrink-0 active:scale-95 ${
+            drawerTab
+              ? 'bg-white text-[#090909] shadow-sm'
+              : 'bg-white/[0.08] text-[#D1D1D6] hover:text-white hover:bg-white/[0.14]'
           }`}
-          title="Repositório de GIFs"
+          title="GIFs, Figurinhas e Frases"
+          aria-label="GIFs e Figurinhas"
         >
-          <ImageIcon className="w-4 h-4" />
-          <span className="hidden sm:inline">GIF</span>
+          {drawerTab === 'quick' ? (
+            <Sparkles className="w-4 h-4" />
+          ) : (
+            <ImageIcon className="w-4 h-4" />
+          )}
         </button>
 
         <button
           type="button"
-          onClick={() => setDrawerTab((curr) => (curr === 'stickers' ? null : 'stickers'))}
-          className={`w-10 h-10 rounded-xl flex items-center justify-center transition cursor-pointer shrink-0 ${
-            drawerTab === 'stickers'
-              ? 'bg-white text-[#090909]'
-              : 'bg-white/[0.07] text-[#D1D1D6] hover:text-white hover:bg-white/[0.12]'
+          onClick={() => {
+            setDrawerTab(null);
+            setEmojiOpen((prev) => !prev);
+          }}
+          className={`w-10 h-10 rounded-xl flex items-center justify-center transition cursor-pointer shrink-0 active:scale-95 ${
+            emojiOpen
+              ? 'bg-white text-[#090909] shadow-sm'
+              : 'bg-white/[0.08] text-[#D1D1D6] hover:text-white hover:bg-white/[0.14]'
           }`}
-          title="Figurinhas de anime"
+          title="Emojis e reações rápidas"
+          aria-label="Emojis e reações"
         >
           <Smile className="w-4 h-4" />
         </button>
 
-        {typeof currentVideoSeconds === 'number' ? (
-          <button
-            type="button"
-            onClick={() => setAttachTime((p) => !p)}
-            className={`h-10 px-2 rounded-xl text-[11px] font-mono-num inline-flex items-center gap-1 transition cursor-pointer shrink-0 ${
-              attachTime
-                ? 'bg-[var(--nuvio-accent-soft)] border border-[var(--nuvio-accent)]/50 text-white'
-                : 'bg-white/[0.07] text-[#A3A3A8] hover:text-white'
+        <div className="relative flex-1 min-w-0">
+          <input
+            ref={inputRef}
+            type="text"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            placeholder="Mensagem..."
+            maxLength={600}
+            className={`w-full h-10 pl-3.5 rounded-xl bg-white/[0.07] border border-white/[0.14] backdrop-blur-md text-[13px] text-white placeholder-white/45 outline-none focus:border-[var(--nuvio-accent)] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] ${
+              hasVideoClock ? 'pr-9' : 'pr-3.5'
             }`}
-            title="Marcar momento do episódio"
-          >
-            <Clock className="w-3.5 h-3.5" />
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={() => setDrawerTab((curr) => (curr === 'quick' ? null : 'quick'))}
-            className={`w-10 h-10 rounded-xl flex items-center justify-center transition cursor-pointer shrink-0 ${
-              drawerTab === 'quick'
-                ? 'bg-white text-[#090909]'
-                : 'bg-white/[0.07] text-[#D1D1D6] hover:text-white hover:bg-white/[0.12]'
-            }`}
-            title="Frases rápidas"
-          >
-            <Sparkles className="w-4 h-4" />
-          </button>
-        )}
-
-        <input
-          type="text"
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          placeholder="Enviar mensagem..."
-          maxLength={600}
-          className="flex-1 h-10 px-3.5 rounded-xl bg-white/[0.07] border border-white/[0.14] backdrop-blur-md text-[13px] text-white placeholder-white/45 outline-none focus:border-[var(--nuvio-accent)] min-w-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
-        />
+          />
+          {hasVideoClock && (
+            <button
+              type="button"
+              onClick={() => setAttachTime((p) => !p)}
+              className={`absolute right-1.5 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg flex items-center justify-center transition cursor-pointer ${
+                attachTime
+                  ? 'bg-[var(--nuvio-accent)] text-white shadow-sm'
+                  : 'text-white/45 hover:text-white hover:bg-white/[0.08]'
+              }`}
+              title={attachTime ? 'Momento do episódio marcado' : 'Marcar momento do episódio'}
+              aria-label="Marcar momento do episódio"
+            >
+              <Clock className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
 
         <button
           type="submit"
           disabled={!text.trim()}
-          className="w-10 h-10 sm:w-auto sm:px-4 rounded-xl text-[13px] font-semibold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 disabled:opacity-40 transition"
+          className="w-10 h-10 sm:w-auto sm:px-3.5 rounded-xl text-[13px] font-semibold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 disabled:opacity-40 transition active:scale-95"
           style={{ backgroundColor: 'var(--nuvio-accent)' }}
           aria-label="Enviar mensagem"
         >
@@ -1051,4 +1147,4 @@ export const PartyChatPanel: React.FC<PartyChatPanelProps> = ({
       </form>
     </div>
   );
-};
+});

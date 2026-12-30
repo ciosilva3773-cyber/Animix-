@@ -63,15 +63,23 @@ function probeImageElement(url: string, timeoutMs = 10000): Promise<string> {
   });
 }
 
+let activeLimitedWorkers = 0;
+
 function scheduleDrain(): void {
-  const maxConcurrent = 2;
+  const maxConcurrent = 3;
   while (activeWorkers < maxConcurrent && pendingQueue.length > 0) {
-    const task = pendingQueue.shift()!;
+    const nextIdx = pendingQueue.findIndex(
+      (t) => !isRateLimitedHost(t.url) || activeLimitedWorkers < 1,
+    );
+    if (nextIdx === -1) break;
+    const [task] = pendingQueue.splice(nextIdx, 1);
+    const limited = isRateLimitedHost(task.url);
     activeWorkers++;
+    if (limited) activeLimitedWorkers++;
 
     void (async () => {
       try {
-        const minSpacingMs = isRateLimitedHost(task.url) ? 210 : 50;
+        const minSpacingMs = limited ? 280 : 40;
         const now = Date.now();
         const waitMs = Math.max(0, lastDispatchAt + minSpacingMs - now);
         lastDispatchAt = now + waitMs;
@@ -83,8 +91,8 @@ function scheduleDrain(): void {
         loadedMediaCache.set(task.url, resolved);
         task.resolve(resolved);
       } catch (err) {
-        if (task.attempt < 3) {
-          const backoffMs = 550 * Math.pow(2, task.attempt);
+        if (task.attempt < 4) {
+          const backoffMs = 450 * Math.pow(1.8, task.attempt);
           window.setTimeout(() => {
             pendingQueue.push({
               ...task,
@@ -97,6 +105,7 @@ function scheduleDrain(): void {
         }
       } finally {
         activeWorkers--;
+        if (limited) activeLimitedWorkers = Math.max(0, activeLimitedWorkers - 1);
         scheduleDrain();
       }
     })();

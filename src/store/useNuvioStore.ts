@@ -152,6 +152,7 @@ const DEFAULT_SETTINGS: NuvioSettingsState = {
     autoSkipOutro: false,
     endsAtEnabled: true,
     defaultQuality: 'auto',
+    autoEnableSubtitles: false,
     preferredSubtitleLang: 'pt',
     preferredAudioLang: 'pt',
     rememberPlaybackSpeed: true,

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Copy, Lock, LogOut, Plus, RefreshCw, Unlock } from 'lucide-react';
 import {
   MetaPreview,
@@ -8,7 +8,7 @@ import {
   WatchRoomParticipant,
 } from '../types/nuvio';
 import type { SendMessageInput } from '../services/watchParty';
-import { extractRoomCodeFromInput, QUICK_REACTIONS } from '../data/partyStickers';
+import { extractRoomCodeFromInput } from '../data/partyStickers';
 import { PartyChatPanel } from './PartyChatPanel';
 
 const MAX_ROOM_SLOTS = 8;
@@ -24,7 +24,9 @@ interface PlayerPartyDrawerProps {
   partyCanControl: boolean;
   roomBusy: boolean;
   roomError: string | null;
-  currentVideoSeconds: number;
+  currentVideoSeconds?: number;
+  getCurrentVideoSeconds?: () => number;
+  drawerVisible?: boolean;
   onSignIn?: () => void;
   onCreateRoom?: (controlLock: PartyControlLock) => void;
   onJoinRoom?: (code: string) => void;
@@ -42,7 +44,7 @@ interface PlayerPartyDrawerProps {
   onClose: () => void;
 }
 
-export const PlayerPartyDrawer: React.FC<PlayerPartyDrawerProps> = ({
+export const PlayerPartyDrawer: React.FC<PlayerPartyDrawerProps> = memo(({
   meta,
   signedIn: _signedIn,
   currentUserUid,
@@ -54,6 +56,8 @@ export const PlayerPartyDrawer: React.FC<PlayerPartyDrawerProps> = ({
   roomBusy,
   roomError,
   currentVideoSeconds,
+  getCurrentVideoSeconds,
+  drawerVisible = true,
   onSignIn: _onSignIn,
   onCreateRoom,
   onJoinRoom,
@@ -126,7 +130,11 @@ export const PlayerPartyDrawer: React.FC<PlayerPartyDrawerProps> = ({
   return (
     <aside
       onClick={(e) => e.stopPropagation()}
-      className="relative overflow-hidden w-full h-[58%] sm:h-full sm:w-[44%] sm:min-w-[290px] sm:max-w-[440px] shrink-0 player-glass-drawer border-t sm:border-t-0 sm:border-l rounded-t-[28px] sm:rounded-t-none sm:rounded-l-[28px] flex flex-col p-4 sm:p-5 z-30"
+      className={`relative overflow-hidden w-full h-[58%] sm:h-full sm:w-[44%] sm:min-w-[295px] sm:max-w-[440px] shrink-0 player-glass-drawer border-t sm:border-t-0 sm:border-l rounded-t-[28px] sm:rounded-t-none sm:rounded-l-[28px] flex flex-col p-4 sm:p-5 z-30 will-change-transform transition-[transform,opacity] duration-260 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+        drawerVisible
+          ? 'translate-y-0 sm:translate-x-0 opacity-100'
+          : 'translate-y-6 sm:translate-y-0 sm:translate-x-8 opacity-0 pointer-events-none'
+      }`}
     >
       {/* Brilho ambiente sutil da arte do anime por trás do vidro */}
       {ambientArt && (
@@ -207,10 +215,14 @@ export const PlayerPartyDrawer: React.FC<PlayerPartyDrawerProps> = ({
       </div>
 
       {/* Conteúdo */}
-      <div className="relative flex-1 min-h-0 mt-5 flex flex-col">
+      <div
+        className={`relative flex-1 min-h-0 flex flex-col ${
+          activeTab === 'chat' && partyRoom?.active ? 'mt-3' : 'mt-4 sm:mt-5'
+        }`}
+      >
         {!partyRoom || !partyRoom.active ? (
           /* Criar ou entrar em sessão direto do player */
-          <div className="flex-1 overflow-y-auto nuvio-scrollbar-hide space-y-5 pr-0.5">
+          <div className="flex-1 overflow-y-auto nuvio-scrollbar-hide space-y-5 pr-0.5 animate-nuvio-tab">
             <div className="space-y-3">
               <div className="text-[13px] text-white/70">Criar nova sessão</div>
               <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl player-glass-track">
@@ -275,7 +287,7 @@ export const PlayerPartyDrawer: React.FC<PlayerPartyDrawerProps> = ({
           </div>
         ) : activeTab === 'session' ? (
           /* Aba Sessão — fiel ao screenshot do Nuvio */
-          <div className="flex-1 min-h-0 flex flex-col">
+          <div className="flex-1 min-h-0 flex flex-col animate-nuvio-tab">
             <div className="flex-1 overflow-y-auto nuvio-scrollbar-hide space-y-5 pr-0.5">
               {/* Código da sessão */}
               <div>
@@ -440,30 +452,8 @@ export const PlayerPartyDrawer: React.FC<PlayerPartyDrawerProps> = ({
             </div>
           </div>
         ) : (
-          /* Aba Chat — altura total do painel lateral, com GIFs integrados e figurinhas */
-          <div className="flex-1 min-h-0 flex flex-col gap-2">
-            {/* Reações rápidas ao vivo que sobem no player */}
-            <div className="flex items-center justify-between gap-1 px-1.5 py-1 rounded-xl player-glass-track shrink-0">
-              {QUICK_REACTIONS.map((emoji) => (
-                <button
-                  key={emoji}
-                  type="button"
-                  onClick={() => {
-                    onTriggerFloatingEmoji(emoji);
-                    onSendMessage?.({
-                      kind: 'text',
-                      text: emoji,
-                      videoTimestampSec: currentVideoSeconds,
-                    });
-                  }}
-                  className="flex-1 h-8 rounded-lg hover:bg-white/[0.1] text-[15.5px] flex items-center justify-center transition hover:scale-110 active:scale-95 cursor-pointer"
-                  title={`Reagir com ${emoji}`}
-                >
-                  {emoji}
-                </button>
-              ))}
-            </div>
-
+          /* Aba Chat — espaço otimizado com emojis, figurinhas e GIFs acessíveis pelo rodapé */
+          <div className="flex-1 min-h-0 flex flex-col animate-nuvio-tab">
             {onSendMessage && onReact && onDeleteMessage && (
               <PartyChatPanel
                 messages={partyMessages}
@@ -472,6 +462,8 @@ export const PlayerPartyDrawer: React.FC<PlayerPartyDrawerProps> = ({
                 fillHeight
                 compact
                 currentVideoSeconds={currentVideoSeconds}
+                getCurrentVideoSeconds={getCurrentVideoSeconds}
+                onTriggerFloatingEmoji={onTriggerFloatingEmoji}
                 onSendMessage={onSendMessage}
                 onReact={onReact}
                 onDelete={onDeleteMessage}
@@ -483,4 +475,4 @@ export const PlayerPartyDrawer: React.FC<PlayerPartyDrawerProps> = ({
       </div>
     </aside>
   );
-};
+});

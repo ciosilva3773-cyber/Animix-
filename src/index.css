@@ -131,17 +131,18 @@
 .player-glass-sheet {
   background: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0.08) 0%,
-    rgba(24, 24, 28, 0.90) 14%,
-    rgba(16, 16, 20, 0.95) 100%
+    rgba(255, 255, 255, 0.085) 0%,
+    rgba(22, 22, 27, 0.92) 14%,
+    rgba(14, 14, 18, 0.96) 100%
   );
-  backdrop-filter: blur(40px) saturate(180%);
-  -webkit-backdrop-filter: blur(40px) saturate(180%);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
   border-color: rgba(255, 255, 255, 0.16);
   box-shadow:
     0 -16px 48px rgba(0, 0, 0, 0.72),
     0 24px 64px rgba(0, 0, 0, 0.8),
     inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  contain: layout style paint;
 }
 
 .player-glass-drawer {
@@ -322,22 +323,33 @@
 @keyframes nuvioFadeIn {
   from {
     opacity: 0;
-    transform: translateY(10px) scale(0.992);
+    transform: translate3d(0, 8px, 0) scale(0.992);
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 
 @keyframes nuvioSheetUp {
   from {
     opacity: 0;
-    transform: translateY(22px) scale(0.986);
+    transform: translate3d(0, 28px, 0) scale(0.985);
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes nuvioTabIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
   }
 }
 
@@ -412,11 +424,15 @@
 }
 
 .animate-nuvio-fade {
-  animation: nuvioFadeIn 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: nuvioFadeIn 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .animate-nuvio-sheet {
-  animation: nuvioSheetUp 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: nuvioSheetUp 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-nuvio-tab {
+  animation: nuvioTabIn 190ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .animate-animix-page {
@@ -573,6 +589,7 @@
 @media (prefers-reduced-motion: reduce) {
   .animate-nuvio-fade,
   .animate-nuvio-sheet,
+  .animate-nuvio-tab,
   .animate-animix-page,
   .preview-zoom,
   .pulse-dot,
