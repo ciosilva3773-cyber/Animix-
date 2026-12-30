@@ -4,9 +4,14 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  increment,
+  limit,
   onSnapshot,
+  orderBy,
+  query,
   serverTimestamp,
   setDoc,
+  Timestamp,
   updateDoc,
   type Unsubscribe,
 } from 'firebase/firestore';
@@ -58,7 +63,7 @@ export interface WatchPartyHealth {
 export function getOrCreateClientId(): string {
   try {
     const existing = window.localStorage.getItem(CLIENT_ID_KEY);
-    if (existing && /^[a-zA-Z0-9_.:-]{4,64}$/.test(existing)) return existing;
+    if (existing && /^[a-zA-Z0-9_-]{4,64}$/.test(existing)) return existing;
     const next = `ax_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
     window.localStorage.setItem(CLIENT_ID_KEY, next);
     return next;
@@ -71,7 +76,8 @@ export function buildMemberIdentity(
   profile: NuvioProfile,
   cloudUser: User | null,
 ): WatchPartyMemberIdentity {
-  const uid = cloudUser?.uid || getOrCreateClientId();
+  const rawUid = cloudUser?.uid || getOrCreateClientId();
+  const uid = rawUid.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128) || getOrCreateClientId();
   const rawName = (
     profile.name && profile.name !== 'Você'
       ? profile.name
@@ -210,6 +216,12 @@ export async function checkPartyServerHealth(): Promise<WatchPartyHealth> {
   };
 }
 
+export interface PartyInitialPlayback {
+  playbackStatus?: 'playing' | 'paused';
+  positionSeconds?: number;
+  playbackRate?: number;
+}
+
 export interface PartyClientHandlers {
   onConnectionChange: (status: 'disconnected' | 'connecting' | 'connected' | 'reconnecting') => void;
   onRoomInit: (payload: {
@@ -222,6 +234,7 @@ export interface PartyClientHandlers {
   onRoomClosed: (room: WatchRoomDoc) => void;
   onParticipants: (participants: WatchRoomParticipant[]) => void;
   onMessage: (message: PartyMessage) => void;
+  onMessagesReplace?: (messages: PartyMessage[]) => void;
   onMessageReactions: (messageId: string, reactions: Record<string, string[]>) => void;
   onMessageDeleted: (messageId: string) => void;
   onError: (error: string) => void;
@@ -267,6 +280,18 @@ function generateRoomCode(): string {
   return `AMX-${p1}${p2}`;
 }
 
+function toTimestampMillis(val: unknown): number | undefined {
+  if (val instanceof Timestamp) return val.toMillis();
+  if (typeof val === 'object' && val !== null && 'toMillis' in val && typeof (val as { toMillis: () => number }).toMillis === 'function') {
+    try {
+      return (val as { toMillis: () => number }).toMillis();
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
 function parseRoomDoc(data: Record<string, unknown>, code: string): WatchRoomDoc {
   return {
     roomCode: String(data.roomCode || code),
@@ -275,16 +300,19 @@ function parseRoomDoc(data: Record<string, unknown>, code: string): WatchRoomDoc
     metaId: String(data.metaId || ''),
     metaType: data.metaType === 'movie' ? 'movie' : 'series',
     title: String(data.title || 'Anime'),
-    poster: typeof data.poster === 'string' ? data.poster : undefined,
-    background: typeof data.background === 'string' ? data.background : undefined,
-    episodeId: typeof data.episodeId === 'string' ? data.episodeId : undefined,
+    poster: typeof data.poster === 'string' && data.poster ? data.poster : undefined,
+    background: typeof data.background === 'string' && data.background ? data.background : undefined,
+    episodeId: typeof data.episodeId === 'string' && data.episodeId ? data.episodeId : undefined,
     seasonNumber: typeof data.seasonNumber === 'number' ? data.seasonNumber : undefined,
     episodeNumber: typeof data.episodeNumber === 'number' ? data.episodeNumber : undefined,
-    episodeTitle: typeof data.episodeTitle === 'string' ? data.episodeTitle : undefined,
+    episodeTitle: typeof data.episodeTitle === 'string' && data.episodeTitle ? data.episodeTitle : undefined,
     playbackStatus: data.playbackStatus === 'playing' ? 'playing' : 'paused',
-    positionSeconds: Number(data.positionSeconds) || 0,
-    playbackRate: Number(data.playbackRate) || 1,
+    positionSeconds: Math.max(0, Math.min(86400, Number(data.positionSeconds) || 0)),
+    playbackRate: Math.max(0.25, Math.min(3.0, Number(data.playbackRate) || 1)),
     stateUpdatedAtMs: Number(data.stateUpdatedAtMs) || Date.now(),
+    stateSeq: typeof data.stateSeq === 'number' && Number.isFinite(data.stateSeq) ? data.stateSeq : undefined,
+    lastActionBy: typeof data.lastActionBy === 'string' && data.lastActionBy ? data.lastActionBy : undefined,
+    serverUpdatedAtMs: toTimestampMillis(data.updatedAt),
     controlLock: data.controlLock === 'everyone' ? 'everyone' : 'host_only',
     active: data.active !== false,
   };
@@ -305,6 +333,10 @@ function parseParticipantDoc(data: Record<string, unknown>, uid: string): WatchR
 }
 
 function parseMessageDoc(data: Record<string, unknown>, id: string): PartyMessage {
+  const safeUrl =
+    typeof data.mediaUrl === 'string' && data.mediaUrl.trim().length >= 8
+      ? data.mediaUrl.trim()
+      : undefined;
   return {
     id: String(data.id || id),
     roomCode: typeof data.roomCode === 'string' ? data.roomCode : undefined,
@@ -314,11 +346,11 @@ function parseMessageDoc(data: Record<string, unknown>, id: string): PartyMessag
     color: String(data.color || '#E52338'),
     kind: (data.kind as PartyMessageKind) || 'text',
     text: String(data.text || ''),
-    mediaUrl: typeof data.mediaUrl === 'string' ? data.mediaUrl : undefined,
-    stickerId: typeof data.stickerId === 'string' ? data.stickerId : undefined,
-    replyToId: typeof data.replyToId === 'string' ? data.replyToId : undefined,
-    replyToUser: typeof data.replyToUser === 'string' ? data.replyToUser : undefined,
-    replyToPreview: typeof data.replyToPreview === 'string' ? data.replyToPreview : undefined,
+    mediaUrl: safeUrl,
+    stickerId: typeof data.stickerId === 'string' && data.stickerId ? data.stickerId : undefined,
+    replyToId: typeof data.replyToId === 'string' && data.replyToId ? data.replyToId : undefined,
+    replyToUser: typeof data.replyToUser === 'string' && data.replyToUser ? data.replyToUser : undefined,
+    replyToPreview: typeof data.replyToPreview === 'string' && data.replyToPreview ? data.replyToPreview : undefined,
     reactions: (data.reactions as Record<string, string[]>) || {},
     time: String(data.timeLabel || data.time || '00:00'),
     videoTimestampSec: typeof data.videoTimestampSec === 'number' ? data.videoTimestampSec : undefined,
@@ -414,23 +446,28 @@ export class WatchPartyClient {
           return;
         }
         const updated = parseRoomDoc(data, roomCode);
-        this.handlers.onRoomUpdate(updated);
+        this.handlers.onRoomUpdate(updated, updated.lastActionBy);
       },
       (err) => {
         console.warn('Erro listener sala:', err);
+        this.handlers.onError('Erro ao sincronizar estado da sala.');
       },
     );
     this.firestoreUnsubs.push(unsubRoom);
 
-    // 2. Escuta mudanças na lista de participantes
-    const participantsCol = collection(db, 'watchRooms', roomCode, 'participants');
+    // 2. Escuta mudanças na lista de participantes (limitado para eficiência de cota)
+    const participantsQuery = query(
+      collection(db, 'watchRooms', roomCode, 'participants'),
+      limit(20),
+    );
     const unsubPart = onSnapshot(
-      participantsCol,
+      participantsQuery,
       (snapshot) => {
         const list: WatchRoomParticipant[] = [];
         snapshot.forEach((d) => {
           list.push(parseParticipantDoc(d.data() as Record<string, unknown>, d.id));
         });
+        list.sort((a, b) => a.joinedAtMs - b.joinedAtMs);
         this.handlers.onParticipants(list);
       },
       (err) => {
@@ -439,22 +476,32 @@ export class WatchPartyClient {
     );
     this.firestoreUnsubs.push(unsubPart);
 
-    // 3. Escuta novas mensagens em tempo real
-    const messagesCol = collection(db, 'watchRooms', roomCode, 'messages');
+    // 3. Escuta mensagens em tempo real com reconciliação completa (atualiza reações, exclusões e falhas)
+    const messagesQuery = query(
+      collection(db, 'watchRooms', roomCode, 'messages'),
+      orderBy('createdAtMs', 'desc'),
+      limit(120),
+    );
     const unsubMsg = onSnapshot(
-      messagesCol,
+      messagesQuery,
       (snapshot) => {
         const msgs: PartyMessage[] = [];
         snapshot.forEach((d) => {
           msgs.push(parseMessageDoc(d.data() as Record<string, unknown>, d.id));
         });
-        msgs.sort((a, b) => (a.createdAtMs ?? 0) - (b.createdAtMs ?? 0));
-        msgs.forEach((m) => {
-          this.handlers.onMessage(m);
+        msgs.sort((a, b) => {
+          const dt = (a.createdAtMs ?? 0) - (b.createdAtMs ?? 0);
+          return dt !== 0 ? dt : a.id.localeCompare(b.id);
         });
+        if (this.handlers.onMessagesReplace) {
+          this.handlers.onMessagesReplace(msgs);
+        } else {
+          msgs.forEach((m) => this.handlers.onMessage(m));
+        }
       },
       (err) => {
         console.warn('Erro listener mensagens:', err);
+        this.handlers.onError('Falha ao carregar mensagens da sala em tempo real.');
       },
     );
     this.firestoreUnsubs.push(unsubMsg);
@@ -585,6 +632,7 @@ export class WatchPartyClient {
     meta: MetaPreview,
     episode?: EpisodeVideo,
     controlLock: PartyControlLock = 'host_only',
+    initialPlayback?: PartyInitialPlayback,
   ): Promise<WatchRoomDoc> {
     this.memberIdentity = member;
     const custom = getCustomPartyServerUrl();
@@ -612,7 +660,7 @@ export class WatchPartyClient {
     }
 
     // Modo oficial Firebase Firestore
-    return this.createRoomFirestore(member, meta, episode, controlLock);
+    return this.createRoomFirestore(member, meta, episode, controlLock, initialPlayback);
   }
 
   private async createRoomFirestore(
@@ -620,28 +668,34 @@ export class WatchPartyClient {
     meta: MetaPreview,
     episode?: EpisodeVideo,
     controlLock: PartyControlLock = 'host_only',
+    initialPlayback?: PartyInitialPlayback,
   ): Promise<WatchRoomDoc> {
     this.handlers.onConnectionChange('connecting');
     const roomCode = generateRoomCode();
     const media = serializeMedia(meta, episode);
+    const safePos = Math.max(0, Math.min(86400, Number(initialPlayback?.positionSeconds) || 0));
+    const safeRate = Math.max(0.25, Math.min(3.0, Number(initialPlayback?.playbackRate) || 1));
+    const safeStatus = initialPlayback?.playbackStatus === 'playing' ? 'playing' : 'paused';
 
     const roomDocData: Record<string, unknown> = {
       roomCode,
       hostUid: member.uid,
-      hostName: member.name,
-      metaId: media.metaId,
+      hostName: (member.name || 'Anfitrião').slice(0, 80),
+      metaId: (media.metaId || 'unknown').slice(0, 128),
       metaType: media.metaType,
-      title: media.title,
-      poster: media.poster || '',
-      background: media.background || '',
-      episodeId: media.episodeId || '',
-      seasonNumber: media.seasonNumber ?? 1,
-      episodeNumber: media.episodeNumber ?? 1,
-      episodeTitle: media.episodeTitle || '',
-      playbackStatus: 'paused',
-      positionSeconds: 0,
-      playbackRate: 1,
+      title: (media.title || 'Anime').slice(0, 200),
+      ...(media.poster ? { poster: media.poster.slice(0, 500) } : {}),
+      ...(media.background ? { background: media.background.slice(0, 500) } : {}),
+      ...(media.episodeId ? { episodeId: media.episodeId.slice(0, 128) } : {}),
+      ...(typeof media.seasonNumber === 'number' ? { seasonNumber: media.seasonNumber } : {}),
+      ...(typeof media.episodeNumber === 'number' ? { episodeNumber: media.episodeNumber } : {}),
+      ...(media.episodeTitle ? { episodeTitle: media.episodeTitle.slice(0, 200) } : {}),
+      playbackStatus: safeStatus,
+      positionSeconds: safePos,
+      playbackRate: safeRate,
       stateUpdatedAtMs: Date.now(),
+      stateSeq: 1,
+      lastActionBy: member.uid,
       controlLock,
       active: true,
       createdAt: serverTimestamp(),
@@ -651,9 +705,9 @@ export class WatchPartyClient {
     const hostParticipant: WatchRoomParticipant = {
       roomCode,
       uid: member.uid,
-      name: member.name,
-      initials: member.initials,
-      color: member.color,
+      name: member.name.slice(0, 60),
+      initials: member.initials.slice(0, 4),
+      color: member.color.slice(0, 24),
       role: 'host',
       ready: true,
       joinedAtMs: Date.now(),
@@ -675,13 +729,13 @@ export class WatchPartyClient {
     this.memberIdentity = member;
     this.isFirestoreMode = true;
 
-    this.attachFirestoreListeners(roomCode, member.uid);
     this.handlers.onRoomInit({
       room: parsedRoom,
       participants: [hostParticipant],
       messages: [],
       memberUid: member.uid,
     });
+    this.attachFirestoreListeners(roomCode, member.uid);
     this.handlers.onConnectionChange('connected');
     return parsedRoom;
   }
@@ -743,9 +797,9 @@ export class WatchPartyClient {
     const guestParticipant: WatchRoomParticipant = {
       roomCode,
       uid: member.uid,
-      name: member.name,
-      initials: member.initials,
-      color: member.color,
+      name: (member.name || 'Otaku').slice(0, 60),
+      initials: (member.initials || 'OT').slice(0, 4),
+      color: (member.color || '#E52338').slice(0, 24),
       role: isHost ? 'host' : 'guest',
       ready: true,
       joinedAtMs: Date.now(),
@@ -763,13 +817,13 @@ export class WatchPartyClient {
     this.memberIdentity = member;
     this.isFirestoreMode = true;
 
-    this.attachFirestoreListeners(roomCode, member.uid);
     this.handlers.onRoomInit({
       room: parsedRoom,
       participants: [guestParticipant],
       messages: [],
       memberUid: member.uid,
     });
+    this.attachFirestoreListeners(roomCode, member.uid);
     this.handlers.onConnectionChange('connected');
     return parsedRoom;
   }
@@ -807,22 +861,29 @@ export class WatchPartyClient {
     playbackRate?: number;
   }): void {
     if (!this.activeRoomCode) return;
+    const safePos = Math.max(0, Math.min(86400, Number(patch.positionSeconds) || 0));
+    const safeRate = Math.max(0.25, Math.min(3.0, Number(patch.playbackRate) || 1));
     if (this.isFirestoreMode) {
       const roomRef = doc(db, 'watchRooms', this.activeRoomCode);
       void updateDoc(roomRef, {
         playbackStatus: patch.playbackStatus,
-        positionSeconds: patch.positionSeconds,
-        playbackRate: patch.playbackRate ?? 1,
+        positionSeconds: safePos,
+        playbackRate: safeRate,
         stateUpdatedAtMs: Date.now(),
+        stateSeq: increment(1),
+        ...(this.memberIdentity?.uid ? { lastActionBy: this.memberIdentity.uid } : {}),
         updatedAt: serverTimestamp(),
-      }).catch((err) => console.warn('Erro syncPlayback Firestore:', err));
+      }).catch((err) => {
+        console.warn('Erro syncPlayback Firestore:', err);
+        this.handlers.onError('Não foi possível sincronizar o player com a sala.');
+      });
     } else if (this.ws && this.memberToken) {
       this.ws.send(JSON.stringify({
         type: 'party:playback',
         memberToken: this.memberToken,
         playbackStatus: patch.playbackStatus,
-        positionSeconds: patch.positionSeconds,
-        playbackRate: patch.playbackRate,
+        positionSeconds: safePos,
+        playbackRate: safeRate,
       }));
     }
   }
@@ -833,18 +894,20 @@ export class WatchPartyClient {
     if (this.isFirestoreMode) {
       const roomRef = doc(db, 'watchRooms', this.activeRoomCode);
       void updateDoc(roomRef, {
-        metaId: media.metaId,
+        metaId: (media.metaId || 'unknown').slice(0, 128),
         metaType: media.metaType,
-        title: media.title,
-        poster: media.poster || '',
-        background: media.background || '',
-        episodeId: media.episodeId || '',
-        seasonNumber: media.seasonNumber ?? 1,
-        episodeNumber: media.episodeNumber ?? 1,
-        episodeTitle: media.episodeTitle || '',
+        title: (media.title || 'Anime').slice(0, 200),
+        poster: (media.poster || '').slice(0, 500),
+        background: (media.background || '').slice(0, 500),
+        episodeId: (media.episodeId || '').slice(0, 128),
+        seasonNumber: typeof media.seasonNumber === 'number' ? media.seasonNumber : 1,
+        episodeNumber: typeof media.episodeNumber === 'number' ? media.episodeNumber : 1,
+        episodeTitle: (media.episodeTitle || '').slice(0, 200),
         playbackStatus: 'paused',
         positionSeconds: 0,
         stateUpdatedAtMs: Date.now(),
+        stateSeq: increment(1),
+        ...(this.memberIdentity?.uid ? { lastActionBy: this.memberIdentity.uid } : {}),
         updatedAt: serverTimestamp(),
       }).catch((err) => console.warn('Erro changeMedia Firestore:', err));
     } else if (this.ws && this.memberToken) {
@@ -888,12 +951,13 @@ export class WatchPartyClient {
     }
   }
 
-  public sendMessage(input: SendMessageInput): void {
+  public sendMessage(input: SendMessageInput): Promise<void> {
     if (!this.activeRoomCode || !this.memberIdentity) {
-      throw new Error('Entre na sala para enviar mensagens.');
+      return Promise.reject(new Error('Entre na sala para enviar mensagens.'));
     }
-    if (input.kind === 'gif' && (!input.mediaUrl || !isSafeMediaUrl(input.mediaUrl))) {
-      throw new Error('Link de GIF inválido. Use uma URL começando com https://');
+    const cleanMediaUrl = (input.mediaUrl || '').trim();
+    if (input.kind === 'gif' && (!cleanMediaUrl || !isSafeMediaUrl(cleanMediaUrl) || cleanMediaUrl.length > 600)) {
+      return Promise.reject(new Error('Link de GIF inválido. Use uma URL começando com https://'));
     }
 
     if (this.isFirestoreMode) {
@@ -902,26 +966,34 @@ export class WatchPartyClient {
         roomCode: this.activeRoomCode,
         id: msgId,
         senderUid: this.memberIdentity.uid,
-        user: this.memberIdentity.name,
-        initials: this.memberIdentity.initials,
-        color: this.memberIdentity.color,
+        user: this.memberIdentity.name.slice(0, 60) || 'Otaku',
+        initials: this.memberIdentity.initials.slice(0, 4) || 'OT',
+        color: this.memberIdentity.color.slice(0, 24) || '#E52338',
         kind: input.kind,
         text: (input.text || '').slice(0, 600),
-        mediaUrl: input.mediaUrl || '',
-        stickerId: input.stickerId || '',
-        replyToId: input.replyTo?.id || '',
-        replyToUser: input.replyTo?.user || '',
-        replyToPreview: input.replyTo?.preview || '',
+        // Só inclui campos opcionais quando possuem valor válido (evita rejeição nas regras de segurança)
+        ...(cleanMediaUrl.length >= 8 && /^https?:\/\//i.test(cleanMediaUrl) && cleanMediaUrl.length <= 600
+          ? { mediaUrl: cleanMediaUrl }
+          : {}),
+        ...(input.stickerId ? { stickerId: input.stickerId.slice(0, 64) } : {}),
+        ...(input.replyTo?.id ? { replyToId: input.replyTo.id.slice(0, 128) } : {}),
+        ...(input.replyTo?.user ? { replyToUser: input.replyTo.user.slice(0, 60) } : {}),
+        ...(input.replyTo?.preview ? { replyToPreview: input.replyTo.preview.slice(0, 120) } : {}),
         reactions: {},
-        timeLabel: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
-        videoTimestampSec: input.videoTimestampSec ?? 0,
+        timeLabel: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }).slice(0, 16),
+        ...(typeof input.videoTimestampSec === 'number' && Number.isFinite(input.videoTimestampSec) && input.videoTimestampSec > 0
+          ? { videoTimestampSec: Math.round(input.videoTimestampSec) }
+          : {}),
         createdAtMs: Date.now(),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       };
       const msgRef = doc(db, 'watchRooms', this.activeRoomCode, 'messages', msgId);
-      void setDoc(msgRef, msgDocData).catch((err) => {
-        this.handlers.onError(err instanceof Error ? err.message : 'Falha ao enviar mensagem.');
+      return setDoc(msgRef, msgDocData).catch((err) => {
+        const msg = err instanceof Error ? err.message : 'Falha ao enviar mensagem.';
+        console.warn('Erro sendMessage Firestore:', err);
+        this.handlers.onError('Falha ao enviar mensagem. Verifique sua conexão e tente novamente.');
+        throw new Error(msg);
       });
     } else if (this.ws && this.memberToken) {
       this.ws.send(JSON.stringify({
@@ -930,6 +1002,7 @@ export class WatchPartyClient {
         message: input,
       }));
     }
+    return Promise.resolve();
   }
 
   public reactToMessage(messageId: string, emoji: string): void {
@@ -938,8 +1011,9 @@ export class WatchPartyClient {
       const msgRef = doc(db, 'watchRooms', this.activeRoomCode, 'messages', messageId);
       void getDoc(msgRef).then((snap) => {
         if (!snap.exists()) return;
-        const currentReactions = ((snap.data() as Record<string, unknown>).reactions || {}) as Record<string, string[]>;
-        const list = Array.isArray(currentReactions[emoji]) ? [...currentReactions[emoji]] : [];
+        const raw = ((snap.data() as Record<string, unknown>).reactions || {}) as Record<string, string[]>;
+        const nextReactions: Record<string, string[]> = { ...raw };
+        const list = Array.isArray(nextReactions[emoji]) ? [...nextReactions[emoji]] : [];
         const uid = this.memberIdentity!.uid;
         const idx = list.indexOf(uid);
         if (idx >= 0) {
@@ -947,9 +1021,13 @@ export class WatchPartyClient {
         } else {
           list.push(uid);
         }
-        const nextReactions = { ...currentReactions, [emoji]: list };
+        if (list.length === 0) {
+          delete nextReactions[emoji];
+        } else if (Object.keys(nextReactions).length < 12 || emoji in nextReactions) {
+          nextReactions[emoji] = list;
+        }
         void updateDoc(msgRef, { reactions: nextReactions, updatedAt: serverTimestamp() });
-      }).catch(() => {});
+      }).catch((err) => console.warn('Erro reactToMessage Firestore:', err));
     } else if (this.ws && this.memberToken) {
       this.ws.send(JSON.stringify({
         type: 'party:react',

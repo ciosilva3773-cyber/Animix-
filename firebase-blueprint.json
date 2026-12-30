@@ -534,6 +534,16 @@
           "type": "number",
           "description": "Client epoch ms when playback state was last changed for drift compensation."
         },
+        "stateSeq": {
+          "type": "number",
+          "description": "Monotonic server-incremented sequence number for clock-skew-free playback sync."
+        },
+        "lastActionBy": {
+          "type": "string",
+          "description": "UID of the participant who last updated playback state.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
         "controlLock": {
           "type": "string",
           "enum": ["host_only", "everyone"],

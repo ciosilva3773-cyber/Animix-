@@ -49,6 +49,7 @@ export const PlayerPartyDrawer: React.FC<PlayerPartyDrawerProps> = ({
   partyParticipants,
   partyMessages,
   partyIsHost,
+  partyCanControl,
   roomBusy,
   roomError,
   currentVideoSeconds,
@@ -122,7 +123,7 @@ export const PlayerPartyDrawer: React.FC<PlayerPartyDrawerProps> = ({
   return (
     <aside
       onClick={(e) => e.stopPropagation()}
-      className="h-full w-[44%] min-w-[290px] max-w-[440px] shrink-0 bg-[#141416] border-l border-white/[0.08] rounded-l-[28px] flex flex-col p-4 sm:p-5 z-30 shadow-2xl"
+      className="w-full h-[58%] sm:h-full sm:w-[44%] sm:min-w-[290px] sm:max-w-[440px] shrink-0 bg-[#141416] border-t sm:border-t-0 sm:border-l border-white/[0.08] rounded-t-[24px] sm:rounded-t-none sm:rounded-l-[28px] flex flex-col p-4 sm:p-5 z-30 shadow-2xl"
     >
       {/* Cabeçalho estilo Nuvio */}
       <div className="flex items-center justify-between gap-3 shrink-0">
@@ -138,8 +139,25 @@ export const PlayerPartyDrawer: React.FC<PlayerPartyDrawerProps> = ({
         </button>
       </div>
 
+      {/* Aviso discreto para convidados em modo só anfitrião */}
+      {partyRoom?.active && !partyCanControl && (
+        <div className="mt-2.5 px-3 py-1.5 rounded-xl bg-white/[0.05] border border-white/[0.08] flex items-center justify-between gap-2 text-[11px] text-[#A3A3A8] shrink-0">
+          <span className="inline-flex items-center gap-1.5 truncate">
+            <Lock className="w-3 h-3 shrink-0" />
+            Só o anfitrião controla a reprodução
+          </span>
+          <button
+            type="button"
+            onClick={onResyncToHost}
+            className="text-white font-semibold hover:underline cursor-pointer shrink-0"
+          >
+            Sincronizar
+          </button>
+        </div>
+      )}
+
       {/* Abas Sessão | Chat */}
-      <div className="mt-4 p-1 rounded-2xl bg-white/[0.05] grid grid-cols-2 gap-1 shrink-0">
+      <div className="mt-3 p-1 rounded-2xl bg-white/[0.05] grid grid-cols-2 gap-1 shrink-0">
         <button
           type="button"
           onClick={() => setActiveTab('session')}

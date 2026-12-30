@@ -389,6 +389,9 @@ export interface WatchRoomDoc {
   positionSeconds: number;
   playbackRate: number;
   stateUpdatedAtMs: number;
+  stateSeq?: number;
+  lastActionBy?: string;
+  serverUpdatedAtMs?: number;
   controlLock: PartyControlLock;
   active: boolean;
 }

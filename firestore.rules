@@ -537,6 +537,8 @@ service cloud.firestore {
           'positionSeconds',
           'playbackRate',
           'stateUpdatedAtMs',
+          'stateSeq',
+          'lastActionBy',
           'controlLock',
           'active',
           'createdAt',
@@ -561,6 +563,8 @@ service cloud.firestore {
         (data.playbackRate is int || data.playbackRate is float) &&
         data.playbackRate >= 0.25 && data.playbackRate <= 3.0 &&
         (data.stateUpdatedAtMs is int || data.stateUpdatedAtMs is float) &&
+        isOptionalNumber(data, 'stateSeq') &&
+        (!('lastActionBy' in data) || isValidId(data.lastActionBy)) &&
         data.controlLock in ['host_only', 'everyone'] &&
         data.active is bool &&
         data.createdAt is timestamp &&

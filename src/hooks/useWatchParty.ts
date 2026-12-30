@@ -16,6 +16,7 @@ import {
   resolvePartyEndpoints,
   setCustomPartyServerUrl,
   WatchPartyClient,
+  type PartyInitialPlayback,
   type SendMessageInput,
   type WatchPartyHealth,
 } from '../services/watchParty';
@@ -86,11 +87,14 @@ export function useWatchParty({ cloudUser, activeProfile, showToast }: UseWatchP
         setParticipants(nextMembers);
       },
       onMessage: (newMsg) => {
-        // Idempotent message append guarded by message ID
+        // Idempotent message append guarded by message ID (usado no modo WebSocket)
         setMessages((prev) => {
           if (prev.some((m) => m.id === newMsg.id)) return prev;
           return [...prev, newMsg];
         });
+      },
+      onMessagesReplace: (nextMsgs) => {
+        setMessages(nextMsgs);
       },
       onMessageReactions: (messageId, reactions) => {
         setMessages((prev) =>
@@ -176,13 +180,14 @@ export function useWatchParty({ cloudUser, activeProfile, showToast }: UseWatchP
       meta: MetaPreview,
       episode?: EpisodeVideo,
       controlLock: PartyControlLock = 'host_only',
+      initialPlayback?: PartyInitialPlayback,
     ) => {
       const client = clientRef.current;
       if (!client) return null;
       setRoomBusy(true);
       setRoomError(null);
       try {
-        const created = await client.createRoom(memberIdentity, meta, episode, controlLock);
+        const created = await client.createRoom(memberIdentity, meta, episode, controlLock, initialPlayback);
         setPendingInviteCode(null);
         showToast(`Sala ${created.roomCode} criada!`);
         return created;
@@ -286,7 +291,7 @@ export function useWatchParty({ cloudUser, activeProfile, showToast }: UseWatchP
   const sendMessage = useCallback(
     async (input: SendMessageInput) => {
       try {
-        clientRef.current?.sendMessage(input);
+        await clientRef.current?.sendMessage(input);
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Erro ao enviar mensagem.';
         showToast(msg);

@@ -448,8 +448,13 @@ export default function App() {
           partyRoomBusy={watchParty.roomBusy}
           partyRoomError={watchParty.roomError}
           onPartySignIn={store.signInCloud}
-          onPartyCreateRoom={(lock) => {
-            void watchParty.createRoom(playerLaunch.meta, playerLaunch.episode, lock);
+          onPartyCreateRoom={(lock, initialPlayback) => {
+            void watchParty.createRoom(
+              playerLaunch.meta,
+              playerLaunch.episode,
+              lock,
+              initialPlayback,
+            );
           }}
           onPartyJoinRoom={(code) => {
             void watchParty.joinRoom(code);

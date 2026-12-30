@@ -201,7 +201,14 @@ interface PlayerViewProps {
   partyRoomBusy?: boolean;
   partyRoomError?: string | null;
   onPartySignIn?: () => void;
-  onPartyCreateRoom?: (controlLock: PartyControlLock) => void;
+  onPartyCreateRoom?: (
+    controlLock: PartyControlLock,
+    initialPlayback?: {
+      playbackStatus: 'playing' | 'paused';
+      positionSeconds: number;
+      playbackRate: number;
+    },
+  ) => void;
   onPartyJoinRoom?: (code: string) => void;
   onPartyLeaveRoom?: () => void;
   onPartyCloseRoom?: () => void;
@@ -397,6 +404,18 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   const userTouchedSubRef = useRef(false);
   const isRemotePartyUpdateRef = useRef(false);
   const lastRemoteStateAtRef = useRef(0);
+  const lastAppliedPartyKeyRef = useRef('');
+  const pendingPartySyncRef = useRef<{
+    targetSec: number;
+    status: 'playing' | 'paused';
+    rate: number;
+    receivedAtMs: number;
+  } | null>(null);
+  const lastLocalPartyActionRef = useRef<{
+    status: 'playing' | 'paused';
+    pos: number;
+    atMs: number;
+  } | null>(null);
   const lastMsgCountRef = useRef(partyMessages.length);
   const skipSegmentsRef = useRef<EpisodeSkipSegments | null>(null);
   const autoSkippedTypesRef = useRef<Set<string>>(new Set());
@@ -482,45 +501,113 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     setLastSeenReactionSig(latestSig);
   }, [partyRoom, partyMessages, lastSeenReactionSig, triggerFloatingEmoji]);
 
-  // Sincronização em tempo real do Watch Party (com compensação de drift e proteção contra loop)
-  useEffect(() => {
-    if (!partyRoom || !partyRoom.active) return;
-    if (partyRoom.metaId !== meta.id) return;
-    if (partyRoom.stateUpdatedAtMs <= lastRemoteStateAtRef.current) return;
-    lastRemoteStateAtRef.current = partyRoom.stateUpdatedAtMs;
+  const applyRemotePartyState = useCallback(
+    (payload: {
+      targetSec: number;
+      status: 'playing' | 'paused';
+      rate: number;
+      receivedAtMs: number;
+    }) => {
+      const v = videoRef.current;
+      if (!v || v.readyState < 1) {
+        pendingPartySyncRef.current = payload;
+        return;
+      }
+      pendingPartySyncRef.current = null;
+      const extraElapsed =
+        payload.status === 'playing'
+          ? Math.max(0, Math.min(15, (Date.now() - payload.receivedAtMs) / 1000)) * payload.rate
+          : 0;
+      const dur = durationRef.current || (Number.isFinite(v.duration) ? v.duration : 86400);
+      const finalSec = Math.max(0, Math.min(dur, payload.targetSec + extraElapsed));
 
-    const v = videoRef.current;
-    const elapsedSec =
-      partyRoom.playbackStatus === 'playing'
-        ? Math.max(0, (Date.now() - partyRoom.stateUpdatedAtMs) / 1000) * (partyRoom.playbackRate || 1)
-        : 0;
-    const targetSec = Math.max(0, Math.min(durationRef.current || 86400, partyRoom.positionSeconds + elapsedSec));
-
-    isRemotePartyUpdateRef.current = true;
-    try {
-      if (v) {
-        if (Math.abs(v.currentTime - targetSec) > 1.8) {
-          v.currentTime = targetSec;
-          setCurrentTime(targetSec);
-          currentTimeRef.current = targetSec;
+      isRemotePartyUpdateRef.current = true;
+      try {
+        const drift = Math.abs(v.currentTime - finalSec);
+        if (drift > 1.2) {
+          v.currentTime = finalSec;
+          setCurrentTime(finalSec);
+          currentTimeRef.current = finalSec;
         }
-        if (partyRoom.playbackRate && Math.abs(v.playbackRate - partyRoom.playbackRate) > 0.05) {
-          v.playbackRate = partyRoom.playbackRate;
-          setSpeed(partyRoom.playbackRate);
+        if (payload.rate && Math.abs(v.playbackRate - payload.rate) > 0.05) {
+          v.playbackRate = payload.rate;
+          setSpeed(payload.rate);
         }
-        if (partyRoom.playbackStatus === 'playing' && v.paused) {
-          v.play().catch(() => {});
-          setPlaying(true);
-        } else if (partyRoom.playbackStatus === 'paused' && !v.paused) {
+        if (payload.status === 'playing' && v.paused) {
+          v.play()
+            .then(() => {
+              setAutoplayBlocked(false);
+              setPlaying(true);
+            })
+            .catch(() => {
+              setAutoplayBlocked(true);
+            });
+        } else if (payload.status === 'paused' && !v.paused) {
           v.pause();
           setPlaying(false);
         }
+      } finally {
+        window.setTimeout(() => {
+          isRemotePartyUpdateRef.current = false;
+        }, 350);
       }
-    } finally {
-      window.setTimeout(() => {
-        isRemotePartyUpdateRef.current = false;
-      }, 300);
+    },
+    [],
+  );
+
+  // Sincronização em tempo real do Watch Party (usa stateSeq monotônico do servidor, imune a relógios dessincronizados)
+  useEffect(() => {
+    if (!partyRoom || !partyRoom.active) {
+      lastAppliedPartyKeyRef.current = '';
+      pendingPartySyncRef.current = null;
+      return;
     }
+    if (partyRoom.metaId !== meta.id) return;
+
+    const seqPart = partyRoom.stateSeq ?? 0;
+    const key = `${partyRoom.roomCode}:${seqPart}:${partyRoom.stateUpdatedAtMs}:${partyRoom.playbackStatus}:${Math.round(partyRoom.positionSeconds * 2)}:${partyRoom.playbackRate}`;
+    if (key === lastAppliedPartyKeyRef.current) return;
+    lastAppliedPartyKeyRef.current = key;
+
+    // Ignora eco da nossa própria ação recente (evita travar ou dar pulo para trás no anfitrião)
+    const local = lastLocalPartyActionRef.current;
+    if (
+      local &&
+      currentUserUid &&
+      partyRoom.lastActionBy === currentUserUid &&
+      Date.now() - local.atMs < 4000 &&
+      local.status === partyRoom.playbackStatus &&
+      Math.abs(local.pos - partyRoom.positionSeconds) < 3.0
+    ) {
+      return;
+    }
+
+    // Se estiver pausado, o segundo é sempre exato (zero compensação de tempo)
+    let elapsedSec = 0;
+    if (partyRoom.playbackStatus === 'playing') {
+      if (typeof partyRoom.serverUpdatedAtMs === 'number') {
+        const serverDelta = (Date.now() - partyRoom.serverUpdatedAtMs) / 1000;
+        if (serverDelta > 0 && serverDelta < 20) {
+          elapsedSec = serverDelta * (partyRoom.playbackRate || 1);
+        }
+      } else {
+        const clientDelta = (Date.now() - partyRoom.stateUpdatedAtMs) / 1000;
+        if (clientDelta > 0 && clientDelta < 5) {
+          elapsedSec = clientDelta * (partyRoom.playbackRate || 1);
+        }
+      }
+    }
+
+    const targetSec = Math.max(
+      0,
+      Math.min(durationRef.current || 86400, partyRoom.positionSeconds + elapsedSec),
+    );
+    applyRemotePartyState({
+      targetSec,
+      status: partyRoom.playbackStatus,
+      rate: partyRoom.playbackRate || 1,
+      receivedAtMs: Date.now(),
+    });
   }, [
     partyRoom?.roomCode,
     partyRoom?.active,
@@ -529,7 +616,41 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     partyRoom?.positionSeconds,
     partyRoom?.playbackRate,
     partyRoom?.stateUpdatedAtMs,
+    partyRoom?.stateSeq,
+    partyRoom?.lastActionBy,
+    partyRoom?.serverUpdatedAtMs,
+    currentUserUid,
     meta.id,
+    applyRemotePartyState,
+  ]);
+
+  // Pulso periódico do controlador (a cada 6s apenas enquanto reproduz) para corrigir atraso/buffering dos convidados
+  useEffect(() => {
+    if (!partyRoom?.active || !partyCanControl || !onPartySyncPlayback) return;
+    if (partyRoom.metaId !== meta.id || !playing) return;
+    const timer = window.setInterval(() => {
+      const v = videoRef.current;
+      if (!v || v.paused || v.seeking || v.readyState < 2 || isRemotePartyUpdateRef.current) return;
+      lastLocalPartyActionRef.current = {
+        status: 'playing',
+        pos: v.currentTime,
+        atMs: Date.now(),
+      };
+      onPartySyncPlayback({
+        playbackStatus: 'playing',
+        positionSeconds: v.currentTime,
+        playbackRate: speed,
+      });
+    }, 6000);
+    return () => window.clearInterval(timer);
+  }, [
+    partyRoom?.active,
+    partyRoom?.metaId,
+    partyCanControl,
+    onPartySyncPlayback,
+    meta.id,
+    playing,
+    speed,
   ]);
 
   const commitProgress = useCallback((immediate = false, overridePos?: number) => {
@@ -1188,11 +1309,19 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     }
     if (partyRoom && partyCanControl && !isRemotePartyUpdateRef.current && onPartySyncPlayback) {
       lastRemoteStateAtRef.current = Date.now();
+      lastLocalPartyActionRef.current = {
+        status: nextPlaying ? 'playing' : 'paused',
+        pos: currentTimeRef.current,
+        atMs: Date.now(),
+      };
       onPartySyncPlayback({
         playbackStatus: nextPlaying ? 'playing' : 'paused',
         positionSeconds: currentTimeRef.current,
         playbackRate: speed,
       });
+    } else if (partyRoom && partyRoom.active && !partyCanControl) {
+      setRippleAnim({ side: 'right', label: 'Só o anfitrião controla a sala' });
+      window.setTimeout(() => setRippleAnim(null), 1600);
     }
     resetControlsTimer();
   }, [playing, partyRoom, partyCanControl, onPartySyncPlayback, speed, resetControlsTimer]);
@@ -1218,6 +1347,11 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
       }
       if (partyRoom && partyCanControl && !isRemotePartyUpdateRef.current && onPartySyncPlayback) {
         lastRemoteStateAtRef.current = Date.now();
+        lastLocalPartyActionRef.current = {
+          status: playing ? 'playing' : 'paused',
+          pos: clamped,
+          atMs: Date.now(),
+        };
         onPartySyncPlayback({
           playbackStatus: playing ? 'playing' : 'paused',
           positionSeconds: clamped,
@@ -1295,6 +1429,11 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     onUpdatePlayerSettings({ playbackSpeed: nextSpeed });
     if (partyRoom && partyCanControl && !isRemotePartyUpdateRef.current && onPartySyncPlayback) {
       lastRemoteStateAtRef.current = Date.now();
+      lastLocalPartyActionRef.current = {
+        status: playing ? 'playing' : 'paused',
+        pos: currentTimeRef.current,
+        atMs: Date.now(),
+      };
       onPartySyncPlayback({
         playbackStatus: playing ? 'playing' : 'paused',
         positionSeconds: currentTimeRef.current,
@@ -1553,9 +1692,9 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
       onMouseMove={() => {
         if (showControls) resetControlsTimer();
       }}
-      className="fixed inset-0 w-full h-full z-[65] bg-black flex flex-row overflow-hidden select-none touch-manipulation"
+      className="fixed inset-0 w-full h-full z-[65] bg-black flex flex-col sm:flex-row overflow-hidden select-none touch-manipulation"
     >
-      <div className="relative flex-1 min-w-0 h-full flex flex-col justify-between overflow-hidden">
+      <div className="relative flex-1 min-w-0 min-h-0 h-full flex flex-col justify-between overflow-hidden">
       <input
         ref={localSubInputRef}
         type="file"
@@ -1603,6 +1742,9 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
             setAutoplayBlocked(false);
             setPlaying(!v.paused);
             setStreamError(null);
+            if (pendingPartySyncRef.current) {
+              applyRemotePartyState(pendingPartySyncRef.current);
+            }
           }}
           onProgress={(e) => {
             const v = e.currentTarget;
@@ -1631,6 +1773,9 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
           onCanPlay={() => {
             setVideoReady(true);
             setBuffering(false);
+            if (pendingPartySyncRef.current) {
+              applyRemotePartyState(pendingPartySyncRef.current);
+            }
           }}
           onTimeUpdate={(e) => {
             const v = e.currentTarget;
@@ -1820,6 +1965,18 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
               if (v) {
                 v.play().catch(() => {});
                 setPlaying(true);
+                if (partyRoom && partyCanControl && !isRemotePartyUpdateRef.current && onPartySyncPlayback) {
+                  lastLocalPartyActionRef.current = {
+                    status: 'playing',
+                    pos: currentTimeRef.current,
+                    atMs: Date.now(),
+                  };
+                  onPartySyncPlayback({
+                    playbackStatus: 'playing',
+                    positionSeconds: currentTimeRef.current,
+                    playbackRate: speed,
+                  });
+                }
               }
             }}
             className="px-6 py-3.5 rounded-full bg-white text-[#090909] font-semibold text-[14px] flex items-center gap-2.5 shadow-2xl active:scale-95 transition cursor-pointer"
@@ -2992,19 +3149,33 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
           roomError={partyRoomError}
           currentVideoSeconds={currentTime}
           onSignIn={onPartySignIn}
-          onCreateRoom={onPartyCreateRoom}
+          onCreateRoom={(lock) => {
+            onPartyCreateRoom?.(lock, {
+              playbackStatus: playing ? 'playing' : 'paused',
+              positionSeconds: currentTimeRef.current,
+              playbackRate: speed,
+            });
+          }}
           onJoinRoom={onPartyJoinRoom}
           onLeaveRoom={onPartyLeaveRoom}
           onCloseRoom={onPartyCloseRoom}
           onSetControlLock={onPartySetControlLock}
           onResyncToHost={() => {
             if (!partyRoom) return;
-            const elapsed =
-              partyRoom.playbackStatus === 'playing'
-                ? Math.max(0, (Date.now() - partyRoom.stateUpdatedAtMs) / 1000) *
-                  (partyRoom.playbackRate || 1)
-                : 0;
-            handleSeek(partyRoom.positionSeconds + elapsed);
+            let elapsed = 0;
+            if (partyRoom.playbackStatus === 'playing') {
+              const refMs = partyRoom.serverUpdatedAtMs ?? partyRoom.stateUpdatedAtMs;
+              const delta = (Date.now() - refMs) / 1000;
+              if (delta > 0 && delta < 20) {
+                elapsed = delta * (partyRoom.playbackRate || 1);
+              }
+            }
+            applyRemotePartyState({
+              targetSec: partyRoom.positionSeconds + elapsed,
+              status: partyRoom.playbackStatus,
+              rate: partyRoom.playbackRate || 1,
+              receivedAtMs: Date.now(),
+            });
           }}
           onSendMessage={onPartySendMessage}
           onReact={onPartyReact}
