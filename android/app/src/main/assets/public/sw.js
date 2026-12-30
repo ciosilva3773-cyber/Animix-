@@ -82,7 +82,7 @@ define(['./workbox-7b16fee0'], (function (workbox) { 'use strict';
    */
   workbox.precacheAndRoute([{
     "url": "version.json",
-    "revision": "8a9d69191667c79eb03960ec094b942d"
+    "revision": "ace9a370a4e086c912de0ba0d88c5eac"
   }, {
     "url": "pwa-maskable-512x512.png",
     "revision": "3a1cb95614683438eabab7ef710cc9c5"
@@ -94,12 +94,12 @@ define(['./workbox-7b16fee0'], (function (workbox) { 'use strict';
     "revision": "4983ea1d9914771503d1e94288af2969"
   }, {
     "url": "index.html",
-    "revision": "c89fb5f2d0fa249b8a70505903670e75"
+    "revision": "e3bac974fd0d81cf1448a40253e01229"
   }, {
     "url": "apple-touch-icon.png",
     "revision": "dd77463cb28ee2b0a66edac6eccfa72f"
   }, {
-    "url": "assets/web-DNRS1cta.js",
+    "url": "assets/web-B22ynHJt.js",
     "revision": null
   }, {
     "url": "assets/sticker_anime_shock_1798452910039-BowYGfE7.jpg",
@@ -120,10 +120,10 @@ define(['./workbox-7b16fee0'], (function (workbox) { 'use strict';
     "url": "assets/sticker_anime_cinema_1798452910848-DeWw36Sw.jpg",
     "revision": null
   }, {
-    "url": "assets/index-WqQ5N2VR.js",
+    "url": "assets/index-DEruIqfU.js",
     "revision": null
   }, {
-    "url": "assets/index-CyCtAAvA.css",
+    "url": "assets/index-BRGFCjV9.css",
     "revision": null
   }, {
     "url": "assets/avatar_shadow_shinobi_1798459485611-Anko2yc3.jpg",
@@ -309,6 +309,12 @@ define(['./workbox-7b16fee0'], (function (workbox) { 'use strict';
     "url": "assets/aistudio/file_0000000098b4920e81a3879a2456664b_0c8eb628.png",
     "revision": null
   }, {
+    "url": "assets/aistudio/Screenshot_20261230-082004_ea5a60d4.jpg",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/Screenshot_20261230-081957_7b53abfa.jpg",
+    "revision": null
+  }, {
     "url": "assets/aistudio/Screenshot_20261230-072928_7718c4f1.jpg",
     "revision": null
   }, {
@@ -472,7 +478,7 @@ define(['./workbox-7b16fee0'], (function (workbox) { 'use strict';
     "revision": "3a1cb95614683438eabab7ef710cc9c5"
   }, {
     "url": "version.json",
-    "revision": "8a9d69191667c79eb03960ec094b942d"
+    "revision": "ace9a370a4e086c912de0ba0d88c5eac"
   }, {
     "url": "manifest.webmanifest",
     "revision": "d3e2abf65afa67d0983d266bb91d9a8f"

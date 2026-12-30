@@ -1,15 +1,15 @@
 {
   "appId": "app.animix.mobile",
   "appName": "Animix",
-  "version": "1.0.4",
-  "versionCode": 5,
+  "version": "1.0.5",
+  "versionCode": 6,
   "channel": "stable",
-  "releaseDate": "2026-12-29",
+  "releaseDate": "2026-12-30",
   "apkUrl": null,
   "notes": [
-    "Nova logo e ícones oficiais do Animix no aplicativo e Android",
-    "Sinopses, episódios, gêneros e formatos aprimorados em português (PT-BR)",
-    "Destaques rotativos na tela inicial e exibição da capa oficial nos detalhes",
-    "Carregamento rápido de catálogos e capas, além da seção de contato em Sobre"
+    "Novo layout do player com controles centralizados e dock de 5 ações",
+    "Menu Reprodução unificado com seletor de velocidade, qualidade e fontes",
+    "Botão Pular abertura posicionado no canto inferior direito",
+    "Sinopses em parágrafos com Ver mais / Ver menos e GIFs otimizados em WebP"
   ]
 }

@@ -14,18 +14,19 @@ export interface AppReleaseInfo {
 export const APP_RELEASE: AppReleaseInfo = {
   appId: 'app.animix.mobile',
   appName: 'Animix',
-  version: '1.0.4',
-  versionCode: 5,
+  version: '1.0.5',
+  versionCode: 6,
   channel: 'stable',
-  releaseDate: '2026-12-29',
-  releaseTitle: 'Animix v1.0.4 · Nova Identidade, Capas Oficiais, PT-BR Aprimorado e Experiência Nativa',
+  releaseDate: '2026-12-30',
+  releaseTitle: 'Animix v1.0.5 · Novo Player Personalizado, Reprodução Unificada e Sinopses Organizadas',
   minAndroidSdk: 24,
   targetAndroidSdk: 35,
   changelog: [
-    'Nova logo e ícones oficiais do Animix no aplicativo e Android',
-    'Sinopses, episódios, gêneros e formatos aprimorados em português (PT-BR)',
-    'Destaques rotativos na tela inicial e exibição da capa oficial nos detalhes',
-    'Correção de títulos relacionados, bloqueio de zoom/cópia no Android e seção de contato em Sobre',
+    'Novo layout do player com controles centralizados, previsão de término e dock de 5 ações',
+    'Menu Reprodução unificado com seletor de velocidade (0.75x a 2.0x), qualidade e fontes',
+    'Botão Pular abertura posicionado exclusivamente no canto inferior direito',
+    'Sinopses divididas em parágrafos com botão Ver mais / Ver menos na página de detalhes',
+    'Otimização de GIFs em WebP no chat e toque instantâneo para exibir/ocultar controles do player',
   ],
 };
 

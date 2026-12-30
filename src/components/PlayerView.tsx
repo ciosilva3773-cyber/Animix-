@@ -2118,7 +2118,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
         </div>
       )}
 
-      {/* Topo do Player personalizado: Voltar à esquerda · Título/Classificação/Fonte ao centro · Ajustar/Travar/Sala à direita */}
+      {/* Topo do Player personalizado: Voltar à esquerda · Anime/Classificação/Episódio ao centro · Ajustar/Travar/Sala à direita */}
       <div
         className={`relative z-20 pointer-events-none flex items-center justify-between gap-2 sm:gap-4 pl-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] sm:px-8 pt-[max(0.75rem,var(--safe-top))] sm:pt-5 transition-all duration-200 ${
           hudVisible
@@ -2148,13 +2148,11 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
           <h1 className="text-[15px] sm:text-[18px] font-bold text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.85)] truncate">
             {meta.name}
           </h1>
-          <div className="flex items-center justify-center gap-1.5 mt-0.5 text-[10.5px] sm:text-[12px] text-white/80 font-medium drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)] min-w-0">
+          <div className="flex items-center justify-center gap-1.5 mt-0.5 text-[10.5px] sm:text-[12px] text-white/85 font-medium drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)] min-w-0">
             <AgeRatingBadge rating={resolveAnimeAgeRating(meta)} size="xs" />
             <span className="truncate">
               {episode ? `T${episode.season || 1} E${episode.episode || 1}` : 'Filme'}
               {episode?.title && episode.title !== `Episódio ${episode.episode}` ? ` · ${episode.title}` : ''}
-              {` · ${activeQualityDisplay}`}
-              {currentStream.addonName ? ` (${currentStream.addonName})` : ''}
             </span>
           </div>
         </div>
@@ -2210,9 +2208,9 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
         </div>
       </div>
 
-      {/* Controles centrais: (-10) translúcido · (Play/Pause) branco sólido · (+10) translúcido */}
+      {/* Controles centrais centralizados no quadro do vídeo: (-10) translúcido · (Play/Pause) branco sólido · (+10) translúcido */}
       <div
-        className={`relative z-20 pointer-events-none flex flex-col items-center gap-3 sm:gap-4 my-auto transition-all duration-200 ${
+        className={`absolute inset-0 z-20 pointer-events-none flex items-center justify-center transition-all duration-200 ${
           hudCenterVisible
             ? 'opacity-100 scale-100'
             : 'opacity-0 scale-95'
@@ -2221,14 +2219,14 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
         <div
           onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
-          className={`flex items-center justify-center gap-7 sm:gap-12 ${
+          className={`flex items-center justify-center gap-7 sm:gap-11 ${
             hudCenterVisible ? 'pointer-events-auto' : 'pointer-events-none'
           }`}
         >
           <button
             type="button"
             onClick={() => handleSkipBackward(10)}
-            className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-white/[0.09] hover:bg-white/[0.18] border border-white/15 text-white text-[13px] sm:text-[14px] font-semibold font-mono-num flex items-center justify-center backdrop-blur-md shadow-xl hover:scale-105 active:scale-95 transition cursor-pointer shrink-0"
+            className="w-[45px] h-[45px] sm:w-[53px] sm:h-[53px] rounded-full bg-white/[0.09] hover:bg-white/[0.18] border border-white/15 text-white text-[12.5px] sm:text-[13.5px] font-semibold font-mono-num flex items-center justify-center backdrop-blur-md shadow-xl hover:scale-105 active:scale-95 transition cursor-pointer shrink-0"
             title="Voltar 10 segundos"
             aria-label="Voltar 10 segundos"
           >
@@ -2238,51 +2236,35 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
           <button
             type="button"
             onClick={handleTogglePlay}
-            className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-white hover:bg-white/95 text-[#090909] flex items-center justify-center shadow-[0_12px_36px_rgba(0,0,0,0.6)] hover:scale-105 active:scale-95 transition cursor-pointer shrink-0"
+            className="w-[60px] h-[60px] sm:w-[76px] sm:h-[76px] rounded-full bg-white hover:bg-white/95 text-[#090909] flex items-center justify-center shadow-[0_12px_36px_rgba(0,0,0,0.6)] hover:scale-105 active:scale-95 transition cursor-pointer shrink-0"
             aria-label={playing ? 'Pausar' : 'Reproduzir'}
           >
             {playing ? (
-              <Pause className="w-7 h-7 sm:w-8 sm:h-8 fill-current" />
+              <Pause className="w-6 h-6 sm:w-[30px] sm:h-[30px] fill-current" />
             ) : (
-              <Play className="w-7 h-7 sm:w-8 sm:h-8 fill-current ml-1" />
+              <Play className="w-6 h-6 sm:w-[30px] sm:h-[30px] fill-current ml-0.5 sm:ml-1" />
             )}
           </button>
 
           <button
             type="button"
             onClick={() => handleSkipForward(10)}
-            className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-white/[0.09] hover:bg-white/[0.18] border border-white/15 text-white text-[13px] sm:text-[14px] font-semibold font-mono-num flex items-center justify-center backdrop-blur-md shadow-xl hover:scale-105 active:scale-95 transition cursor-pointer shrink-0"
+            className="w-[45px] h-[45px] sm:w-[53px] sm:h-[53px] rounded-full bg-white/[0.09] hover:bg-white/[0.18] border border-white/15 text-white text-[12.5px] sm:text-[13.5px] font-semibold font-mono-num flex items-center justify-center backdrop-blur-md shadow-xl hover:scale-105 active:scale-95 transition cursor-pointer shrink-0"
             title="Avançar 10 segundos"
             aria-label="Avançar 10 segundos"
           >
             +10
           </button>
         </div>
-
-        {!activeSkipSegment && skipSegments?.op && currentTime < skipSegments.op.endTime - 2 && (
-          <button
-            type="button"
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={(e) => {
-              e.stopPropagation();
-              handleSkipSegment(skipSegments.op!, false);
-            }}
-            className={`min-h-[34px] px-3.5 py-1 rounded-full bg-white/90 hover:bg-white text-[#090909] text-[11px] sm:text-[11.5px] font-semibold shadow-xl transition cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 active:scale-95 ${
-              hudCenterVisible ? 'pointer-events-auto' : 'pointer-events-none'
-            }`}
-          >
-            <SkipForward className="w-3.5 h-3.5" />
-            <span>Pular abertura ({formatSkipTime(skipSegments.op.endTime)})</span>
-          </button>
-        )}
       </div>
 
-      {/* Botão flutuante inteligente de abertura AniSkip — visível mesmo com o HUD oculto */}
+      {/* Botão flutuante inteligente de abertura/encerramento AniSkip — sempre somente no lado direito */}
       {activeSkipSegment && !screenLocked && !streamError && !sheet && (
         <div
+          onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
-          className={`absolute right-4 sm:right-8 z-[24] animate-nuvio-fade transition-all duration-200 ${
-            showControls ? 'bottom-28 sm:bottom-32' : 'bottom-6 sm:bottom-10'
+          className={`absolute right-[max(1rem,var(--safe-right))] sm:right-8 z-[24] animate-nuvio-fade transition-all duration-200 ${
+            showControls ? 'bottom-[136px] sm:bottom-[154px]' : 'bottom-6 sm:bottom-10'
           }`}
         >
           <button
