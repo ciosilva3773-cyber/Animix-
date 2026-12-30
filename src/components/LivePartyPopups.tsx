@@ -44,8 +44,8 @@ export const LivePartyPopups: React.FC<LivePartyPopupsProps> = memo(
                 e.stopPropagation();
                 onTapPopup();
               }}
-              className={`pointer-events-auto text-left w-fit max-w-full rounded-2xl bg-[#101014]/78 hover:bg-[#16161c]/88 border border-white/14 px-2.5 py-1.5 shadow-[0_8px_22px_rgba(0,0,0,0.45)] flex items-center gap-2 cursor-pointer active:scale-[0.98] animate-live-toast-in transition-[opacity,transform] duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                item.exiting ? 'opacity-0 -translate-x-2.5 scale-[0.97]' : 'opacity-100 translate-x-0 scale-100'
+              className={`pointer-events-auto text-left w-fit max-w-full rounded-2xl bg-[#101014]/82 hover:bg-[#16161c]/90 border border-white/14 px-2.5 py-1.5 shadow-[0_8px_22px_rgba(0,0,0,0.45)] flex items-center gap-2 cursor-pointer ${
+                item.exiting ? 'animate-live-toast-out' : 'animate-live-toast-in active:scale-[0.98]'
               }`}
               title="Abrir chat da sessão"
             >

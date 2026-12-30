@@ -571,7 +571,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     }, 3000);
     const removeTimer = window.setTimeout(() => {
       setLiveChatPopups((prev) => prev.filter((p) => p.id !== item.id));
-    }, 3240);
+    }, 3380);
     popupTimersRef.current.push(fadeTimer, removeTimer);
   }, []);
 
