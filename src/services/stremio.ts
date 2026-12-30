@@ -832,15 +832,22 @@ export async function resolveStreamsForAnime(
   const anilistId = meta.anilistId ?? mappings?.anilistId;
   const malId = meta.idMal ?? mappings?.malId;
   const kitsuId = meta.kitsuId ?? mappings?.kitsuId;
+  const absEpisodeNum =
+    typeof episode?.absoluteEpisode === 'number' && episode.absoluteEpisode > 0
+      ? episode.absoluteEpisode
+      : episodeNum;
 
   if (anilistId) {
     targetIds.push(isSeries ? `anilist:${anilistId}:${season}:${episodeNum}` : `anilist:${anilistId}`);
+    if (isSeries && absEpisodeNum !== episodeNum) {
+      targetIds.push(`anilist:${anilistId}:1:${absEpisodeNum}`);
+    }
   }
   if (malId) {
     targetIds.push(isSeries ? `mal:${malId}:${season}:${episodeNum}` : `mal:${malId}`);
   }
   if (kitsuId) {
-    targetIds.push(isSeries ? `kitsu:${kitsuId}:${episodeNum}` : `kitsu:${kitsuId}`);
+    targetIds.push(isSeries ? `kitsu:${kitsuId}:${absEpisodeNum}` : `kitsu:${kitsuId}`);
   }
 
   const uniqueIds = Array.from(new Set(targetIds.filter(Boolean)));

@@ -55,6 +55,7 @@ export interface EpisodeVideo {
   id: string;
   season: number;
   episode: number;
+  absoluteEpisode?: number;
   title: string;
   overview: string;
   released: string;
@@ -131,6 +132,7 @@ export interface ContinueWatchingItem {
   background?: string;
   seasonNumber?: number;
   episodeNumber?: number;
+  absoluteEpisodeNumber?: number;
   episodeTitle?: string;
   positionSeconds: number;
   durationSeconds: number;
@@ -359,6 +361,7 @@ export interface PartyMessage {
   senderUid?: string;
   user: string;
   initials?: string;
+  avatarUrl?: string;
   text: string;
   time: string;
   color: string;
@@ -403,6 +406,7 @@ export interface WatchRoomParticipant {
   name: string;
   initials: string;
   color: string;
+  avatarUrl?: string;
   role: 'host' | 'guest';
   ready: boolean;
   joinedAtMs: number;

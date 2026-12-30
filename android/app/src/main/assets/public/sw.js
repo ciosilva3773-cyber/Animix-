@@ -94,12 +94,12 @@ define(['./workbox-7b16fee0'], (function (workbox) { 'use strict';
     "revision": "4983ea1d9914771503d1e94288af2969"
   }, {
     "url": "index.html",
-    "revision": "cb0b57a83695124405effd8f0fc00304"
+    "revision": "488d55d763b4451418bef258bebfefbb"
   }, {
     "url": "apple-touch-icon.png",
     "revision": "dd77463cb28ee2b0a66edac6eccfa72f"
   }, {
-    "url": "assets/web-B7CVbX0D.js",
+    "url": "assets/web-FDNyHzoN.js",
     "revision": null
   }, {
     "url": "assets/sticker_anime_shock_1798452910039-BowYGfE7.jpg",
@@ -120,28 +120,10 @@ define(['./workbox-7b16fee0'], (function (workbox) { 'use strict';
     "url": "assets/sticker_anime_cinema_1798452910848-DeWw36Sw.jpg",
     "revision": null
   }, {
-    "url": "assets/index-BrKetKko.js",
+    "url": "assets/index-DvgFjYy8.css",
     "revision": null
   }, {
-    "url": "assets/index-Bd497bDv.css",
-    "revision": null
-  }, {
-    "url": "assets/avatar_shadow_shinobi_1798459485611-Anko2yc3.jpg",
-    "revision": null
-  }, {
-    "url": "assets/avatar_mecha_pilot_1798459484621-CKFPQaxe.jpg",
-    "revision": null
-  }, {
-    "url": "assets/avatar_kitsune_neon_1798459484596-BZrYy440.jpg",
-    "revision": null
-  }, {
-    "url": "assets/avatar_cyber_neko_1798459485028-CM95HAzl.jpg",
-    "revision": null
-  }, {
-    "url": "assets/avatar_crimson_ronin_1798459485044-D4CCjELY.jpg",
-    "revision": null
-  }, {
-    "url": "assets/avatar_arcane_mage_1798459484874-WEgP_lUt.jpg",
+    "url": "assets/index-CV5fg3Ff.js",
     "revision": null
   }, {
     "url": "assets/ratings/rating_trakt.png",
@@ -307,6 +289,21 @@ define(['./workbox-7b16fee0'], (function (workbox) { 'use strict';
     "revision": null
   }, {
     "url": "assets/aistudio/file_0000000098b4920e81a3879a2456664b_0c8eb628.png",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/Screenshot_20261230-184248_5ad5d6db.jpg",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/Screenshot_20261230-173204_3ca0cc99.jpg",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/Screenshot_20261230-135154_c8ed23c8.jpg",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/Screenshot_20261230-135148_5d50f42f.jpg",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/Screenshot_20261230-135144_b7d6401e.jpg",
     "revision": null
   }, {
     "url": "assets/aistudio/Screenshot_20261230-104005_4d29dd6c.jpg",

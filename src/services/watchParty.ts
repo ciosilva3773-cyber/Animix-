@@ -27,6 +27,7 @@ import {
   WatchRoomParticipant,
 } from '../types/nuvio';
 import { isSafeMediaUrl } from '../data/partyStickers';
+import { isPartyShareableAvatarUrl } from '../data/profileAvatars';
 
 const CLIENT_ID_KEY = 'animix_party_client_id_v1';
 const CUSTOM_SERVER_URL_KEY = 'animix_party_server_url_v1';
@@ -49,6 +50,7 @@ export interface WatchPartyMemberIdentity {
   name: string;
   initials: string;
   color: string;
+  avatarUrl?: string;
 }
 
 export interface WatchPartyHealth {
@@ -86,7 +88,8 @@ export function buildMemberIdentity(
   const name = rawName.slice(0, 60) || 'Otaku';
   const initials = (profile.initials || name.slice(0, 2)).slice(0, 2).toUpperCase();
   const color = (profile.avatarColorHex || '#E52338').slice(0, 24);
-  return { uid, name, initials, color };
+  const avatarUrl = isPartyShareableAvatarUrl(profile.avatarUrl);
+  return { uid, name, initials, color, avatarUrl };
 }
 
 export function getCustomPartyServerUrl(): string {
@@ -325,6 +328,7 @@ function parseParticipantDoc(data: Record<string, unknown>, uid: string): WatchR
     name: String(data.name || 'Otaku'),
     initials: String(data.initials || 'OT'),
     color: String(data.color || '#E52338'),
+    avatarUrl: isPartyShareableAvatarUrl(typeof data.avatarUrl === 'string' ? data.avatarUrl : undefined),
     role: data.role === 'host' ? 'host' : 'guest',
     ready: Boolean(data.ready),
     joinedAtMs: Number(data.joinedAtMs) || Date.now(),
@@ -344,6 +348,7 @@ function parseMessageDoc(data: Record<string, unknown>, id: string): PartyMessag
     user: String(data.user || 'Otaku'),
     initials: String(data.initials || 'OT'),
     color: String(data.color || '#E52338'),
+    avatarUrl: isPartyShareableAvatarUrl(typeof data.avatarUrl === 'string' ? data.avatarUrl : undefined),
     kind: (data.kind as PartyMessageKind) || 'text',
     text: String(data.text || ''),
     mediaUrl: safeUrl,
@@ -702,12 +707,14 @@ export class WatchPartyClient {
       updatedAt: serverTimestamp(),
     };
 
+    const safeAvatarUrl = isPartyShareableAvatarUrl(member.avatarUrl);
     const hostParticipant: WatchRoomParticipant = {
       roomCode,
       uid: member.uid,
       name: member.name.slice(0, 60),
       initials: member.initials.slice(0, 4),
       color: member.color.slice(0, 24),
+      ...(safeAvatarUrl ? { avatarUrl: safeAvatarUrl } : {}),
       role: 'host',
       ready: true,
       joinedAtMs: Date.now(),
@@ -794,12 +801,14 @@ export class WatchPartyClient {
     const parsedRoom = parseRoomDoc(rawData, roomCode);
     const isHost = parsedRoom.hostUid === member.uid;
 
+    const safeAvatarUrl = isPartyShareableAvatarUrl(member.avatarUrl);
     const guestParticipant: WatchRoomParticipant = {
       roomCode,
       uid: member.uid,
       name: (member.name || 'Otaku').slice(0, 60),
       initials: (member.initials || 'OT').slice(0, 4),
       color: (member.color || '#E52338').slice(0, 24),
+      ...(safeAvatarUrl ? { avatarUrl: safeAvatarUrl } : {}),
       role: isHost ? 'host' : 'guest',
       ready: true,
       joinedAtMs: Date.now(),
@@ -951,6 +960,26 @@ export class WatchPartyClient {
     }
   }
 
+  public updateMemberIdentity(member: WatchPartyMemberIdentity): void {
+    this.memberIdentity = member;
+    if (!this.activeRoomCode) return;
+    if (this.isFirestoreMode) {
+      const safeAvatarUrl = isPartyShareableAvatarUrl(member.avatarUrl);
+      const participantRef = doc(db, 'watchRooms', this.activeRoomCode, 'participants', member.uid);
+      const patch: Record<string, unknown> = {
+        name: (member.name || 'Otaku').slice(0, 60),
+        initials: (member.initials || 'OT').slice(0, 4),
+        color: (member.color || '#E52338').slice(0, 24),
+        lastSeenMs: Date.now(),
+        updatedAt: serverTimestamp(),
+      };
+      if (safeAvatarUrl) {
+        patch.avatarUrl = safeAvatarUrl;
+      }
+      void updateDoc(participantRef, patch).catch(() => {});
+    }
+  }
+
   public sendMessage(input: SendMessageInput): Promise<void> {
     if (!this.activeRoomCode || !this.memberIdentity) {
       return Promise.reject(new Error('Entre na sala para enviar mensagens.'));
@@ -962,6 +991,7 @@ export class WatchPartyClient {
 
     if (this.isFirestoreMode) {
       const msgId = `msg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+      const safeAvatarUrl = isPartyShareableAvatarUrl(this.memberIdentity.avatarUrl);
       const msgDocData: Record<string, unknown> = {
         roomCode: this.activeRoomCode,
         id: msgId,
@@ -969,6 +999,7 @@ export class WatchPartyClient {
         user: this.memberIdentity.name.slice(0, 60) || 'Otaku',
         initials: this.memberIdentity.initials.slice(0, 4) || 'OT',
         color: this.memberIdentity.color.slice(0, 24) || '#E52338',
+        ...(safeAvatarUrl ? { avatarUrl: safeAvatarUrl } : {}),
         kind: input.kind,
         text: (input.text || '').slice(0, 600),
         // Só inclui campos opcionais quando possuem valor válido (evita rejeição nas regras de segurança)

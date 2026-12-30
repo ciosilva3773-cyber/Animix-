@@ -2,6 +2,7 @@ interface AnimixNativeBridge {
   isNativeApp?: () => boolean;
   getSafeAreaInsetsJson?: () => string;
   setLandscapeMode?: (landscape: boolean) => void;
+  downloadMedia?: (fileUrl: string, filename: string, title: string, mimeType: string) => boolean;
   downloadAndInstallApk?: (url: string) => void;
 }
 

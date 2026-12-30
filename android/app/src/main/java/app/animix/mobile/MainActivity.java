@@ -22,6 +22,11 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.app.DownloadManager;
+import android.content.Context;
+import android.os.Environment;
+import android.webkit.URLUtil;
+import android.widget.Toast;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -212,6 +217,11 @@ public class MainActivity extends BridgeActivity {
             return hit == null || hit.getType() != WebView.HitTestResult.EDIT_TEXT_TYPE;
         });
         webView.addJavascriptInterface(new AnimixNativeBridge(), "AnimixNative");
+
+        webView.setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) -> {
+            String guessed = URLUtil.guessFileName(url, contentDisposition, mimetype);
+            downloadFileWithManager(url, guessed, guessed, mimetype);
+        });
 
         webView.setWebChromeClient(
             new BridgeWebChromeClient(this.bridge) {
@@ -499,6 +509,12 @@ public class MainActivity extends BridgeActivity {
                 pushInsetsToWebView();
             });
         }
+
+        @JavascriptInterface
+        public boolean downloadMedia(final String fileUrl, final String filename, final String title, final String mimeType) {
+            return downloadFileWithManager(fileUrl, filename, title, mimeType);
+        }
+
         @JavascriptInterface
         public void downloadAndInstallApk(final String fileUrl) {
             if (fileUrl == null || (!fileUrl.startsWith("https://") && !fileUrl.startsWith("http://"))) {
@@ -671,5 +687,65 @@ public class MainActivity extends BridgeActivity {
                 emitUpdateStatus("error", 0, msg);
             }
         });
+    }
+
+    public boolean downloadFileWithManager(
+        final String rawUrl,
+        final String filename,
+        final String title,
+        final String mimeType
+    ) {
+        if (rawUrl == null || rawUrl.trim().isEmpty()) {
+            return false;
+        }
+        final String fileUrl = rawUrl.trim();
+        runOnUiThread(() -> {
+            try {
+                if (fileUrl.startsWith("magnet:") || fileUrl.startsWith("intent:")) {
+                    openExternalUrl(fileUrl);
+                    Toast.makeText(this, "Abrindo no gerenciador de torrents...", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+
+                Uri uri = Uri.parse(fileUrl);
+                String cleanName = filename != null && !filename.trim().isEmpty()
+                    ? filename.trim().replaceAll("[\\\\/:*?\"<>|]", "_")
+                    : URLUtil.guessFileName(fileUrl, null, mimeType);
+
+                if (!cleanName.contains(".")) {
+                    cleanName += ".mp4";
+                }
+
+                DownloadManager.Request request = new DownloadManager.Request(uri);
+                request.setTitle(title != null && !title.trim().isEmpty() ? title.trim() : cleanName);
+                request.setDescription("Baixando no Animix...");
+                request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, cleanName);
+                request.setAllowedOverMetered(true);
+                request.setAllowedOverRoaming(true);
+
+                if (mimeType != null && !mimeType.trim().isEmpty()) {
+                    request.setMimeType(mimeType.trim());
+                } else if (cleanName.endsWith(".mp4")) {
+                    request.setMimeType("video/mp4");
+                } else if (cleanName.endsWith(".mkv")) {
+                    request.setMimeType("video/x-matroska");
+                }
+
+                DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+                if (dm != null) {
+                    dm.enqueue(request);
+                    Toast.makeText(this, "Download iniciado: " + cleanName, Toast.LENGTH_LONG).show();
+                } else {
+                    openExternalUrl(fileUrl);
+                }
+            } catch (Exception e) {
+                try {
+                    openExternalUrl(fileUrl);
+                } catch (Exception ignored) {
+                }
+            }
+        });
+        return true;
     }
 }

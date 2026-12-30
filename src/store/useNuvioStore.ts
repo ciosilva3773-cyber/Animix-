@@ -45,6 +45,7 @@ import {
   readCachedAddonCatalog,
   resolveAnimeMappings,
 } from '../services/stremio';
+import { parseSizeLabelToBytes, startMediaDownload } from '../services/downloadService';
 import { isLikelyPortuguese, translateToPtBr } from '../services/translatePt';
 import {
   fetchAiringCalendarForLibrary,
@@ -231,6 +232,14 @@ const UNTOUCHED_SAMPLE_EXTRAS: Array<{ id: number; name: string; tag: string }> 
   { id: 4, name: 'Visita', tag: 'Temporário' },
 ];
 
+function stripLegacyAiAvatars(list: NuvioProfile[]): NuvioProfile[] {
+  return list.map((p) =>
+    p.avatarUrl && p.avatarUrl.startsWith('preset:')
+      ? { ...p, avatarUrl: undefined }
+      : p,
+  );
+}
+
 function pruneUnusedSampleProfiles(
   list: NuvioProfile[],
   activeId: number,
@@ -238,8 +247,9 @@ function pruneUnusedSampleProfiles(
   cwMap: Record<string, ContinueWatchingItem[]>,
   watchedMap: Record<string, string[]>,
 ): NuvioProfile[] {
-  if (list.length <= 1) return list;
-  const filtered = list.filter((p) => {
+  const sanitized = stripLegacyAiAvatars(list);
+  if (sanitized.length <= 1) return sanitized;
+  const filtered = sanitized.filter((p) => {
     if (p.id === activeId) return true;
     const isUntouchedSample = UNTOUCHED_SAMPLE_EXTRAS.some(
       (s) => s.id === p.id && p.name === s.name && (p.tag ?? '') === s.tag,
@@ -252,7 +262,7 @@ function pruneUnusedSampleProfiles(
       (watchedMap[k]?.length ?? 0) > 0;
     return hasData;
   });
-  return filtered.length > 0 ? filtered : [list[0]];
+  return filtered.length > 0 ? filtered : [sanitized[0]];
 }
 
 function reconcileLibraryWithContinueWatching(
@@ -649,13 +659,67 @@ export function useNuvioStore() {
     [],
   );
 
+  const clearPendingSyncQueues = useCallback(() => {
+    if (rootSyncTimerRef.current !== null) {
+      window.clearTimeout(rootSyncTimerRef.current);
+      rootSyncTimerRef.current = null;
+    }
+    pendingRootPatchRef.current = {};
+    profileStateTimersRef.current.forEach((t) => window.clearTimeout(t));
+    profileStateTimersRef.current.clear();
+    pendingProfileStateRef.current.clear();
+    cwSyncTimersRef.current.forEach((t) => window.clearTimeout(t));
+    cwSyncTimersRef.current.clear();
+    pendingCwRef.current.clear();
+  }, []);
+
+  const resetAccountState = useCallback(() => {
+    clearPendingSyncQueues();
+    setProfiles(DEFAULT_PROFILES.map((p) => ({ ...p })));
+    setActiveProfileId(DEFAULT_PROFILES[0].id);
+    setLibraryByProfile({});
+    setContinueWatchingByProfile({});
+    setWatchedIdsByProfile({});
+    setSearchHistoryByProfile({});
+    setWatchStatsByProfile({});
+    setCollections(INITIAL_COLLECTIONS);
+    setCalendarWatchedMap({});
+    setPartyMessages(INITIAL_PARTY_MESSAGES);
+    setLastSyncedAt(null);
+
+    try {
+      [
+        STORAGE_KEYS.profiles,
+        STORAGE_KEYS.activeProfileId,
+        STORAGE_KEYS.library,
+        STORAGE_KEYS.continueWatching,
+        STORAGE_KEYS.watchedIds,
+        STORAGE_KEYS.libraryByProfile,
+        STORAGE_KEYS.continueWatchingByProfile,
+        STORAGE_KEYS.watchedIdsByProfile,
+        STORAGE_KEYS.searchHistoryByProfile,
+        STORAGE_KEYS.watchStatsByProfile,
+        STORAGE_KEYS.collections,
+        STORAGE_KEYS.calendarWatched,
+        STORAGE_KEYS.searchHistory,
+        STORAGE_KEYS.partyMessages,
+      ].forEach((storageKey) => window.localStorage.removeItem(storageKey));
+    } catch {
+      // ignora erro de armazenamento
+    }
+  }, [clearPendingSyncQueues]);
+
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (user) => {
       if (!user || !user.emailVerified) {
+        const wasSignedIn = cloudUidRef.current !== null;
         cloudUidRef.current = null;
         setCloudUser(null);
         setCloudSyncing(false);
         setAuthReady(true);
+        if (wasSignedIn) {
+          resetAccountState();
+        }
         return;
       }
 
@@ -676,10 +740,19 @@ export function useNuvioStore() {
           hydrated.continueWatchingByProfile,
           hydrated.watchedIdsByProfile,
         );
+        const safeActiveId = cleanedProfiles.some((p) => p.id === hydrated.activeProfileId)
+          ? hydrated.activeProfileId
+          : cleanedProfiles[0]?.id ?? DEFAULT_PROFILES[0].id;
         setProfiles(cleanedProfiles);
-        setActiveProfileId(hydrated.activeProfileId);
-        if (cleanedProfiles.length < hydrated.profiles.length) {
-          syncRootFieldsToCloud(user.uid, { profiles: cleanedProfiles }).catch(console.error);
+        setActiveProfileId(safeActiveId);
+        const removedAiAvatar = hydrated.profiles.some(
+          (p) => p.avatarUrl && p.avatarUrl.startsWith('preset:'),
+        );
+        if (cleanedProfiles.length < hydrated.profiles.length || removedAiAvatar) {
+          syncRootFieldsToCloud(user.uid, {
+            profiles: cleanedProfiles,
+            activeProfileId: safeActiveId,
+          }).catch(console.error);
         }
         if (hydrated.settingsPatch && Object.keys(hydrated.settingsPatch).length > 0) {
           setSettings((prev) => ({
@@ -736,13 +809,9 @@ export function useNuvioStore() {
 
     return () => {
       unsub();
-      if (rootSyncTimerRef.current !== null) window.clearTimeout(rootSyncTimerRef.current);
-      profileStateTimersRef.current.forEach((t) => window.clearTimeout(t));
-      profileStateTimersRef.current.clear();
-      cwSyncTimersRef.current.forEach((t) => window.clearTimeout(t));
-      cwSyncTimersRef.current.clear();
+      clearPendingSyncQueues();
     };
-  }, [showToast]);
+  }, [clearPendingSyncQueues, resetAccountState, showToast]);
 
   const signInCloud = useCallback(async () => {
     try {
@@ -768,22 +837,16 @@ export function useNuvioStore() {
 
   const signOutCloud = useCallback(async () => {
     try {
-      if (rootSyncTimerRef.current !== null) {
-        window.clearTimeout(rootSyncTimerRef.current);
-        rootSyncTimerRef.current = null;
-      }
-      profileStateTimersRef.current.forEach((t) => window.clearTimeout(t));
-      profileStateTimersRef.current.clear();
-      pendingProfileStateRef.current.clear();
-      cwSyncTimersRef.current.forEach((t) => window.clearTimeout(t));
-      cwSyncTimersRef.current.clear();
-      pendingCwRef.current.clear();
+      clearPendingSyncQueues();
+      cloudUidRef.current = null;
+      setCloudUser(null);
       await signOutAccount();
-      showToast('Você saiu da conta na nuvem');
+      resetAccountState();
+      showToast('Você saiu da conta e os perfis foram limpos');
     } catch {
       showToast('Não foi possível sair da conta.');
     }
-  }, [showToast]);
+  }, [clearPendingSyncQueues, resetAccountState, showToast]);
 
   useEffect(() => {
     if (!toast) return;
@@ -1413,6 +1476,7 @@ export function useNuvioStore() {
           background: meta.background,
           seasonNumber: nextEp.season,
           episodeNumber: nextEp.episode,
+          absoluteEpisodeNumber: nextEp.absoluteEpisode,
           episodeTitle: nextEp.title,
           positionSeconds: 0,
           durationSeconds: nextDurSec,
@@ -1442,6 +1506,7 @@ export function useNuvioStore() {
         background: meta.background,
         seasonNumber: episode?.season,
         episodeNumber: episode?.episode,
+        absoluteEpisodeNumber: episode?.absoluteEpisode,
         episodeTitle: episode?.title,
         positionSeconds: clampedPos,
         durationSeconds,
@@ -1566,30 +1631,45 @@ export function useNuvioStore() {
   );
 
   const enqueueDownload = useCallback(
-    (meta: MetaPreview, stream: StreamItem, episode?: EpisodeVideo) => {
+    (meta: MetaPreview, stream: StreamItem, episode?: EpisodeVideo): boolean => {
+      const res = startMediaDownload(meta, stream, episode);
+      if (!res.success) {
+        showToast(res.message);
+        return false;
+      }
+
       const id = episode ? `dl-${episode.id}` : `dl-${meta.id}`;
+      const epLabel = episode
+        ? episode.absoluteEpisode && episode.absoluteEpisode !== episode.episode
+          ? `Ep. ${episode.absoluteEpisode} (T${episode.season} E${episode.episode}) · ${episode.title}`
+          : `T${episode.season} E${episode.episode} · ${episode.title}`
+        : undefined;
+      const realBytes = parseSizeLabelToBytes(stream.sizeLabel);
+
       setDownloads((prev) => {
-        if (prev.some((d) => d.id === id)) return prev;
+        const filtered = prev.filter((d) => d.id !== id);
         return [
           {
             id,
             metaId: meta.id,
             type: meta.type,
             title: meta.name,
-            episodeLabel: episode ? `T${episode.season} E${episode.episode} · ${episode.title}` : undefined,
+            episodeLabel: epLabel,
             poster: meta.poster,
             background: meta.background,
-            sizeBytes: stream.quality === '4K' ? 14800000000 : stream.quality === '1080p' ? 4600000000 : 1400000000,
+            sizeBytes: realBytes,
             progress: 100,
             status: 'completed',
             quality: `${stream.quality} ${stream.codec ?? ''}`.trim(),
             createdAt: Date.now(),
-            videoUrl: stream.url ?? meta.sampleVideoUrl,
+            videoUrl: res.url,
           },
-          ...prev,
+          ...filtered,
         ];
       });
-      showToast('Salvo em Downloads');
+
+      showToast(res.message || 'Download iniciado');
+      return true;
     },
     [showToast],
   );

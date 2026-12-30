@@ -89,7 +89,7 @@ function sanitizeProfilesForCloud(profiles: NuvioProfile[]): NuvioProfile[] {
   return profiles.slice(0, 8).map((p) => {
     const rawAvatar = typeof p.avatarUrl === 'string' ? p.avatarUrl.trim() : '';
     const safeAvatar =
-      rawAvatar && rawAvatar.length <= 500 && (rawAvatar.startsWith('preset:') || rawAvatar.startsWith('https://'))
+      rawAvatar && rawAvatar.length <= 500 && rawAvatar.startsWith('https://')
         ? rawAvatar
         : undefined;
 

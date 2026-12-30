@@ -591,6 +591,7 @@ service cloud.firestore {
           'name',
           'initials',
           'color',
+          'avatarUrl',
           'role',
           'ready',
           'joinedAtMs',
@@ -604,6 +605,7 @@ service cloud.firestore {
         data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
         data.initials is string && data.initials.size() >= 1 && data.initials.size() <= 4 &&
         data.color is string && data.color.size() >= 4 && data.color.size() <= 24 &&
+        isOptionalSafeUrl(data, 'avatarUrl', 500) &&
         data.role in ['host', 'guest'] &&
         data.ready is bool &&
         (data.joinedAtMs is int || data.joinedAtMs is float) &&
@@ -635,6 +637,7 @@ service cloud.firestore {
           'user',
           'initials',
           'color',
+          'avatarUrl',
           'kind',
           'text',
           'mediaUrl',
@@ -656,6 +659,7 @@ service cloud.firestore {
         data.user is string && data.user.size() >= 1 && data.user.size() <= 60 &&
         data.initials is string && data.initials.size() >= 1 && data.initials.size() <= 4 &&
         data.color is string && data.color.size() >= 4 && data.color.size() <= 24 &&
+        isOptionalSafeUrl(data, 'avatarUrl', 500) &&
         data.kind in ['text', 'gif', 'sticker', 'system'] &&
         data.text is string && data.text.size() <= 600 &&
         isOptionalSafeUrl(data, 'mediaUrl', 600) &&

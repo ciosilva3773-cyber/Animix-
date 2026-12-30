@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Check, History, Play, Search, Star, X } from 'lucide-react';
 import { InstalledAddon, MetaPreview, PersonProfile } from '../types/nuvio';
-import { CURATED_COLLECTIONS } from '../data/seedCatalog';
 import { searchAddonCatalogs } from '../services/stremio';
 import { normalizeSeriesKey, searchRealAnime, unifyAnimeSeriesList } from '../services/xperienceAnime';
 import { resolveAnimeAgeRating } from '../utils/ageRating';
@@ -24,9 +23,9 @@ interface SearchViewProps {
   onOpenPerson: (personId: string) => void;
 }
 
-type SearchFilter = 'Todos' | 'Animes' | 'Filmes' | 'Coleções';
+type SearchFilter = 'Todos' | 'Animes' | 'Filmes';
 
-export const SearchView: React.FC<SearchViewProps> = ({
+export const SearchView: React.FC<SearchViewProps> = React.memo(({
   allKnownMeta,
   people,
   addons,
@@ -118,7 +117,6 @@ export const SearchView: React.FC<SearchViewProps> = ({
     const q = normalizeText(query);
     const matchesFilter = (item: MetaPreview) =>
       filter === 'Todos' ||
-      filter === 'Coleções' ||
       (filter === 'Filmes' && item.type === 'movie') ||
       (filter === 'Animes' && item.type === 'series');
 
@@ -153,7 +151,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
   };
 
   return (
-    <div className="min-h-screen pt-[calc(4.75rem+var(--safe-top))] pb-[calc(7.5rem+var(--safe-bottom))] md:pb-16 px-4 sm:px-6 lg:px-10 max-w-[1440px] mx-auto animate-nuvio-fade">
+    <div className="min-h-screen pt-[calc(4.75rem+var(--safe-top))] pb-[calc(7.5rem+var(--safe-bottom))] md:pb-16 px-4 sm:px-6 lg:px-10 max-w-[1440px] mx-auto">
       <div className="max-w-3xl">
         <h1 className="font-display text-[26px] sm:text-[34px] font-bold tracking-tight text-white mb-4">
           Buscar
@@ -182,7 +180,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
 
         {/* Chips de filtro */}
         <div className="flex gap-2 mt-4 overflow-x-auto nuvio-scrollbar-hide pb-1">
-          {(['Todos', 'Animes', 'Filmes', 'Coleções'] as SearchFilter[]).map((f) => {
+          {(['Todos', 'Animes', 'Filmes'] as SearchFilter[]).map((f) => {
             const active = filter === f;
             return (
               <button
@@ -326,33 +324,6 @@ export const SearchView: React.FC<SearchViewProps> = ({
         </section>
       )}
 
-      {/* Coleções quando filtro Coleções */}
-      {filter === 'Coleções' && (
-        <section className="mt-7">
-          <div className="text-[13px] font-semibold text-[#A3A3A8] mb-3">Coleções</div>
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            {CURATED_COLLECTIONS.map((col) => (
-              <button
-                key={col.id}
-                type="button"
-                onClick={() => {
-                  setFilter('Todos');
-                  setQuery(col.genreQuery);
-                }}
-                className="rounded-2xl p-4 text-left border border-white/10 hover:border-white/25 transition cursor-pointer"
-                style={{ background: col.grad }}
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-[14.5px] font-semibold text-white">{col.title}</span>
-                  <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: col.dot }} />
-                </div>
-                <div className="text-[11.5px] text-white/60 mt-1">{col.sub}</div>
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
-
       {/* Principais buscas / Resultados em grade de pôsteres */}
       <section className="mt-7">
         <div className="flex items-center justify-between mb-3.5">
@@ -412,4 +383,4 @@ export const SearchView: React.FC<SearchViewProps> = ({
       </section>
     </div>
   );
-};
+});

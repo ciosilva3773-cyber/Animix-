@@ -25,7 +25,6 @@ export const DEFAULT_PROFILES: NuvioProfile[] = [
     name: 'Principal',
     initials: 'P',
     avatarColorHex: '#E52338',
-    avatarUrl: 'preset:crimson-ronin',
     tag: 'Perfil principal',
     themeId: 'crimson',
   },

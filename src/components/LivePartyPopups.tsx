@@ -1,6 +1,7 @@
 import React, { memo } from 'react';
 import { getStickerById } from '../data/partyStickers';
 import { SmartMediaImg } from './SmartMediaImg';
+import { ProfileAvatar } from './ProfileAvatar';
 
 export interface LivePartyPopupItem {
   id: string;
@@ -8,6 +9,7 @@ export interface LivePartyPopupItem {
   user: string;
   initials: string;
   color: string;
+  avatarUrl?: string;
   text?: string;
   emoji?: string;
   stickerId?: string;
@@ -50,12 +52,15 @@ export const LivePartyPopups: React.FC<LivePartyPopupsProps> = memo(
               title="Abrir chat da sessão"
             >
               {/* Avatar discreto */}
-              <span
-                className="w-6 h-6 rounded-full shrink-0 flex items-center justify-center text-[9.5px] font-bold text-white shadow-sm"
-                style={{ backgroundColor: item.color || '#3B82F6' }}
-              >
-                {item.initials}
-              </span>
+              <ProfileAvatar
+                profile={{
+                  name: item.user,
+                  initials: item.initials,
+                  avatarColorHex: item.color,
+                  avatarUrl: item.avatarUrl,
+                }}
+                className="w-6 h-6 rounded-full text-[9.5px] shadow-sm shrink-0"
+              />
 
               {/* Conteúdo compacto estilo live */}
               <div className="min-w-0 flex-1">

@@ -6,7 +6,6 @@ import {
   Info,
   Lock,
   Play,
-  Plus,
   Puzzle,
   RefreshCw,
   Smartphone,
@@ -18,7 +17,6 @@ import {
   InstalledAddon,
   LibraryItem,
   MetaPreview,
-  NuvioCollection,
   NuvioProfile,
   NuvioSettingsState,
   ProfileWatchStats,
@@ -39,7 +37,6 @@ interface SettingsViewProps {
   lastSyncedAt: number | null;
   settings: NuvioSettingsState;
   addons: InstalledAddon[];
-  collections: NuvioCollection[];
   allKnownMeta: MetaPreview[];
   library: LibraryItem[];
   watchedIds: string[];
@@ -55,8 +52,6 @@ interface SettingsViewProps {
   onToggleAddon: (addonId: string) => void;
   onRemoveAddon: (addonId: string) => void;
   onRefreshAddon: (addonId: string) => void;
-  onSaveCollection: (collection: NuvioCollection) => void;
-  onDeleteCollection: (id: string) => void;
   onOpenProfileSwitcher: () => void;
   onOpenDownloads: () => void;
   onOpenParty: () => void;
@@ -82,7 +77,6 @@ interface SettingsViewProps {
 export type SettingsPanel =
   | 'root'
   | 'addons'
-  | 'collections'
   | 'player'
   | 'sync'
   | 'updates'
@@ -124,7 +118,7 @@ const ToggleRow: React.FC<{
   </div>
 );
 
-export const SettingsView: React.FC<SettingsViewProps> = ({
+export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
   activeProfile,
   cloudUser,
   authReady,
@@ -132,7 +126,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   lastSyncedAt,
   settings,
   addons,
-  collections,
   allKnownMeta,
   library,
   watchedIds,
@@ -148,8 +141,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onToggleAddon,
   onRemoveAddon,
   onRefreshAddon,
-  onSaveCollection,
-  onDeleteCollection,
   onOpenProfileSwitcher,
   onOpenDownloads,
   onOpenParty,
@@ -167,8 +158,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [addonFeedback, setAddonFeedback] = useState<{ ok: boolean; message: string } | null>(null);
   const [installingAddon, setInstallingAddon] = useState(false);
 
-  const [newCollectionTitle, setNewCollectionTitle] = useState('');
-
   const handleInstallAddon = async (urlToInstall: string) => {
     if (!urlToInstall.trim()) return;
     setInstallingAddon(true);
@@ -177,21 +166,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setAddonFeedback(result);
     if (result.ok) setAddonUrl('');
     setInstallingAddon(false);
-  };
-
-  const handleCreateCollection = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newCollectionTitle.trim()) return;
-    onSaveCollection({
-      id: `col-${Date.now()}`,
-      title: newCollectionTitle.trim(),
-      description: 'Coleção personalizada',
-      pinAboveCatalogs: false,
-      showAllTab: true,
-      createdAt: Date.now(),
-      folders: [],
-    });
-    setNewCollectionTitle('');
   };
 
   const connectedTrackers = [
@@ -220,7 +194,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   );
 
   return (
-    <div className="min-h-screen pt-[calc(4.75rem+var(--safe-top))] pb-[calc(8rem+var(--safe-bottom))] md:pb-16 px-4 sm:px-6 lg:px-10 max-w-3xl mx-auto animate-nuvio-fade">
+    <div className="min-h-screen pt-[calc(4.75rem+var(--safe-top))] pb-[calc(8rem+var(--safe-bottom))] md:pb-16 px-4 sm:px-6 lg:px-10 max-w-3xl mx-auto">
       {panel === 'root' && (
         <>
           <h1 className="font-display text-[26px] sm:text-[34px] font-bold tracking-tight text-white mb-5">
@@ -264,12 +238,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 sub: 'Velocidade padrão, pular abertura e estilo das legendas ASS/SRT',
                 icon: Play,
                 action: () => setPanel('player'),
-              },
-              {
-                title: 'Coleções personalizadas',
-                sub: `${collections.length} coleções de animes`,
-                icon: Plus,
-                action: () => setPanel('collections'),
               },
               {
                 title: 'Rastreamento',
@@ -546,53 +514,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       )}
 
-      {panel === 'collections' && (
-        <div className="space-y-4">
-          {renderHeader('Coleções personalizadas', 'Agrupe animes e filmes por gênero, estúdio ou temporada')}
-
-          <form onSubmit={handleCreateCollection} className="flex gap-2">
-            <input
-              type="text"
-              value={newCollectionTitle}
-              onChange={(e) => setNewCollectionTitle(e.target.value)}
-              placeholder="Nome da nova coleção..."
-              className="flex-1 h-11 px-3.5 rounded-xl bg-[#171717] border border-white/10 text-[13.5px] text-white outline-none focus:border-[var(--nuvio-accent)]"
-            />
-            <button
-              type="submit"
-              className="px-5 h-11 rounded-xl text-[13px] font-semibold text-white cursor-pointer"
-              style={{ backgroundColor: 'var(--nuvio-accent)' }}
-            >
-              Criar
-            </button>
-          </form>
-
-          <div className="space-y-2.5">
-            {collections.map((col) => (
-              <div
-                key={col.id}
-                className="rounded-2xl bg-[#171717] border border-white/10 p-4 flex items-center justify-between gap-3"
-              >
-                <div>
-                  <div className="text-[14px] font-semibold text-white">{col.title}</div>
-                  <div className="text-[11.5px] text-[#A3A3A8] mt-0.5">
-                    {col.description ?? `${col.folders.length} pastas`}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onDeleteCollection(col.id)}
-                  className="text-[#FF4D5A] hover:opacity-80 p-2 cursor-pointer"
-                  title="Excluir coleção"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
       {panel === 'sync' && (
         <div className="space-y-4">
           {renderHeader('Rastreamento', 'Conecte Trakt, Simkl e MDBList')}
@@ -631,4 +552,4 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       )}
     </div>
   );
-};
+});

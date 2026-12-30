@@ -38,6 +38,7 @@ import { PartyMessage, SavedGifItem } from '../types/nuvio';
 import type { SendMessageInput } from '../services/watchParty';
 import { formatMmSs } from '../utils/endsAt';
 import { SmartMediaImg } from './SmartMediaImg';
+import { ProfileAvatar } from './ProfileAvatar';
 
 const CHAT_TEXT_EMOJIS = ['🤩', '💀', '✨', '🍿', '🙌', '💯', '🥺', '🫡'];
 
@@ -336,13 +337,15 @@ export const PartyChatPanel: React.FC<PartyChatPanelProps> = memo(({
                 {!isMine && (
                   <div className="w-7 h-7 shrink-0">
                     {!groupedWithPrev && (
-                      <div
-                        className="w-7 h-7 rounded-full flex items-center justify-center text-[10.5px] font-bold text-white"
-                        style={{ backgroundColor: msg.color || '#3B82F6' }}
-                        title={msg.user}
-                      >
-                        {(msg.initials || msg.user[0] || 'A').slice(0, 2).toUpperCase()}
-                      </div>
+                      <ProfileAvatar
+                        profile={{
+                          name: msg.user,
+                          initials: (msg.initials || msg.user[0] || 'A').slice(0, 2).toUpperCase(),
+                          avatarColorHex: msg.color || '#3B82F6',
+                          avatarUrl: msg.avatarUrl,
+                        }}
+                        className="w-7 h-7 rounded-full text-[10.5px]"
+                      />
                     )}
                   </div>
                 )}

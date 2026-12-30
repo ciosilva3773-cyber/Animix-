@@ -51,7 +51,7 @@ function normalizeTitleForEnrich(raw: string): string {
   return normalizeSeriesKey(raw);
 }
 
-export const DiscoverView: React.FC<DiscoverViewProps> = ({
+export const DiscoverView: React.FC<DiscoverViewProps> = React.memo(({
   allKnownMeta,
   addons = [],
   onOpenMeta,
@@ -378,13 +378,18 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
   const currentYear = String(new Date().getFullYear());
   const activeFilterCount = (selectedApiGenre ? 1 : 0) + (ageFilter !== 'all' ? 1 : 0);
 
+  // Unificação única para evitar processamento pesado duplicado ao abrir a aba
+  const unifiedAllMeta = useMemo(
+    () => unifyAnimeSeriesList(allKnownMeta),
+    [allKnownMeta],
+  );
+
   // Coleções organizadas para a visão inicial da aba Explorar (sem filtros)
   const exploreShelves = useMemo(() => {
-    const unified = unifyAnimeSeriesList(allKnownMeta);
-    const sortedByRating = [...unified].sort(
+    const sortedByRating = [...unifiedAllMeta].sort(
       (a, b) => (b.imdbRating ?? 0) - (a.imdbRating ?? 0),
     );
-    const airing = unified.filter(
+    const airing = unifiedAllMeta.filter(
       (m) => m.status === 'Simulcast' || m.year === currentYear || m.year === String(Number(currentYear) - 1),
     );
     const movies = sortedByRating.filter((m) => m.type === 'movie');
@@ -393,7 +398,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
       topRated: sortedByRating.slice(0, 16),
       movies: movies.slice(0, 16),
     };
-  }, [allKnownMeta, currentYear]);
+  }, [unifiedAllMeta, currentYear]);
 
   // Lista unificada principal (sempre sem temporadas duplicadas)
   const displayItems = useMemo(() => {
@@ -411,16 +416,18 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
         ? unifyAnimeSeriesList([
             ...enrichItems(ageCatalogItems),
             ...enrichItems(extraItems),
-            ...allKnownMeta.filter((m) => resolveAnimeAgeRating(m) === ageFilter),
+            ...unifiedAllMeta.filter((m) => resolveAnimeAgeRating(m) === ageFilter),
             ...(selectedApiGenre ? exploreGenreItems : []),
           ])
         : selectedApiGenre
           ? unifyAnimeSeriesList([
               ...exploreGenreItems,
               ...enrichItems(extraItems),
-              ...allKnownMeta.filter((m) => m.genres.includes(activeGenreLabel)),
+              ...unifiedAllMeta.filter((m) => m.genres.includes(activeGenreLabel)),
             ])
-          : unifyAnimeSeriesList([...allKnownMeta, ...enrichItems(extraItems)]);
+          : extraItems.length > 0
+            ? unifyAnimeSeriesList([...unifiedAllMeta, ...enrichItems(extraItems)])
+            : unifiedAllMeta;
 
     return baseSource.filter((item) => {
       if (exploreFilter === 'movie' && item.type !== 'movie') return false;
@@ -454,7 +461,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
     ageCatalogItems,
     selectedApiGenre,
     exploreGenreItems,
-    allKnownMeta,
+    unifiedAllMeta,
     activeGenreLabel,
     exploreFilter,
     currentYear,
@@ -683,7 +690,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
   };
 
   return (
-    <div className="min-h-screen pt-[calc(4.75rem+var(--safe-top))] pb-[calc(7.5rem+var(--safe-bottom))] md:pb-16 px-4 sm:px-6 lg:px-10 max-w-[1440px] mx-auto animate-nuvio-fade">
+    <div className="min-h-screen pt-[calc(4.75rem+var(--safe-top))] pb-[calc(7.5rem+var(--safe-bottom))] md:pb-16 px-4 sm:px-6 lg:px-10 max-w-[1440px] mx-auto">
       {/* Cabeçalho limpo */}
       <div className="mb-5">
         <h1 className="font-display text-[26px] sm:text-[34px] font-bold tracking-tight text-white">
@@ -1077,4 +1084,4 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
       </section>
     </div>
   );
-};
+});

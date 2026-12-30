@@ -15,7 +15,7 @@ const ARTWORK_CACHE_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 const ARTWORK_NEGATIVE_TTL_MS = 6 * 60 * 60 * 1000;
 const MAX_CONCURRENT_LOOKUPS = 6;
 
-const memoryCache = new Map<string, ArtworkEnrichmentResult>();
+const memoryCache = new Map<string, ArtworkEnrichmentResult | null>();
 const inFlight = new Map<string, Promise<ArtworkEnrichmentResult | null>>();
 const pendingQueue: Array<() => void> = [];
 let activeCount = 0;
@@ -76,22 +76,33 @@ function upgradeKitsuToOriginal(url?: string): string | undefined {
 }
 
 function readStored(key: string): ArtworkEnrichmentResult | null {
-  const mem = memoryCache.get(key);
-  if (mem) {
+  if (memoryCache.has(key)) {
+    const mem = memoryCache.get(key);
+    if (!mem) return null;
     const ttl = mem.logo || mem.metahubPoster ? ARTWORK_CACHE_TTL_MS : ARTWORK_NEGATIVE_TTL_MS;
     if (Date.now() - mem.fetchedAt < ttl) return mem;
   }
   try {
     const raw = window.localStorage.getItem(`${ARTWORK_CACHE_PREFIX}${key}`);
-    if (!raw) return null;
+    if (!raw) {
+      memoryCache.set(key, null);
+      return null;
+    }
     const parsed = JSON.parse(raw) as ArtworkEnrichmentResult;
-    if (!parsed || typeof parsed.fetchedAt !== 'number') return null;
+    if (!parsed || typeof parsed.fetchedAt !== 'number') {
+      memoryCache.set(key, null);
+      return null;
+    }
     const ttl =
       parsed.logo || parsed.metahubPoster ? ARTWORK_CACHE_TTL_MS : ARTWORK_NEGATIVE_TTL_MS;
-    if (Date.now() - parsed.fetchedAt >= ttl) return null;
+    if (Date.now() - parsed.fetchedAt >= ttl) {
+      memoryCache.set(key, null);
+      return null;
+    }
     memoryCache.set(key, parsed);
     return parsed;
   } catch {
+    memoryCache.set(key, null);
     return null;
   }
 }

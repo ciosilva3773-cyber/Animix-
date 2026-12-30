@@ -151,6 +151,7 @@ import {
   SubtitleTrack,
   WatchRoomDoc,
   WatchRoomParticipant,
+  NuvioProfile,
 } from '../types/nuvio';
 import type { SendMessageInput } from '../services/watchParty';
 import { calcEndsAt } from '../utils/endsAt';
@@ -200,6 +201,7 @@ interface PlayerViewProps {
   partyCanControl?: boolean;
   currentUserUid?: string;
   signedIn?: boolean;
+  activeProfile?: NuvioProfile;
   partyRoomBusy?: boolean;
   partyRoomError?: string | null;
   onPartySignIn?: () => void;
@@ -323,6 +325,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   partyCanControl = false,
   currentUserUid,
   signedIn = false,
+  activeProfile,
   partyRoomBusy = false,
   partyRoomError = null,
   onPartySignIn,
@@ -663,6 +666,8 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
           if (!isViewingPartyChat) {
             newUnread += 1;
             const initials = (msg.initials || msg.user[0] || 'A').slice(0, 2).toUpperCase();
+            const authorPart = partyParticipants.find((p) => p.uid === msg.senderUid);
+            const avatarUrl = msg.avatarUrl || authorPart?.avatarUrl;
             if (msg.kind === 'sticker') {
               enqueueLivePopup({
                 id: `pop_${msg.id}`,
@@ -670,6 +675,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                 user: msg.user,
                 initials,
                 color: msg.color,
+                avatarUrl,
                 stickerId: msg.stickerId,
                 text: msg.text,
               });
@@ -680,6 +686,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                 user: msg.user,
                 initials,
                 color: msg.color,
+                avatarUrl,
                 mediaUrl: msg.mediaUrl,
                 text: msg.text,
               });
@@ -690,6 +697,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                 user: msg.user,
                 initials,
                 color: msg.color,
+                avatarUrl,
                 emoji: msg.text.trim(),
               });
             } else {
@@ -699,6 +707,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                 user: msg.user,
                 initials,
                 color: msg.color,
+                avatarUrl,
                 text: msg.text,
               });
             }
@@ -727,6 +736,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                 user: reactorName,
                 initials: reactorInitials,
                 color: reactor?.color || '#E52338',
+                avatarUrl: reactor?.avatarUrl,
                 emoji,
                 text: summarizeMsg(msg),
               });
@@ -2125,7 +2135,9 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   }, [meta.videos, episodeSheetSeason]);
 
   const subtitleLabel = episode
-    ? `T${episode.season} E${episode.episode} · ${episode.title}`
+    ? (episode.absoluteEpisode && episode.absoluteEpisode !== episode.episode
+        ? `Ep. ${episode.absoluteEpisode} (T${episode.season} E${episode.episode}) · ${episode.title}`
+        : `T${episode.season} E${episode.episode} · ${episode.title}`)
     : meta.type === 'series'
       ? 'Anime'
       : 'Filme';
@@ -2671,7 +2683,11 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
             <div className="flex items-center gap-1.5 mt-0.5 text-[10.5px] sm:text-[11.5px] text-white/85 font-medium [text-shadow:0_1px_3px_rgba(0,0,0,0.88)] min-w-0">
               <AgeRatingBadge rating={resolveAnimeAgeRating(meta)} size="xs" />
               <span className="truncate">
-                {episode ? `T${episode.season || 1} E${episode.episode || 1}` : 'Filme'}
+                {episode
+                  ? episode.absoluteEpisode && episode.absoluteEpisode !== episode.episode
+                    ? `Ep. ${episode.absoluteEpisode} · T${episode.season || 1} E${episode.episode || 1}`
+                    : `T${episode.season || 1} E${episode.episode || 1}`
+                  : 'Filme'}
                 {episode?.title && episode.title !== `Episódio ${episode.episode}` ? ` · ${episode.title}` : ''}
               </span>
             </div>
@@ -3783,7 +3799,9 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                           }`}
                         >
                           <span className="truncate font-medium">
-                            T{ep.season} E{ep.episode} · {ep.title}
+                            {ep.absoluteEpisode && ep.absoluteEpisode !== ep.episode
+                              ? `Ep. ${ep.absoluteEpisode} (T${ep.season} E${ep.episode}) · ${ep.title}`
+                              : `T${ep.season} E${ep.episode} · ${ep.title}`}
                           </span>
                           <span className="text-[11px] font-mono-num shrink-0 text-[#A3A3A8]">
                             {ep.runtimeMinutes ?? 24}m

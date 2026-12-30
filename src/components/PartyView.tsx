@@ -29,10 +29,14 @@ import { AgeRatingBadge } from './AgeRatingBadge';
 import { MediaImage } from './MediaImage';
 import { PartyChatPanel } from './PartyChatPanel';
 
+import { ProfileAvatar } from './ProfileAvatar';
+import { NuvioProfile } from '../types/nuvio';
+
 interface PartyViewProps {
   meta: MetaPreview;
   signedIn: boolean;
   currentUserUid?: string;
+  activeProfile?: NuvioProfile;
   room: WatchRoomDoc | null;
   participants: WatchRoomParticipant[];
   messages: PartyMessage[];
@@ -67,6 +71,7 @@ export const PartyView: React.FC<PartyViewProps> = ({
   meta,
   signedIn: _signedIn,
   currentUserUid,
+  activeProfile,
   room,
   participants,
   messages,
@@ -529,12 +534,15 @@ export const PartyView: React.FC<PartyViewProps> = ({
                       key={member.uid}
                       className="rounded-2xl bg-[#171717] border border-white/10 p-3 text-center"
                     >
-                      <div
-                        className="w-10 h-10 mx-auto rounded-full flex items-center justify-center font-bold text-[13px] text-white"
-                        style={{ backgroundColor: member.color }}
-                      >
-                        {member.initials}
-                      </div>
+                      <ProfileAvatar
+                        profile={{
+                          name: member.name,
+                          initials: member.initials,
+                          avatarColorHex: member.color,
+                          avatarUrl: member.avatarUrl || (isMe ? activeProfile?.avatarUrl : undefined),
+                        }}
+                        className="w-10 h-10 mx-auto rounded-full text-[13px]"
+                      />
                       <div className="text-[12.5px] font-medium text-white mt-2 flex items-center justify-center gap-1 truncate">
                         <span className="truncate">
                           {member.name}

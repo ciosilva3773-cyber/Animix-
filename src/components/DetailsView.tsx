@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronUp,
+  Download,
   Layers,
   Play,
   Plus,
@@ -50,9 +51,10 @@ interface DetailsViewProps {
   onOpenMeta: (meta: MetaPreview) => void;
   onOpenPerson: (personId: string) => void;
   onOpenParty: (meta: MetaPreview) => void;
+  onDownloadEpisode?: (meta: MetaPreview, episode?: EpisodeVideo) => void;
 }
 
-export const DetailsView: React.FC<DetailsViewProps> = ({
+export const DetailsView: React.FC<DetailsViewProps> = React.memo(({
   meta,
   relatedItems,
   people,
@@ -67,6 +69,7 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
   onOpenMeta,
   onOpenPerson,
   onOpenParty,
+  onDownloadEpisode,
 }) => {
   const seasons = useMemo(() => {
     if (!meta.videos || meta.videos.length === 0) return [];
@@ -246,7 +249,7 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
   }, [meta.ratings]);
 
   return (
-    <div className="min-h-screen w-full max-w-full overflow-x-clip bg-[#090909] pb-[calc(7.5rem+var(--safe-bottom))] md:pb-16 animate-nuvio-sheet">
+    <div className="min-h-screen w-full max-w-full overflow-x-clip bg-[#090909] pb-[calc(2.5rem+var(--safe-bottom))] md:pb-14">
       {/* Hero em tela cheia com a capa oficial do anime */}
       <div className="relative overflow-hidden min-h-[410px] sm:min-h-[500px] flex flex-col justify-end">
         <div className="absolute inset-0 nuvio-grain">
@@ -275,7 +278,7 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
         />
 
         {/* Botão voltar */}
-        <div className="relative z-10 max-w-5xl w-full mx-auto px-4 sm:px-8 pt-[calc(4.75rem+var(--safe-top))] mb-auto flex items-center justify-between gap-2">
+        <div className="relative z-10 max-w-5xl w-full mx-auto px-4 sm:px-8 pt-[calc(1rem+var(--safe-top))] mb-auto flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={onBack}
@@ -365,39 +368,55 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
           )}
         </button>
 
-        {/* Grade de 3 ações rápidas */}
-        <div className="grid grid-cols-3 gap-2.5 mt-4">
+        {/* Grade de ações rápidas (Baixar no topo apenas para filmes; séries têm em cada episódio) */}
+        <div
+          className={`grid gap-2 mt-4 ${
+            meta.type === 'movie' ? 'grid-cols-4' : 'grid-cols-3'
+          }`}
+        >
           <button
             type="button"
             onClick={() => onToggleLibrary(meta)}
-            className={`py-3 rounded-xl bg-[#171717] border text-[12px] font-medium flex flex-col items-center gap-1 cursor-pointer text-white transition ${
+            className={`py-2.5 rounded-xl bg-[#171717] border text-[11.5px] font-medium flex flex-col items-center gap-1 cursor-pointer text-white transition ${
               inLibrary ? 'border-[var(--nuvio-accent)]/50' : 'border-white/10 hover:border-white/20'
             }`}
           >
             {inLibrary ? (
-              <Check className="w-4.5 h-4.5" style={{ color: 'var(--nuvio-accent)' }} />
+              <Check className="w-4 h-4" style={{ color: 'var(--nuvio-accent)' }} />
             ) : (
-              <Plus className="w-4.5 h-4.5" />
+              <Plus className="w-4 h-4" />
             )}
             <span>{libraryButtonLabel}</span>
+          </button>
+
+          {meta.type === 'movie' && (
+            <button
+              type="button"
+              onClick={() => onDownloadEpisode?.(meta)}
+              className="py-2.5 rounded-xl bg-[#171717] border border-white/10 hover:border-white/20 text-[11.5px] font-medium flex flex-col items-center gap-1 cursor-pointer text-white transition"
+              title="Baixar filme"
+            >
+              <Download className="w-4 h-4" style={{ color: 'var(--nuvio-accent)' }} />
+              <span>Baixar</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => onSelectSource(meta, resumeEpisode ?? seasonEpisodes[0])}
+            className="py-2.5 rounded-xl bg-[#171717] border border-white/10 hover:border-white/20 text-[11.5px] font-medium flex flex-col items-center gap-1 cursor-pointer text-white transition"
+          >
+            <Layers className="w-4 h-4" />
+            <span>Fontes</span>
           </button>
 
           <button
             type="button"
             onClick={() => onOpenParty(meta)}
-            className="py-3 rounded-xl bg-[#171717] border border-white/10 hover:border-white/20 text-[12px] font-medium flex flex-col items-center gap-1 cursor-pointer text-white transition"
+            className="py-2.5 rounded-xl bg-[#171717] border border-white/10 hover:border-white/20 text-[11.5px] font-medium flex flex-col items-center gap-1 cursor-pointer text-white transition"
           >
-            <span className="w-2.5 h-2.5 rounded-full bg-[#22c55e] my-1 pulse-dot" />
+            <span className="w-2 h-2 rounded-full bg-[#22c55e] my-1 pulse-dot" />
             <span>Juntos</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onSelectSource(meta, seasonEpisodes[0])}
-            className="py-3 rounded-xl bg-[#171717] border border-white/10 hover:border-white/20 text-[12px] font-medium flex flex-col items-center gap-1 cursor-pointer text-white transition"
-          >
-            <Layers className="w-4.5 h-4.5" />
-            <span>Fontes</span>
           </button>
         </div>
 
@@ -557,75 +576,108 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
                 const epRemainingMin = isCurrentCw && continueWatchingItem
                   ? Math.max(1, Math.round(Math.max(0, continueWatchingItem.durationSeconds - continueWatchingItem.positionSeconds) / 60))
                   : null;
-                return (
-                  <div
-                    key={ep.id}
-                    onClick={() => onPlay(meta, ep)}
-                    className={`nv-card rounded-2xl p-3 flex items-center gap-3.5 cursor-pointer group ${
-                      isCurrentCw ? 'ring-1 ring-[var(--nuvio-accent)]/60' : ''
-                    }`}
-                  >
-                    <div className="relative w-[96px] sm:w-[120px] h-[60px] sm:h-[70px] rounded-xl overflow-hidden shrink-0 nuvio-grain">
-                      <MediaImage
-                        src={ep.thumbnail || meta.background || meta.poster}
-                        alt={ep.title}
-                        className="w-full h-full object-cover"
-                        fallbackLabel={`E${ep.episode}`}
-                      />
-                      <div className="absolute inset-0 bg-black/35 flex items-center justify-center opacity-0 group-hover:opacity-100 transition">
-                        <Play className="w-5 h-5 text-white fill-white" />
-                      </div>
-                      <span className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/70 text-[10px] font-semibold text-white">
-                        E{ep.episode}
-                      </span>
-                      {isCurrentCw && epPct > 0 && (
-                        <div className="absolute bottom-0 inset-x-0 h-[3px] bg-black/50">
-                          <div
-                            className="h-full"
-                            style={{ width: `${epPct}%`, backgroundColor: 'var(--nuvio-accent)' }}
+                    const displayEpisodeNum = ep.absoluteEpisode ?? ep.episode;
+                    const seasonSubLabel =
+                      ep.absoluteEpisode && ep.absoluteEpisode !== ep.episode
+                        ? `T${ep.season} E${ep.episode}`
+                        : undefined;
+                    return (
+                      <div
+                        key={ep.id}
+                        onClick={() => onPlay(meta, ep)}
+                        className={`nv-card rounded-2xl p-3 flex items-center gap-3.5 cursor-pointer group ${
+                          isCurrentCw ? 'ring-1 ring-[var(--nuvio-accent)]/60' : ''
+                        }`}
+                      >
+                        <div className="relative w-[96px] sm:w-[120px] h-[60px] sm:h-[70px] rounded-xl overflow-hidden shrink-0 nuvio-grain">
+                          <MediaImage
+                            src={ep.thumbnail || meta.background || meta.poster}
+                            alt={ep.title}
+                            className="w-full h-full object-cover"
+                            fallbackLabel={`E${displayEpisodeNum}`}
                           />
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[13.5px] font-semibold text-white truncate">
-                          {ep.episode}. {ptEpisodeMap[ep.id]?.title || getCachedPt(ep.title) || ep.title}
-                        </span>
-                        <span className="text-[11px] text-[#A3A3A8] shrink-0">
-                          {isCurrentCw && epRemainingMin !== null ? `${epRemainingMin}m rest.` : `${epDur}m`}
-                        </span>
-                      </div>
-                      <p className="text-[11.5px] text-[#A3A3A8] mt-0.5 line-clamp-1">
-                        {ptEpisodeMap[ep.id]?.overview || getCachedPt(ep.overview) || ep.overview}
-                      </p>
-                      <div className="flex items-center justify-between mt-1 gap-2">
-                        {isCurrentCw && epPct > 0 ? (
-                          <span
-                            className="text-[10.5px] font-medium"
-                            style={{ color: 'var(--nuvio-accent)' }}
-                          >
-                            Continuar ({epPct}%)
+                          <div className="absolute inset-0 bg-black/35 flex items-center justify-center opacity-0 group-hover:opacity-100 transition">
+                            <Play className="w-5 h-5 text-white fill-white" />
+                          </div>
+                          <span className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/70 text-[10px] font-semibold text-white">
+                            E{displayEpisodeNum}
                           </span>
-                        ) : (
-                          <span />
-                        )}
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onToggleWatched(ep.id, `T${ep.season} E${ep.episode}`);
-                          }}
-                          className="text-[10.5px] text-[#A3A3A8] hover:text-white inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          <Check className={`w-3 h-3 ${watched ? 'text-[#22c55e]' : ''}`} />
-                          {watched ? 'Assistido' : 'Marcar'}
-                        </button>
+                          {isCurrentCw && epPct > 0 && (
+                            <div className="absolute bottom-0 inset-x-0 h-[3px] bg-black/50">
+                              <div
+                                className="h-full"
+                                style={{ width: `${epPct}%`, backgroundColor: 'var(--nuvio-accent)' }}
+                              />
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5 truncate">
+                              <span className="text-[13.5px] font-semibold text-white truncate">
+                                {displayEpisodeNum}. {ptEpisodeMap[ep.id]?.title || getCachedPt(ep.title) || ep.title}
+                              </span>
+                              {seasonSubLabel && (
+                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/10 text-[#A3A3A8] font-medium shrink-0">
+                                  {seasonSubLabel}
+                                </span>
+                              )}
+                            </div>
+                            <span className="text-[11px] text-[#A3A3A8] shrink-0">
+                              {isCurrentCw && epRemainingMin !== null ? `${epRemainingMin}m rest.` : `${epDur}m`}
+                            </span>
+                          </div>
+                          <p className="text-[11.5px] text-[#A3A3A8] mt-0.5 line-clamp-1">
+                            {ptEpisodeMap[ep.id]?.overview || getCachedPt(ep.overview) || ep.overview}
+                          </p>
+                          <div className="flex items-center justify-between mt-1 gap-2">
+                            {isCurrentCw && epPct > 0 ? (
+                              <span
+                                className="text-[10.5px] font-medium"
+                                style={{ color: 'var(--nuvio-accent)' }}
+                              >
+                                Continuar ({epPct}%)
+                              </span>
+                            ) : (
+                              <span />
+                            )}
+                            <div className="flex items-center gap-2">
+                              {onDownloadEpisode && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onDownloadEpisode(meta, ep);
+                                  }}
+                                  className="text-[10.5px] text-[#A3A3A8] hover:text-white inline-flex items-center gap-1 cursor-pointer py-0.5 px-1.5 rounded-lg hover:bg-white/5 transition"
+                                  title="Baixar este episódio"
+                                >
+                                  <Download className="w-3 h-3 text-[var(--nuvio-accent)]" />
+                                  <span>Baixar</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onToggleWatched(
+                                    ep.id,
+                                    seasonSubLabel
+                                      ? `Ep. ${displayEpisodeNum} (${seasonSubLabel})`
+                                      : `T${ep.season} E${ep.episode}`,
+                                  );
+                                }}
+                                className="text-[10.5px] text-[#A3A3A8] hover:text-white inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Check className={`w-3 h-3 ${watched ? 'text-[#22c55e]' : ''}`} />
+                                {watched ? 'Assistido' : 'Marcar'}
+                              </button>
+                            </div>
+                          </div>
+                        </div>
                       </div>
-                    </div>
-                  </div>
-                );
+                    );
               })}
             </div>
           </section>
@@ -716,4 +768,4 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
       </div>
     </div>
   );
-};
+});

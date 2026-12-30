@@ -8,6 +8,8 @@ import {
   WatchRoomParticipant,
 } from '../types/nuvio';
 import type { SendMessageInput } from '../services/watchParty';
+import { ProfileAvatar } from './ProfileAvatar';
+import { NuvioProfile } from '../types/nuvio';
 import { extractRoomCodeFromInput } from '../data/partyStickers';
 import { PartyChatPanel } from './PartyChatPanel';
 
@@ -17,6 +19,7 @@ interface PlayerPartyDrawerProps {
   meta: MetaPreview;
   signedIn: boolean;
   currentUserUid?: string;
+  activeProfile?: NuvioProfile;
   partyRoom: WatchRoomDoc | null;
   partyParticipants: WatchRoomParticipant[];
   partyMessages: PartyMessage[];
@@ -50,6 +53,7 @@ export const PlayerPartyDrawer: React.FC<PlayerPartyDrawerProps> = memo(({
   meta,
   signedIn: _signedIn,
   currentUserUid,
+  activeProfile,
   partyRoom,
   partyParticipants,
   partyMessages,
@@ -359,12 +363,15 @@ export const PlayerPartyDrawer: React.FC<PlayerPartyDrawerProps> = memo(({
                   return (
                     <div key={member.uid} className="flex items-center gap-3">
                       <div className="relative shrink-0">
-                        <div
-                          className="w-10 h-10 rounded-full flex items-center justify-center text-[14px] font-semibold text-white"
-                          style={{ backgroundColor: member.color }}
-                        >
-                          {member.initials}
-                        </div>
+                        <ProfileAvatar
+                          profile={{
+                            name: member.name,
+                            initials: member.initials,
+                            avatarColorHex: member.color,
+                            avatarUrl: member.avatarUrl || (isMe ? activeProfile?.avatarUrl : undefined),
+                          }}
+                          className="w-10 h-10 rounded-full text-[14px]"
+                        />
                         <span
                           className={`absolute -right-0.5 -bottom-0.5 w-3 h-3 rounded-full ring-2 ring-[#141416] ${
                             member.ready ? 'bg-white' : 'bg-[#6E6E73]'

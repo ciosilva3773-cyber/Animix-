@@ -32,7 +32,7 @@ interface LibraryViewProps {
 
 type SortMode = 'recent' | 'rating' | 'title';
 
-export const LibraryView: React.FC<LibraryViewProps> = ({
+export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
   library,
   continueWatching,
   initialTab = 'plan_to_watch',
@@ -81,7 +81,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   }, [library, tab, sortMode]);
 
   return (
-    <div className="min-h-screen pt-[calc(4.75rem+var(--safe-top))] pb-[calc(7.5rem+var(--safe-bottom))] md:pb-16 px-4 sm:px-6 lg:px-10 max-w-[1440px] mx-auto animate-nuvio-fade">
+    <div className="min-h-screen pt-[calc(4.75rem+var(--safe-top))] pb-[calc(7.5rem+var(--safe-bottom))] md:pb-16 px-4 sm:px-6 lg:px-10 max-w-[1440px] mx-auto">
       {/* Cabeçalho */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5">
         <div>
@@ -170,7 +170,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               : 0;
             const cwEnds = cw ? calcEndsAt(cw.positionSeconds, cw.durationSeconds, 1) : null;
             const epText = cw?.seasonNumber && cw?.episodeNumber
-              ? `T${cw.seasonNumber} E${cw.episodeNumber}`
+              ? cw.absoluteEpisodeNumber && cw.absoluteEpisodeNumber !== cw.episodeNumber
+                ? `Ep. ${cw.absoluteEpisodeNumber} (T${cw.seasonNumber} E${cw.episodeNumber})`
+                : `T${cw.seasonNumber} E${cw.episodeNumber}`
               : null;
             return (
               <div
@@ -251,4 +253,4 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       )}
     </div>
   );
-};
+});

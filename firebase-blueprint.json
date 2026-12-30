@@ -619,6 +619,11 @@
           "minLength": 4,
           "maxLength": 24
         },
+        "avatarUrl": {
+          "type": "string",
+          "description": "Safe external HTTPS avatar image URL.",
+          "maxLength": 500
+        },
         "role": {
           "type": "string",
           "enum": ["host", "guest"],
@@ -705,6 +710,11 @@
           "description": "Author avatar hex color.",
           "minLength": 4,
           "maxLength": 24
+        },
+        "avatarUrl": {
+          "type": "string",
+          "description": "Safe external HTTPS avatar image URL.",
+          "maxLength": 500
         },
         "kind": {
           "type": "string",

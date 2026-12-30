@@ -14,7 +14,7 @@ interface MediaImageProps {
   priority?: boolean;
 }
 
-export const MediaImage: React.FC<MediaImageProps> = ({
+export const MediaImage: React.FC<MediaImageProps> = React.memo(({
   src,
   previewSrc,
   fallbackSrc,
@@ -145,4 +145,4 @@ export const MediaImage: React.FC<MediaImageProps> = ({
       )}
     </>
   );
-};
+});

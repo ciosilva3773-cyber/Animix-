@@ -1,9 +1,11 @@
-import React, { useMemo, useRef, useState } from 'react';
-import { Cloud, ImagePlus, Link2, Lock, LogIn, LogOut, Plus, Trash2, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Cloud, ImagePlus, Link2, Loader2, Lock, LogIn, LogOut, Plus, Search, Trash2, X } from 'lucide-react';
 import type { User } from '../services/firebase';
 import {
+  ANIME_CHARACTER_AVATARS,
+  type AnimeCharacterAvatar,
   cropImageFileToDataUrl,
-  PROFILE_AVATAR_PRESETS,
+  searchAnimeCharacterAvatars,
 } from '../data/profileAvatars';
 import { MetaPreview, NuvioProfile, ThemeId } from '../types/nuvio';
 import { ProfileAvatar } from './ProfileAvatar';
@@ -58,7 +60,64 @@ export const ProfileSwitcherModal: React.FC<ProfileSwitcherModalProps> = ({
   const [avatarUploadError, setAvatarUploadError] = useState('');
   const [formPin, setFormPin] = useState('');
   const [formTag, setFormTag] = useState('');
+  const [charQuery, setCharQuery] = useState('');
+  const [charResults, setCharResults] = useState<AnimeCharacterAvatar[]>(ANIME_CHARACTER_AVATARS);
+  const [charSearching, setCharSearching] = useState(false);
+  const [charSearchError, setCharSearchError] = useState('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Busca personagens no repositório AniList com debounce ao digitar
+  useEffect(() => {
+    if (!editing) return;
+    const clean = charQuery.trim();
+    if (clean.length < 2) {
+      setCharResults(ANIME_CHARACTER_AVATARS);
+      setCharSearching(false);
+      setCharSearchError('');
+      return;
+    }
+
+    const q = clean.toLowerCase();
+    const localMatches = ANIME_CHARACTER_AVATARS.filter(
+      (c) => c.name.toLowerCase().includes(q) || c.anime.toLowerCase().includes(q),
+    );
+    setCharResults(localMatches);
+    setCharSearchError('');
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setCharSearching(true);
+      try {
+        const remote = await searchAnimeCharacterAvatars(clean, controller.signal);
+        if (!controller.signal.aborted) {
+          const seen = new Set<string>();
+          const merged: AnimeCharacterAvatar[] = [];
+          for (const item of [...localMatches, ...remote]) {
+            if (seen.has(item.imageUrl)) continue;
+            seen.add(item.imageUrl);
+            merged.push(item);
+          }
+          setCharResults(merged);
+          if (merged.length === 0) {
+            setCharSearchError(`Nenhum personagem encontrado para "${clean}".`);
+          }
+        }
+      } catch {
+        if (!controller.signal.aborted && localMatches.length === 0) {
+          setCharSearchError('Não foi possível buscar personagens agora.');
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setCharSearching(false);
+        }
+      }
+    }, 320);
+
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [charQuery, editing]);
 
   const animeCoverOptions = useMemo(() => {
     const seen = new Set<string>();
@@ -87,21 +146,24 @@ export const ProfileSwitcherModal: React.FC<ProfileSwitcherModalProps> = ({
   const openEditor = (target: NuvioProfile | 'new') => {
     setEditing(target);
     setAvatarUploadError('');
+    setCharQuery('');
+    setCharResults(ANIME_CHARACTER_AVATARS);
+    setCharSearchError('');
     if (target === 'new') {
-      const nextPreset = PROFILE_AVATAR_PRESETS[profiles.length % PROFILE_AVATAR_PRESETS.length];
+      const nextChar = ANIME_CHARACTER_AVATARS[profiles.length % ANIME_CHARACTER_AVATARS.length];
       setFormName('');
-      setFormColor(AVATAR_COLORS[profiles.length % AVATAR_COLORS.length]);
-      setFormAvatarUrl(nextPreset?.key ?? '');
+      setFormColor(nextChar?.accentHex ?? AVATAR_COLORS[profiles.length % AVATAR_COLORS.length]);
+      setFormAvatarUrl(nextChar?.imageUrl ?? '');
       setShowCustomUrlInput(false);
       setFormPin('');
       setFormTag('Perfil personalizado');
     } else {
+      const cleanExistingUrl =
+        target.avatarUrl && !target.avatarUrl.startsWith('preset:') ? target.avatarUrl : '';
       setFormName(target.name);
       setFormColor(target.avatarColorHex);
-      setFormAvatarUrl(target.avatarUrl ?? '');
-      setShowCustomUrlInput(
-        Boolean(target.avatarUrl && target.avatarUrl.startsWith('http')),
-      );
+      setFormAvatarUrl(cleanExistingUrl);
+      setShowCustomUrlInput(false);
       setFormPin(target.pin ?? '');
       setFormTag(target.tag ?? '');
     }
@@ -481,60 +543,103 @@ export const ProfileSwitcherModal: React.FC<ProfileSwitcherModalProps> = ({
               </div>
             )}
 
-            {/* Galeria de Avatares Animix */}
-            <div>
-              <label className="text-[12px] text-[#A3A3A8] block mb-2">
-                Avatares Animix
-              </label>
-              <div className="grid grid-cols-4 sm:grid-cols-7 gap-2">
-                {PROFILE_AVATAR_PRESETS.map((preset) => {
-                  const selected = formAvatarUrl === preset.key;
-                  return (
+            {/* Repositório de Personagens de Anime */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-[12px] font-medium text-[#A3A3A8]">
+                  Personagens de anime
+                </label>
+                <span className="text-[10.5px] text-[#6E6E73]">
+                  {charSearching ? 'Buscando...' : `${charResults.length} opções`}
+                </span>
+              </div>
+
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-[#6E6E73] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={charQuery}
+                  onChange={(e) => setCharQuery(e.target.value)}
+                  placeholder="Buscar personagem ou anime (Gojo, Luffy, Frieren...)"
+                  className="w-full h-9 pl-8 pr-8 rounded-xl bg-black/50 border border-white/12 text-[12.5px] text-white placeholder-[#6E6E73] outline-none focus:border-[var(--nuvio-accent)]"
+                />
+                {charSearching ? (
+                  <Loader2 className="w-3.5 h-3.5 text-[var(--nuvio-accent)] animate-spin absolute right-2.5 top-1/2 -translate-y-1/2" />
+                ) : charQuery ? (
+                  <button
+                    type="button"
+                    onClick={() => setCharQuery('')}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 w-5 h-5 rounded text-[#8E8E93] hover:text-white flex items-center justify-center cursor-pointer"
+                    aria-label="Limpar busca de personagem"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                ) : null}
+              </div>
+
+              {charSearchError && charResults.length === 0 ? (
+                <div className="py-5 text-center text-[12px] text-[#8E8E93] rounded-xl bg-black/30 border border-white/8">
+                  {charSearchError}
+                </div>
+              ) : (
+                <div className="max-h-[210px] overflow-y-auto pr-1 scrollbar-thin grid grid-cols-4 sm:grid-cols-5 gap-2 p-1">
+                  {charQuery.trim().length < 2 && (
                     <button
-                      key={preset.id}
                       type="button"
                       onClick={() => {
-                        setFormAvatarUrl(preset.key);
-                        setFormColor(preset.accentHex);
+                        setFormAvatarUrl('');
                         setShowCustomUrlInput(false);
                       }}
-                      title={preset.label}
-                      aria-label={preset.label}
-                      className={`group relative aspect-square rounded-xl overflow-hidden transition cursor-pointer ${
-                        selected
-                          ? 'ring-2 ring-white ring-offset-2 ring-offset-[#171717] scale-105'
-                          : 'opacity-80 hover:opacity-100 ring-1 ring-white/10'
+                      title="Usar iniciais e cor"
+                      aria-label="Usar iniciais e cor"
+                      className={`aspect-square rounded-xl flex flex-col items-center justify-center text-[13px] font-bold text-white transition cursor-pointer ${
+                        !formAvatarUrl
+                          ? 'ring-2 ring-white ring-offset-2 ring-offset-[#171717] scale-[1.03]'
+                          : 'opacity-80 hover:opacity-100 ring-1 ring-white/15'
                       }`}
+                      style={{
+                        background: `linear-gradient(135deg, ${formColor} 0%, #171717 140%)`,
+                      }}
                     >
-                      <img
-                        src={preset.src}
-                        alt={preset.label}
-                        className="w-full h-full object-cover"
-                      />
+                      <span>{previewInitials}</span>
+                      <span className="text-[8.5px] font-medium text-white/75 mt-0.5">Iniciais</span>
                     </button>
-                  );
-                })}
+                  )}
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFormAvatarUrl('');
-                    setShowCustomUrlInput(false);
-                  }}
-                  title="Usar iniciais e cor"
-                  aria-label="Usar iniciais e cor"
-                  className={`aspect-square rounded-xl flex items-center justify-center text-[13px] font-bold text-white transition cursor-pointer ${
-                    !formAvatarUrl
-                      ? 'ring-2 ring-white ring-offset-2 ring-offset-[#171717] scale-105'
-                      : 'opacity-75 hover:opacity-100 ring-1 ring-white/15'
-                  }`}
-                  style={{
-                    background: `linear-gradient(135deg, ${formColor} 0%, #171717 140%)`,
-                  }}
-                >
-                  {previewInitials}
-                </button>
-              </div>
+                  {charResults.map((character) => {
+                    const selected = formAvatarUrl === character.imageUrl;
+                    return (
+                      <button
+                        key={character.id}
+                        type="button"
+                        onClick={() => {
+                          setFormAvatarUrl(character.imageUrl);
+                          setFormColor(character.accentHex);
+                          setShowCustomUrlInput(false);
+                        }}
+                        title={`${character.name} · ${character.anime}`}
+                        aria-label={`${character.name} de ${character.anime}`}
+                        className={`group relative aspect-square rounded-xl overflow-hidden bg-[#111114] transition cursor-pointer ${
+                          selected
+                            ? 'ring-2 ring-white ring-offset-2 ring-offset-[#171717] scale-[1.03]'
+                            : 'opacity-85 hover:opacity-100 ring-1 ring-white/10'
+                        }`}
+                      >
+                        <img
+                          src={character.imageUrl}
+                          alt={character.name}
+                          loading="lazy"
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover object-top"
+                        />
+                        <span className="absolute inset-x-0 bottom-0 px-1 py-0.5 text-[8.5px] leading-tight font-medium text-white bg-gradient-to-t from-black/90 via-black/50 to-transparent truncate opacity-95">
+                          {character.name.split(' ')[0]}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             {/* Capas do catálogo de animes (opcional) */}

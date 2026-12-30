@@ -8,6 +8,8 @@ import {
 } from '../services/artworkEnrichment';
 import { resolveHighResCoverUrl } from '../services/xperienceAnime';
 import { MetaPreview } from '../types/nuvio';
+import { resolveAnimeAgeRating } from '../utils/ageRating';
+import { AgeRatingBadge } from './AgeRatingBadge';
 
 interface PosterCoverProps {
   item: MetaPreview;
@@ -15,6 +17,7 @@ interface PosterCoverProps {
   imageClassName?: string;
   priority?: boolean;
   enrichArtwork?: boolean;
+  showAgeRating?: boolean;
 }
 
 /**
@@ -24,12 +27,13 @@ interface PosterCoverProps {
  * 3) Se for pôster limpo com logo PNG oficial, mantém a onda de carregamento até a capa E o logo terminarem juntos.
  * 4) Revela tudo de uma só vez e remove a onda imediatamente após carregar.
  */
-export const PosterCover: React.FC<PosterCoverProps> = ({
+export const PosterCover: React.FC<PosterCoverProps> = React.memo(({
   item,
   className = '',
   imageClassName = '',
   priority = false,
   enrichArtwork = true,
+  showAgeRating = true,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
@@ -258,6 +262,24 @@ export const PosterCover: React.FC<PosterCoverProps> = ({
           )}
         </>
       ) : null}
+
+      {showAgeRating && (
+        <>
+          <div
+            aria-hidden="true"
+            className={`pointer-events-none absolute top-0 left-0 w-12 h-12 z-10 bg-[radial-gradient(circle_at_14px_14px,rgba(0,0,0,0.34)_0%,rgba(0,0,0,0.1)_46%,transparent_74%)] transition-opacity duration-200 ease-out ${
+              bothReady || (resolved && (failedAll || !activeSrc)) ? 'opacity-100' : 'opacity-0'
+            }`}
+          />
+          <div
+            className={`pointer-events-none absolute top-1.5 left-1.5 sm:top-2 sm:left-2 z-20 transition-opacity duration-200 ease-out ${
+              bothReady || (resolved && (failedAll || !activeSrc)) ? 'opacity-100' : 'opacity-0'
+            }`}
+          >
+            <AgeRatingBadge rating={resolveAnimeAgeRating(item)} size="xs" />
+          </div>
+        </>
+      )}
     </div>
   );
-};
+});

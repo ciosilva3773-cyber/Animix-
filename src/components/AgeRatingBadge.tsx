@@ -26,7 +26,7 @@ export const AgeRatingBadge: React.FC<AgeRatingBadgeProps> = ({
 
   const badge = (
     <span
-      className={`inline-flex items-center justify-center font-black leading-none tracking-tight shrink-0 select-none shadow-[0_2px_8px_rgba(0,0,0,0.55)] ${sizeClass} ${
+      className={`inline-flex items-center justify-center font-black leading-none tracking-tight shrink-0 select-none shadow-[0_3px_10px_rgba(0,0,0,0.42),0_1px_3px_rgba(0,0,0,0.28)] ${sizeClass} ${
         showDescription ? '' : className
       }`}
       style={{

@@ -175,6 +175,7 @@ const ScrollableRow: React.FC<{
   const [canRight, setCanRight] = useState(false);
 
   const syncScrollState = useCallback(() => {
+    if (typeof window !== 'undefined' && window.innerWidth < 768) return;
     const el = trackRef.current;
     if (!el) return;
     setCanLeft(el.scrollLeft > 8);
@@ -182,16 +183,18 @@ const ScrollableRow: React.FC<{
   }, []);
 
   useEffect(() => {
-    syncScrollState();
+    if (typeof window !== 'undefined' && window.innerWidth < 768) return;
+    const raf = window.requestAnimationFrame(syncScrollState);
     const el = trackRef.current;
-    if (!el) return;
+    if (!el) return () => window.cancelAnimationFrame(raf);
     el.addEventListener('scroll', syncScrollState, { passive: true });
     window.addEventListener('resize', syncScrollState);
     return () => {
+      window.cancelAnimationFrame(raf);
       el.removeEventListener('scroll', syncScrollState);
       window.removeEventListener('resize', syncScrollState);
     };
-  }, [syncScrollState, children]);
+  }, [syncScrollState]);
 
   const scrollByDir = (dir: -1 | 1) => {
     const el = trackRef.current;
@@ -213,7 +216,7 @@ const ScrollableRow: React.FC<{
       )}
       <div
         ref={trackRef}
-        className={`flex overflow-x-auto nuvio-scrollbar-hide -mx-4 px-4 sm:-mx-6 sm:px-6 lg:-mx-10 lg:px-10 pb-1 ${className}`}
+        className={`flex overflow-x-auto nuvio-scrollbar-hide -mx-4 px-4 sm:-mx-6 sm:px-6 lg:-mx-10 lg:px-10 pb-0.5 ${className}`}
       >
         {children}
       </div>
@@ -231,7 +234,7 @@ const ScrollableRow: React.FC<{
   );
 };
 
-export const HomeView: React.FC<HomeViewProps> = ({
+export const HomeView: React.FC<HomeViewProps> = React.memo(({
   heroItems,
   continueWatching,
   calendar = [],
@@ -399,7 +402,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   if (!hero) {
     return (
-      <div className="min-h-screen pt-[calc(5.25rem+var(--safe-top))] pb-[calc(7.5rem+var(--safe-bottom))] px-4 sm:px-6 lg:px-10 max-w-[1440px] mx-auto animate-nuvio-fade">
+      <div className="min-h-screen pt-[calc(5.25rem+var(--safe-top))] pb-[calc(7.5rem+var(--safe-bottom))] px-4 sm:px-6 lg:px-10 max-w-[1440px] mx-auto">
         {isLoading ? (
           <HomeSkeleton />
         ) : (
@@ -438,7 +441,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         className="nuvio-poster-aspect rounded-xl"
         imageClassName="transition-transform duration-300 group-hover:scale-[1.03]"
       />
-      <div className="mt-2 px-0.5 text-[12.5px] font-semibold text-white leading-snug line-clamp-2">
+      <div className="mt-1 px-0.5 text-[12.5px] font-semibold text-white leading-tight line-clamp-2">
         {item.name}
       </div>
       {item.year && (
@@ -489,17 +492,36 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const renderRankedCard = (item: MetaPreview, idx: number) => {
     const rank = idx + 1;
     const isDoubleDigit = rank >= 10;
+    const cardWidthClass =
+      rank === 1
+        ? 'w-[144px] sm:w-[164px]'
+        : isDoubleDigit
+          ? 'w-[162px] sm:w-[182px]'
+          : 'w-[154px] sm:w-[174px]';
+    const offsetPadClass =
+      rank === 1
+        ? 'pl-[20px] sm:pl-[24px]'
+        : isDoubleDigit
+          ? 'pl-[38px] sm:pl-[42px]'
+          : 'pl-[30px] sm:pl-[34px]';
+    const numBoxClass =
+      rank === 1
+        ? 'w-[28px] sm:w-[32px]'
+        : isDoubleDigit
+          ? 'w-[47px] sm:w-[51px]'
+          : 'w-[41px] sm:w-[45px]';
+
     return (
       <button
         key={item.id}
         type="button"
         onClick={() => onOpenMeta(item)}
-        className="relative shrink-0 flex flex-col cursor-pointer group text-left w-[170px] sm:w-[192px]"
+        className={`relative shrink-0 flex flex-col cursor-pointer group text-left ${cardWidthClass}`}
       >
-        <div className="relative w-full pl-[46px] sm:pl-[52px]">
+        <div className={`relative w-full ${offsetPadClass}`}>
           <span
             aria-hidden="true"
-            className={`rank-num pointer-events-none absolute left-0 bottom-0 z-0 w-[46px] sm:w-[52px] pr-1 text-right whitespace-nowrap ${
+            className={`rank-num pointer-events-none absolute left-0 bottom-[-2px] z-0 ${numBoxClass} pr-0 text-right whitespace-nowrap ${
               isDoubleDigit ? 'rank-num--double' : ''
             }`}
           >
@@ -507,14 +529,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </span>
           <PosterCover
             item={item}
-            className="z-10 shrink-0 !w-[124px] sm:!w-[140px] h-[186px] sm:h-[210px] rounded-xl group-hover:scale-[1.03]"
+            className="z-10 shrink-0 !w-[124px] sm:!w-[140px] h-[186px] sm:h-[210px] rounded-xl shadow-[-6px_0_14px_rgba(0,0,0,0.65)] group-hover:scale-[1.03]"
           />
         </div>
-        <div className="mt-2 pl-[46px] sm:pl-[52px] pr-0.5 text-[12px] font-semibold text-white leading-snug line-clamp-2">
+        <div className={`mt-1 ${offsetPadClass} pr-0.5 text-[12px] font-semibold text-white leading-tight line-clamp-2`}>
           {item.name}
         </div>
         {item.year && (
-          <div className="pl-[46px] sm:pl-[52px] text-[10.5px] text-[#A3A3A8] mt-0.5 truncate tabular-nums">
+          <div className={`${offsetPadClass} text-[10.5px] text-[#A3A3A8] mt-0.5 truncate tabular-nums`}>
             {item.year}
           </div>
         )}
@@ -527,7 +549,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       if (continueWatching.length === 0) return null;
       return (
         <section key={section.id} className="animix-section-row">
-          <div className="flex items-center justify-between gap-3 mb-3.5">
+          <div className="flex items-center justify-between gap-3 mb-1.5">
             <h2 className="text-[17px] sm:text-[19px] font-semibold tracking-tight text-white">
               {section.title}
             </h2>
@@ -539,7 +561,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               Ver tudo
             </button>
           </div>
-          <ScrollableRow className="gap-3.5">
+          <ScrollableRow className="gap-2 sm:gap-2.5">
             {continueWatching.map((item) => {
               const pct = item.durationSeconds > 0
                 ? Math.min(
@@ -553,7 +575,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
               );
               const subLabel =
                 item.seasonNumber && item.episodeNumber
-                  ? `T${item.seasonNumber} E${item.episodeNumber}${item.episodeTitle ? ` · ${item.episodeTitle}` : ''}`
+                  ? item.absoluteEpisodeNumber && item.absoluteEpisodeNumber !== item.episodeNumber
+                    ? `Ep. ${item.absoluteEpisodeNumber} (T${item.seasonNumber} E${item.episodeNumber})${item.episodeTitle ? ` · ${item.episodeTitle}` : ''}`
+                    : `T${item.seasonNumber} E${item.episodeNumber}${item.episodeTitle ? ` · ${item.episodeTitle}` : ''}`
                   : 'Filme';
               return (
                 <div
@@ -617,7 +641,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       if (upcomingEntries.length === 0) return null;
       return (
         <section key={section.id} className="animix-section-row">
-          <div className="flex items-center justify-between gap-3 mb-3.5">
+          <div className="flex items-center justify-between gap-3 mb-1.5">
             <h2 className="text-[17px] sm:text-[19px] font-semibold tracking-tight text-white flex items-center gap-2">
               <CalendarClock className="w-4.5 h-4.5" style={{ color: 'var(--nuvio-accent)' }} />
               <span>{section.title}</span>
@@ -632,7 +656,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </button>
             )}
           </div>
-          <ScrollableRow className="gap-3.5">
+          <ScrollableRow className="gap-2 sm:gap-2.5">
             {upcomingEntries.map((entry) => {
               const targetMeta = allKnownMeta.find((m) => m.id === entry.metaId);
               return (
@@ -654,6 +678,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
                       fallbackLabel={entry.seriesName}
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-black/92 via-black/30 to-black/15" />
+                    <div className="pointer-events-none absolute top-2.5 right-2.5 z-10">
+                      <AgeRatingBadge
+                        rating={resolveAnimeAgeRating(
+                          targetMeta ?? { name: entry.seriesName, type: 'series' },
+                        )}
+                        size="xs"
+                      />
+                    </div>
                     <div className="absolute top-2.5 left-2.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-black/70 backdrop-blur border border-white/15 text-[10.5px] font-semibold text-white">
                       <span
                         className="w-1.5 h-1.5 rounded-full"
@@ -682,7 +714,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
     if (section.kind === 'collections') {
       return (
         <section key={section.id} className="animix-section-row">
-          <div className="flex items-center justify-between gap-3 mb-3.5">
+          <div className="flex items-center justify-between gap-3 mb-1.5">
             <h2 className="text-[17px] sm:text-[19px] font-semibold tracking-tight text-white">
               {section.title}
             </h2>
@@ -694,7 +726,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               Explorar
             </button>
           </div>
-          <ScrollableRow className="gap-3.5">
+          <ScrollableRow className="gap-2 sm:gap-2.5">
             {xperienceFolders.map((folder) => {
               const Icon = getFolderIcon(folder.slug);
               const accent = folder.accent || '#E52338';
@@ -772,7 +804,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
     return (
       <section key={section.id} className="animix-section-row">
-        <div className="flex items-center justify-between gap-3 mb-3.5">
+        <div className="flex items-center justify-between gap-3 mb-1.5">
           <h2 className="text-[17px] sm:text-[19px] font-semibold tracking-tight text-white truncate">
             {section.title}
           </h2>
@@ -801,7 +833,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </button>
           ) : null}
         </div>
-        <ScrollableRow className={section.tileShape === 'ranked' ? 'gap-5 pt-2' : 'gap-3.5'}>
+        <ScrollableRow className={section.tileShape === 'ranked' ? 'gap-2.5 sm:gap-3 pt-0.5' : 'gap-2 sm:gap-2.5'}>
           {section.items.map((item, idx) =>
             section.tileShape === 'ranked'
               ? renderRankedCard(item, idx)
@@ -815,7 +847,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   };
 
   return (
-    <div className="min-h-screen w-full max-w-full overflow-x-clip pb-[calc(7.5rem+var(--safe-bottom))] md:pb-16 animate-nuvio-fade">
+    <div className="min-h-screen w-full max-w-full overflow-x-clip pb-[calc(7.5rem+var(--safe-bottom))] md:pb-16">
       {/* Hero Carrossel (Rolagem por gesto e automática) */}
       <section
         className="relative overflow-hidden min-h-[470px] sm:min-h-[560px] lg:min-h-[620px] flex flex-col justify-end select-none"
@@ -871,7 +903,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         />
 
         {/* Conteúdo principal do Hero */}
-        <div className="relative z-10 max-w-[1440px] w-full mx-auto px-4 sm:px-14 lg:px-20 pb-6 pt-[calc(5.25rem+var(--safe-top))] sm:pt-[calc(8.5rem+var(--safe-top))]">
+        <div className="relative z-10 max-w-[1440px] w-full mx-auto px-4 sm:px-14 lg:px-20 pb-2.5 sm:pb-3.5 pt-[calc(5.25rem+var(--safe-top))] sm:pt-[calc(8.5rem+var(--safe-top))]">
           <div className="max-w-xl">
             <div className="flex flex-wrap items-center gap-2 mb-2.5">
               <span
@@ -962,7 +994,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </div>
 
             {slideCount > 1 && (
-              <div className="flex items-center gap-3 mt-6">
+              <div className="flex items-center gap-3 mt-3 sm:mt-3.5">
                 <div className="flex items-center gap-2">
                   {heroSlides.map((item, idx) => {
                     const active = idx === heroIndex;
@@ -991,9 +1023,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
       </section>
 
-      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10 mt-2">
+      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10 mt-0">
         {/* Barra rápida de categorias */}
-        <div className="mb-7">
+        <div className="mb-2.5 sm:mb-3">
           <div className="flex items-center gap-2 overflow-x-auto nuvio-scrollbar-hide py-1">
             {HOME_CATEGORY_CHIPS.map((cat) => {
               const active = activeCategory === cat;
@@ -1080,7 +1112,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 </p>
               </div>
             ) : (
-              <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3.5">
+              <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-2 sm:gap-2.5">
                 {categoryMatches.map((item) => (
                   <button
                     key={item.id}
@@ -1093,7 +1125,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                       className="nuvio-poster-aspect rounded-xl"
                       imageClassName="transition-transform duration-300 group-hover:scale-[1.03]"
                     />
-                    <div className="mt-2 px-0.5 text-[12px] font-semibold text-white leading-snug line-clamp-2">
+                    <div className="mt-1 px-0.5 text-[12px] font-semibold text-white leading-tight line-clamp-2">
                       {item.name}
                     </div>
                     {item.year && (
@@ -1107,11 +1139,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
             )}
           </section>
         ) : (
-          <div className="space-y-10">
+          <div className="space-y-3 sm:space-y-4">
             {enabledSections.map((section) => renderSection(section))}
           </div>
         )}
       </div>
     </div>
   );
-};
+});

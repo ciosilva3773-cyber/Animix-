@@ -115,7 +115,7 @@
   border: 1px solid rgba(255, 255, 255, 0.1);
 }
 
-@media (max-width: 768px) {
+@media (max-width: 768px), (pointer: coarse) {
   .nuvio-glass {
     background: #141417;
     backdrop-filter: none !important;
@@ -123,6 +123,18 @@
   }
   .glass-chip {
     background: #1c1c20;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+  /* Evita dezenas de passes GPU offscreen de Gaussian blur ao rolar/navegar no Android WebView */
+  .animix-section-row .backdrop-blur,
+  .animix-section-row .backdrop-blur-sm,
+  .animix-section-row .backdrop-blur-md,
+  .animix-section-row .backdrop-blur-lg,
+  .animix-section-row .backdrop-blur-xl,
+  .nv-card .backdrop-blur,
+  .nv-card .backdrop-blur-sm,
+  .nv-card .backdrop-blur-md {
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
   }
@@ -314,21 +326,21 @@
 
 .rank-num {
   font-family: var(--nuvio-font-display);
-  font-size: 74px;
-  line-height: 0.78;
+  font-size: 78px;
+  line-height: 0.72;
   font-weight: 800;
   color: var(--nuvio-bg);
-  -webkit-text-stroke: 1.75px rgba(255, 255, 255, 0.3);
-  letter-spacing: -0.06em;
+  -webkit-text-stroke: 2px rgba(255, 255, 255, 0.36);
+  letter-spacing: -0.075em;
   font-variant-numeric: proportional-nums;
   user-select: none;
 }
 
 .rank-num--double {
-  font-size: 42px;
-  line-height: 0.88;
-  letter-spacing: -0.06em;
-  -webkit-text-stroke: 1.5px rgba(255, 255, 255, 0.32);
+  font-size: 46px;
+  line-height: 0.82;
+  letter-spacing: -0.085em;
+  -webkit-text-stroke: 1.75px rgba(255, 255, 255, 0.36);
 }
 
 .nuvio-grain::after {
@@ -500,21 +512,139 @@
   }
 }
 
+@keyframes animixTabCrossfade {
+  0% {
+    opacity: 0.45;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
 .animate-nuvio-fade {
-  animation: nuvioFadeIn 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: nuvioFadeIn 190ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .animate-nuvio-sheet {
-  animation: nuvioSheetUp 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: nuvioSheetUp 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .animate-nuvio-tab {
-  animation: nuvioTabIn 190ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: nuvioTabIn 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .animate-animix-page {
-  animation: animixPageEnter 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: animixPageEnter 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
   will-change: transform, opacity;
+}
+
+.animix-tab-panel {
+  animation: animixTabCrossfade 130ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.animix-route-stage {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  transform: translate3d(0, 0, 0);
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.animix-route-stage[data-pushed='true'] {
+  will-change: transform;
+  transform: translate3d(-14%, 0, 0);
+}
+
+.animix-route-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 44;
+  background-color: rgba(0, 0, 0, 0.52);
+  pointer-events: none;
+  opacity: 0;
+  will-change: opacity;
+  transition: opacity 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.animix-route-scrim[data-open='true'] {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.animix-route-push {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  overflow-y: auto;
+  overflow-x: clip;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+  background-color: var(--nuvio-bg);
+  border-left: 1px solid rgba(255, 255, 255, 0.06);
+  will-change: transform;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  transform: translate3d(100%, 0, 0);
+  transition: transform 250ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.animix-route-push[data-open='true'] {
+  transform: translate3d(0, 0, 0);
+}
+
+.animix-route-push[data-closing='true'] {
+  transform: translate3d(100%, 0, 0);
+  transition: transform 230ms cubic-bezier(0.32, 0, 0.67, 0);
+}
+
+.animix-detail-swap {
+  animation: animixTabCrossfade 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Pílula deslizante/arrastável estilo vidro líquido na barra de navegação */
+.animix-nav-pill {
+  position: absolute;
+  top: 5px;
+  bottom: 5px;
+  left: 0;
+  border-radius: 9999px;
+  pointer-events: none;
+  background: linear-gradient(
+    180deg,
+    rgba(229, 35, 56, 0.28) 0%,
+    rgba(229, 35, 56, 0.16) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 2px 10px rgba(0, 0, 0, 0.26);
+  transform-origin: center center;
+  will-change: transform;
+  transition:
+    transform 340ms cubic-bezier(0.22, 1.18, 0.36, 1),
+    width 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms ease,
+    background 180ms ease,
+    border-color 180ms ease,
+    box-shadow 180ms ease;
+}
+
+.animix-nav-pill[data-dragging='true'] {
+  transition:
+    background 140ms ease,
+    border-color 140ms ease,
+    box-shadow 140ms ease,
+    opacity 140ms ease;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.22) 0%,
+    rgba(229, 35, 56, 0.24) 48%,
+    rgba(255, 255, 255, 0.1) 100%
+  );
+  border-color: rgba(255, 255, 255, 0.34);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.44),
+    inset 0 -1px 0 rgba(229, 35, 56, 0.28),
+    0 6px 20px rgba(0, 0, 0, 0.44);
 }
 
 .animix-shimmer {
@@ -538,6 +668,14 @@
   );
   animation: animixShimmerSweep 1.85s cubic-bezier(0.45, 0, 0.55, 1) infinite;
   will-change: transform;
+}
+
+@media (max-width: 768px), (pointer: coarse) {
+  .animix-shimmer::after {
+    animation: none !important;
+    will-change: auto !important;
+    display: none !important;
+  }
 }
 
 .animix-breathe {
@@ -718,8 +856,17 @@
   .animate-party-msg,
   .animate-float-reaction,
   .animate-live-toast-in,
-  .animate-live-toast-out {
+  .animate-live-toast-out,
+  .animix-tab-panel,
+  .animix-detail-swap {
     animation: none;
+  }
+
+  .animix-route-stage,
+  .animix-route-scrim,
+  .animix-route-push,
+  .animix-nav-pill {
+    transition: none;
   }
 
   .animix-shimmer::after {
