@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
+  ChevronDown,
   ChevronLeft,
+  ChevronUp,
   Layers,
   Play,
   Plus,
@@ -90,8 +92,10 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
   const [ptDescription, setPtDescription] = useState<string>(
     () => (meta.description ? getCachedPt(meta.description) || meta.description : ''),
   );
+  const [descExpanded, setDescExpanded] = useState<boolean>(false);
 
   useEffect(() => {
+    setDescExpanded(false);
     const raw = meta.description || '';
     if (!raw) {
       setPtDescription('');
@@ -113,6 +117,37 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
       cancelled = true;
     };
   }, [meta.id, meta.description]);
+
+  const fullDescription = useMemo(
+    () => (ptDescription || meta.description || '').trim(),
+    [ptDescription, meta.description],
+  );
+
+  const synopsisParagraphs = useMemo(() => {
+    if (!fullDescription) return [];
+    const normalized = fullDescription.replace(/\r\n/g, '\n');
+    const explicit = normalized
+      .split(/\n{2,}|\n(?=[A-ZÁÉÍÓÚÂÊÔÃÕÇ])/)
+      .map((p) => p.trim())
+      .filter(Boolean);
+    if (explicit.length > 1) return explicit;
+
+    const sentences = normalized
+      .replace(/\s+/g, ' ')
+      .match(/[^.!?]+(?:[.!?]+["”’)]*|$)/g)
+      ?.map((s) => s.trim())
+      .filter(Boolean) ?? [normalized];
+
+    if (sentences.length <= 2) return [normalized];
+
+    const grouped: string[] = [];
+    for (let i = 0; i < sentences.length; i += 2) {
+      grouped.push(sentences.slice(i, i + 2).join(' '));
+    }
+    return grouped;
+  }, [fullDescription]);
+
+  const isLongDescription = fullDescription.length > 210 || synopsisParagraphs.length > 1;
 
   const seasonEpisodes = useMemo(() => {
     if (!meta.videos) return [];
@@ -366,10 +401,37 @@ export const DetailsView: React.FC<DetailsViewProps> = ({
           </button>
         </div>
 
-        {/* Sinopse */}
-        <p className="text-[14px] sm:text-[15px] leading-relaxed text-[#D1D1D6] mt-6 max-w-3xl">
-          {ptDescription || meta.description}
-        </p>
+        {/* Sinopse dividida em parágrafos com Ver mais */}
+        {fullDescription && (
+          <div className="mt-6 max-w-3xl">
+            {descExpanded || !isLongDescription ? (
+              <div className="space-y-3 text-[14px] sm:text-[15px] leading-relaxed text-[#D1D1D6]">
+                {synopsisParagraphs.map((paragraph, idx) => (
+                  <p key={idx}>{paragraph}</p>
+                ))}
+              </div>
+            ) : (
+              <p className="text-[14px] sm:text-[15px] leading-relaxed text-[#D1D1D6] line-clamp-3">
+                {fullDescription}
+              </p>
+            )}
+            {isLongDescription && (
+              <button
+                type="button"
+                onClick={() => setDescExpanded((prev) => !prev)}
+                className="mt-2 inline-flex items-center gap-1 text-[13px] font-semibold text-white/90 hover:text-white transition cursor-pointer"
+                style={{ color: descExpanded ? undefined : 'var(--nuvio-accent)' }}
+              >
+                <span>{descExpanded ? 'Ver menos' : 'Ver mais'}</span>
+                {descExpanded ? (
+                  <ChevronUp className="w-4 h-4" />
+                ) : (
+                  <ChevronDown className="w-4 h-4" />
+                )}
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Classificação indicativa, Direção & Gêneros */}
         <div className="flex flex-wrap items-center gap-2 mt-4">

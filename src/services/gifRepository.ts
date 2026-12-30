@@ -166,14 +166,17 @@ export function matchReactionsForQuery(query: string): string[] {
 async function fetchSingleReactionGif(reaction: string): Promise<GifRepoItem | null> {
   try {
     const res = await fetch(
-      `https://api.otakugifs.xyz/gif?reaction=${encodeURIComponent(reaction)}&format=gif`,
+      `https://api.otakugifs.xyz/gif?reaction=${encodeURIComponent(reaction)}&format=webp`,
+      { signal: AbortSignal.timeout(7000) },
     );
     if (!res.ok) return null;
     const data = (await res.json()) as { url?: string };
     if (!data?.url || typeof data.url !== 'string' || !/^https?:\/\//i.test(data.url)) {
       return null;
     }
-    const idTail = data.url.split('/').pop()?.replace(/\.gif$/i, '') || Math.random().toString(36).slice(2, 8);
+    const idTail =
+      data.url.split('/').pop()?.replace(/\.(gif|webp)$/i, '') ||
+      Math.random().toString(36).slice(2, 8);
     return {
       id: `${reaction}_${idTail}`,
       url: data.url,
@@ -190,7 +193,7 @@ export async function fetchGifBatch(
   reactions: string[],
   options?: { count?: number; forceRefresh?: boolean },
 ): Promise<GifRepoItem[]> {
-  const count = Math.max(4, Math.min(12, options?.count ?? 8));
+  const count = Math.max(4, Math.min(10, options?.count ?? 6));
   if (!options?.forceRefresh && categoryCache.has(cacheKey)) {
     return categoryCache.get(cacheKey)!;
   }
@@ -201,13 +204,20 @@ export async function fetchGifBatch(
     picks.push(reactions[i % reactions.length]);
   }
 
-  const results = await Promise.allSettled(picks.map((r) => fetchSingleReactionGif(r)));
+  // Busca em lotes pequenos (2 por vez) para evitar rate-limit e acelerar resposta inicial
   const dedup = new Map<string, GifRepoItem>();
-  results.forEach((r) => {
-    if (r.status === 'fulfilled' && r.value && !dedup.has(r.value.url)) {
-      dedup.set(r.value.url, r.value);
+  for (let i = 0; i < picks.length; i += 2) {
+    const chunk = picks.slice(i, i + 2);
+    const results = await Promise.allSettled(chunk.map((r) => fetchSingleReactionGif(r)));
+    results.forEach((r) => {
+      if (r.status === 'fulfilled' && r.value && !dedup.has(r.value.url)) {
+        dedup.set(r.value.url, r.value);
+      }
+    });
+    if (i + 2 < picks.length) {
+      await new Promise((ok) => setTimeout(ok, 90));
     }
-  });
+  }
 
   const list = Array.from(dedup.values());
   if (list.length > 0) {

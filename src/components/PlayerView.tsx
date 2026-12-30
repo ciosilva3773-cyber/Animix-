@@ -312,6 +312,14 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     time: 0,
     zone: 'center',
   });
+  const pointerDownRef = useRef<{
+    x: number;
+    y: number;
+    at: number;
+    pointerId: number;
+  } | null>(null);
+  const lastPointerTapAtRef = useRef(0);
+  const showControlsRef = useRef(true);
   const failedUrlsRef = useRef<Set<string>>(new Set());
   const hlsTriedFallbackRef = useRef<Set<string>>(new Set());
 
@@ -428,6 +436,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   qualityModeRef.current = qualityMode;
   measuredMbpsRef.current = measuredMbps;
   hlsBandwidthBpsRef.current = hlsBandwidthBps;
+  showControlsRef.current = showControls;
 
   currentTimeRef.current = currentTime;
   durationRef.current = duration;
@@ -1068,7 +1077,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
           if (!tryNextAvailableStream(url)) {
             setBuffering(false);
             setStreamError(
-              'Esta transmissão HLS não pôde ser carregada. Escolha outra qualidade ou fonte em Qualidade e fontes.',
+              'Esta transmissão HLS não pôde ser carregada. Escolha outra qualidade ou fonte em Reprodução.',
             );
           }
         });
@@ -1261,29 +1270,31 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     };
   }, [commitProgress]);
 
-  // Auto-oculta HUD após 3.5s
+  // Auto-oculta HUD após 3.5s (funciona normalmente mesmo com a gaveta Watch Party aberta)
+  const hasModalSheet = Boolean(sheet && sheet !== 'party');
+
   const resetControlsTimer = useCallback(() => {
     setShowControls(true);
     if (controlsTimeoutRef.current) window.clearTimeout(controlsTimeoutRef.current);
-    if (playing && !sheet && !screenLocked) {
+    if (playing && !hasModalSheet && !screenLocked && !showSpeedPopover) {
       controlsTimeoutRef.current = window.setTimeout(() => {
         setShowControls(false);
         setShowSpeedPopover(false);
       }, 3500);
     }
-  }, [playing, sheet, screenLocked]);
+  }, [playing, hasModalSheet, screenLocked, showSpeedPopover]);
 
   useEffect(() => {
     if (showControls) {
       if (controlsTimeoutRef.current) window.clearTimeout(controlsTimeoutRef.current);
-      if (playing && !sheet && !screenLocked) {
+      if (playing && !hasModalSheet && !screenLocked && !showSpeedPopover) {
         controlsTimeoutRef.current = window.setTimeout(() => {
           setShowControls(false);
           setShowSpeedPopover(false);
         }, 3500);
       }
     }
-  }, [showControls, playing, sheet, screenLocked]);
+  }, [showControls, playing, hasModalSheet, screenLocked, showSpeedPopover]);
 
   const displayedTime = seekingTime ?? currentTime;
   const endsInfo = useMemo(() => {
@@ -1493,23 +1504,25 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [handleTogglePlay, handleSkipBackward, handleSkipForward, handleToggleMute, handleClose, sheet]);
 
-  // Toque único alterna HUD; toque duplo na esquerda/direita salta ±10s; centro pausa/reproduz
-  const handleStageTap = (e: React.MouseEvent<HTMLDivElement>) => {
-    e.stopPropagation();
+  // Toque único instantâneo para mostrar HUD (e ágil para ocultar); toque duplo salta ±10s ou pausa
+  const processStageTap = (clientX: number, rect: DOMRect) => {
     if (screenLocked) return;
-    if (sheet) {
+    if (showSpeedPopover) {
+      setShowSpeedPopover(false);
+      return;
+    }
+    if (sheet && sheet !== 'party') {
       setSheet(null);
       return;
     }
 
-    const rect = e.currentTarget.getBoundingClientRect();
-    const relX = (e.clientX - rect.left) / Math.max(1, rect.width);
+    const relX = (clientX - rect.left) / Math.max(1, rect.width);
     const zone: 'left' | 'center' | 'right' =
       relX < 0.34 ? 'left' : relX > 0.66 ? 'right' : 'center';
 
     const now = Date.now();
     const isDoubleTap =
-      now - lastTapRef.current.time < 260 && lastTapRef.current.zone === zone;
+      now - lastTapRef.current.time < 270 && lastTapRef.current.zone === zone;
 
     if (tapTimeoutRef.current) {
       window.clearTimeout(tapTimeoutRef.current);
@@ -1525,10 +1538,48 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     }
 
     lastTapRef.current = { time: now, zone };
+
+    if (!showControlsRef.current) {
+      // Ao mostrar o HUD oculto, responde imediatamente sem espera artificial
+      setShowControls(true);
+      return;
+    }
+
     tapTimeoutRef.current = window.setTimeout(() => {
       tapTimeoutRef.current = null;
-      setShowControls((prev) => !prev);
-    }, 220);
+      setShowControls(false);
+      setShowSpeedPopover(false);
+    }, 185);
+  };
+
+  const handleStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!e.isPrimary) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    pointerDownRef.current = {
+      x: e.clientX,
+      y: e.clientY,
+      at: Date.now(),
+      pointerId: e.pointerId,
+    };
+  };
+
+  const handleStagePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const down = pointerDownRef.current;
+    pointerDownRef.current = null;
+    if (!down || down.pointerId !== e.pointerId) return;
+    const dx = Math.abs(e.clientX - down.x);
+    const dy = Math.abs(e.clientY - down.y);
+    const dt = Date.now() - down.at;
+    if (dx > 18 || dy > 18 || dt > 550) return;
+    lastPointerTapAtRef.current = Date.now();
+    processStageTap(e.clientX, e.currentTarget.getBoundingClientRect());
+  };
+
+  const handleStageClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    // Evita disparo duplicado quando o toque já foi processado via PointerUp
+    if (Date.now() - lastPointerTapAtRef.current < 450) return;
+    processStageTap(e.clientX, e.currentTarget.getBoundingClientRect());
   };
 
   const handleSwitchStream = (nextStream: StreamItem, nextQualityMode?: string) => {
@@ -1685,12 +1736,16 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
       : subAppearance.bottomOffset;
 
   const isPartyDrawerOpen = sheet === 'party';
+  const hudVisible = showControls && !screenLocked;
+  const hudCenterVisible = hudVisible && !(buffering && !streamError && !autoplayBlocked);
 
   return (
     <div
       ref={containerRef}
-      onMouseMove={() => {
-        if (showControls) resetControlsTimer();
+      onPointerMove={(e) => {
+        if (e.pointerType === 'mouse' && showControls && !showSpeedPopover) {
+          resetControlsTimer();
+        }
       }}
       className="fixed inset-0 w-full h-full z-[65] bg-black flex flex-col sm:flex-row overflow-hidden select-none touch-manipulation"
     >
@@ -1907,8 +1962,13 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
 
       {/* Camada interativa para toque único (HUD) e duplo toque (-10s / play / +10s) */}
       <div
-        className="absolute inset-0 z-[5] cursor-pointer"
-        onClick={handleStageTap}
+        className="absolute inset-0 z-[5] cursor-pointer touch-manipulation"
+        onPointerDown={handleStagePointerDown}
+        onPointerUp={handleStagePointerUp}
+        onPointerCancel={() => {
+          pointerDownRef.current = null;
+        }}
+        onClick={handleStageClick}
         aria-hidden="true"
       />
 
@@ -2008,7 +2068,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                 className="flex-1 min-w-[160px] h-11 px-4 rounded-xl text-[13px] font-semibold text-white cursor-pointer whitespace-nowrap"
                 style={{ backgroundColor: 'var(--nuvio-accent)' }}
               >
-                Qualidade e fontes ({allStreams.length})
+                Reprodução ({allStreams.length})
               </button>
               <button
                 type="button"
@@ -2058,64 +2118,63 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
         </div>
       )}
 
-      {/* Topo do Player Animix original: Voltar e título à esquerda + Ações à direita */}
+      {/* Topo do Player personalizado: Voltar à esquerda · Título/Classificação/Fonte ao centro · Ajustar/Travar/Sala à direita */}
       <div
-        onClick={(e) => e.stopPropagation()}
-        className={`relative z-20 flex items-center justify-between gap-4 pl-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] sm:px-8 pt-[max(0.75rem,var(--safe-top))] sm:pt-6 transition-all duration-200 ${
-          showControls && !screenLocked
+        className={`relative z-20 pointer-events-none flex items-center justify-between gap-2 sm:gap-4 pl-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] sm:px-8 pt-[max(0.75rem,var(--safe-top))] sm:pt-5 transition-all duration-200 ${
+          hudVisible
             ? 'opacity-100 translate-y-0'
-            : 'opacity-0 -translate-y-4 pointer-events-none'
+            : 'opacity-0 -translate-y-4'
         }`}
       >
-        <div className="flex items-center gap-3 min-w-0">
+        <div className="flex items-center shrink-0">
           <button
             type="button"
-            onClick={handleClose}
-            className="w-10 h-10 rounded-full bg-black/40 hover:bg-black/60 border border-white/15 text-white flex items-center justify-center transition cursor-pointer shrink-0 shadow-lg active:scale-95"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              handleClose();
+            }}
+            className={`w-10 h-10 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 text-white flex items-center justify-center transition cursor-pointer shrink-0 backdrop-blur-md shadow-lg active:scale-95 ${
+              hudVisible ? 'pointer-events-auto' : 'pointer-events-none'
+            }`}
             aria-label="Voltar"
             title="Voltar"
           >
-            <ChevronLeft className="w-6 h-6" />
+            <ChevronLeft className="w-5 h-5" />
           </button>
-          <div className="min-w-0">
-            <h1 className="text-[15px] sm:text-[17px] font-bold text-white drop-shadow-[0_2px_4px_rgba(0,0,0,0.85)] truncate">
-              {meta.name}
-            </h1>
-            {episode && (
-              <p className="text-[12px] sm:text-[13px] text-white/80 font-medium drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)] truncate">
-                T{episode.season || 1} E{episode.episode || 1}{episode.title && episode.title !== `Episódio ${episode.episode}` ? `: ${episode.title}` : ''}
-              </p>
-            )}
+        </div>
+
+        <div className="flex-1 min-w-0 text-center px-1 sm:px-3">
+          <h1 className="text-[15px] sm:text-[18px] font-bold text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.85)] truncate">
+            {meta.name}
+          </h1>
+          <div className="flex items-center justify-center gap-1.5 mt-0.5 text-[10.5px] sm:text-[12px] text-white/80 font-medium drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)] min-w-0">
+            <AgeRatingBadge rating={resolveAnimeAgeRating(meta)} size="xs" />
+            <span className="truncate">
+              {episode ? `T${episode.season || 1} E${episode.episode || 1}` : 'Filme'}
+              {episode?.title && episode.title !== `Episódio ${episode.episode}` ? ` · ${episode.title}` : ''}
+              {` · ${activeQualityDisplay}`}
+              {currentStream.addonName ? ` (${currentStream.addonName})` : ''}
+            </span>
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          className={`flex items-center gap-1.5 sm:gap-2 shrink-0 ${
+            hudVisible ? 'pointer-events-auto' : 'pointer-events-none'
+          }`}
+        >
           <button
             type="button"
             onClick={handleCycleFitMode}
-            className="min-h-[36px] px-3 rounded-full bg-black/40 hover:bg-black/60 border border-white/15 text-white/90 hover:text-white text-[12px] font-medium flex items-center gap-1.5 transition cursor-pointer backdrop-blur-md shadow-lg active:scale-95"
+            className="h-9 px-2.5 sm:px-3.5 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 text-white text-[12px] font-medium flex items-center gap-1.5 transition cursor-pointer backdrop-blur-md shadow-lg active:scale-95 whitespace-nowrap"
             title={`Proporção: ${fitLabel}`}
             aria-label="Ajustar proporção da tela"
           >
-            <ArrowLeftRight className="w-4 h-4" />
-            <span className="hidden sm:inline">{fitLabel}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSheet(isPartyDrawerOpen ? null : 'party')}
-            className={`min-h-[36px] px-3 rounded-full border text-[12px] font-medium flex items-center gap-1.5 transition cursor-pointer backdrop-blur-md shadow-lg active:scale-95 ${
-              isPartyDrawerOpen || partyRoom?.active
-                ? 'bg-[#22c55e]/20 border-[#22c55e] text-[#22c55e]'
-                : 'bg-black/40 hover:bg-black/60 border-white/15 text-white/90 hover:text-white'
-            }`}
-            aria-label="Sessão em grupo"
-            title={partyRoom?.active ? `Assistir em grupo · Sala ativa (${partyParticipants.length})` : 'Assistir em grupo (Watch Party)'}
-          >
-            <Users className="w-4 h-4" />
-            <span className="hidden sm:inline">
-              {partyRoom?.active ? `Sala (${partyParticipants.length})` : 'Juntos'}
-            </span>
+            <Maximize2 className="w-3.5 h-3.5 shrink-0" />
+            <span className={isPartyDrawerOpen ? 'hidden lg:inline' : 'hidden sm:inline'}>{fitLabel}</span>
           </button>
 
           <button
@@ -2124,64 +2183,93 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
               setScreenLocked(true);
               setShowControls(false);
             }}
-            className="w-9 h-9 rounded-full bg-black/40 hover:bg-black/60 border border-white/15 text-white/90 hover:text-white flex items-center justify-center transition cursor-pointer backdrop-blur-md shadow-lg active:scale-95"
+            className="h-9 px-2.5 sm:px-3.5 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 text-white text-[12px] font-medium flex items-center gap-1.5 transition cursor-pointer backdrop-blur-md shadow-lg active:scale-95 whitespace-nowrap"
             title="Travar tela"
             aria-label="Travar tela"
           >
-            <Lock className="w-4 h-4" />
+            <Lock className="w-3.5 h-3.5 shrink-0" />
+            <span className={isPartyDrawerOpen ? 'hidden lg:inline' : 'hidden sm:inline'}>Travar</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSheet(isPartyDrawerOpen ? null : 'party')}
+            className={`h-9 px-2.5 sm:px-3.5 rounded-full border text-[12px] font-medium flex items-center gap-1.5 transition cursor-pointer backdrop-blur-md shadow-lg active:scale-95 whitespace-nowrap ${
+              isPartyDrawerOpen || partyRoom?.active
+                ? 'bg-[#22c55e]/20 border-[#22c55e] text-[#22c55e]'
+                : 'bg-white/[0.08] hover:bg-white/[0.16] border-white/15 text-white'
+            }`}
+            aria-label="Sala"
+            title={partyRoom?.active ? `Assistir em grupo · Sala ativa (${partyParticipants.length})` : 'Assistir em grupo (Sala)'}
+          >
+            <Users className="w-3.5 h-3.5 shrink-0" />
+            <span className={isPartyDrawerOpen ? 'hidden lg:inline' : 'hidden sm:inline'}>
+              {partyRoom?.active ? `Sala (${partyParticipants.length})` : 'Sala'}
+            </span>
           </button>
         </div>
       </div>
 
-      {/* Controles centrais estilo Nuvio: glifos brancos puros com sombra projetada (⟲10 ▶/⏸ ⟳10) */}
+      {/* Controles centrais: (-10) translúcido · (Play/Pause) branco sólido · (+10) translúcido */}
       <div
-        onClick={(e) => e.stopPropagation()}
-        className={`relative z-20 flex flex-col items-center gap-3 sm:gap-4 my-auto transition-all duration-200 ${
-          showControls && !screenLocked && !(buffering && !streamError && !autoplayBlocked)
+        className={`relative z-20 pointer-events-none flex flex-col items-center gap-3 sm:gap-4 my-auto transition-all duration-200 ${
+          hudCenterVisible
             ? 'opacity-100 scale-100'
-            : 'opacity-0 scale-95 pointer-events-none'
+            : 'opacity-0 scale-95'
         }`}
       >
-        <div className="flex items-center justify-center gap-10 sm:gap-16">
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          className={`flex items-center justify-center gap-7 sm:gap-12 ${
+            hudCenterVisible ? 'pointer-events-auto' : 'pointer-events-none'
+          }`}
+        >
           <button
             type="button"
             onClick={() => handleSkipBackward(10)}
-            className="w-12 h-12 text-white/95 hover:text-white flex items-center justify-center hover:scale-110 active:scale-95 transition cursor-pointer shrink-0 drop-shadow-[0_2px_8px_rgba(0,0,0,0.85)]"
+            className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-white/[0.09] hover:bg-white/[0.18] border border-white/15 text-white text-[13px] sm:text-[14px] font-semibold font-mono-num flex items-center justify-center backdrop-blur-md shadow-xl hover:scale-105 active:scale-95 transition cursor-pointer shrink-0"
             title="Voltar 10 segundos"
             aria-label="Voltar 10 segundos"
           >
-            <Rewind10Icon className="w-9 h-9 sm:w-10 sm:h-10" />
+            -10
           </button>
 
           <button
             type="button"
             onClick={handleTogglePlay}
-            className="w-14 h-14 sm:w-16 sm:h-16 text-white flex items-center justify-center hover:scale-110 active:scale-95 transition cursor-pointer shrink-0 drop-shadow-[0_3px_12px_rgba(0,0,0,0.9)]"
+            className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-white hover:bg-white/95 text-[#090909] flex items-center justify-center shadow-[0_12px_36px_rgba(0,0,0,0.6)] hover:scale-105 active:scale-95 transition cursor-pointer shrink-0"
             aria-label={playing ? 'Pausar' : 'Reproduzir'}
           >
             {playing ? (
-              <Pause className="w-11 h-11 sm:w-13 sm:h-13 fill-current" />
+              <Pause className="w-7 h-7 sm:w-8 sm:h-8 fill-current" />
             ) : (
-              <Play className="w-11 h-11 sm:w-13 sm:h-13 fill-current ml-1" />
+              <Play className="w-7 h-7 sm:w-8 sm:h-8 fill-current ml-1" />
             )}
           </button>
 
           <button
             type="button"
             onClick={() => handleSkipForward(10)}
-            className="w-12 h-12 text-white/95 hover:text-white flex items-center justify-center hover:scale-110 active:scale-95 transition cursor-pointer shrink-0 drop-shadow-[0_2px_8px_rgba(0,0,0,0.85)]"
+            className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-white/[0.09] hover:bg-white/[0.18] border border-white/15 text-white text-[13px] sm:text-[14px] font-semibold font-mono-num flex items-center justify-center backdrop-blur-md shadow-xl hover:scale-105 active:scale-95 transition cursor-pointer shrink-0"
             title="Avançar 10 segundos"
             aria-label="Avançar 10 segundos"
           >
-            <Forward10Icon className="w-9 h-9 sm:w-10 sm:h-10" />
+            +10
           </button>
         </div>
 
         {!activeSkipSegment && skipSegments?.op && currentTime < skipSegments.op.endTime - 2 && (
           <button
             type="button"
-            onClick={() => handleSkipSegment(skipSegments.op!, false)}
-            className="min-h-[34px] px-3.5 py-1 rounded-full bg-white/90 hover:bg-white text-[#090909] text-[11px] sm:text-[11.5px] font-semibold shadow-xl transition cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 active:scale-95"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              handleSkipSegment(skipSegments.op!, false);
+            }}
+            className={`min-h-[34px] px-3.5 py-1 rounded-full bg-white/90 hover:bg-white text-[#090909] text-[11px] sm:text-[11.5px] font-semibold shadow-xl transition cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 active:scale-95 ${
+              hudCenterVisible ? 'pointer-events-auto' : 'pointer-events-none'
+            }`}
           >
             <SkipForward className="w-3.5 h-3.5" />
             <span>Pular abertura ({formatSkipTime(skipSegments.op.endTime)})</span>
@@ -2217,31 +2305,31 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
         </div>
       )}
 
-      {/* Base estilo Nuvio: Título à esquerda sobre a timeline + barra fina + dock inferior de ícones ([CC] [🔊] [☁] [⏱] [⛶] [>]) + tempo total */}
+      {/* Base personalizada: tempos acima · barra vermelha · término abaixo · dock de 5 botões */}
       <div
-        onClick={(e) => e.stopPropagation()}
-        className={`relative z-20 w-full max-w-6xl mx-auto pl-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] sm:px-8 pb-[max(0.75rem,var(--safe-bottom))] sm:pb-5 transition-all duration-200 ${
-          showControls && !screenLocked
+        className={`relative z-20 pointer-events-none w-full max-w-6xl mx-auto pl-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] sm:px-8 pb-[max(0.75rem,var(--safe-bottom))] sm:pb-5 transition-all duration-200 ${
+          hudVisible
             ? 'opacity-100 translate-y-0'
-            : 'opacity-0 translate-y-4 pointer-events-none'
+            : 'opacity-0 translate-y-4'
         }`}
       >
-        {/* Título à esquerda posicionado exatamente sobre a barra de progresso como no Nuvio */}
-        <div className="flex items-center justify-between gap-3 mb-1.5 sm:mb-2">
-          <div className="min-w-0">
-            <h2 className="text-[15px] sm:text-[18px] font-semibold text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)] truncate">
-              {meta.name}
-              {episode ? ` · T${episode.season || 1} E${episode.episode || 1}` : ''}
-              {episode?.title && episode.title !== `Episódio ${episode.episode}` ? `: ${episode.title}` : ''}
-            </h2>
-          </div>
+        {/* Linha de tempo decorrido / total acima da barra */}
+        <div className="flex items-center justify-between gap-3 mb-1 text-[11.5px] sm:text-[13px] font-mono-num font-medium text-white/95 drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]">
+          <span>{endsInfo.elapsedLabel}</span>
+          <span>{endsInfo.totalLabel}</span>
         </div>
 
-        {/* Barra de progresso fina e limpa (estilo Nuvio) */}
-        <div className="relative h-5 flex items-center group mb-2.5 sm:mb-3">
-          <div className="w-full h-1 rounded-full bg-white/25 overflow-hidden relative">
+        {/* Barra de progresso vermelha de ponta a ponta */}
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          className={`relative h-5 flex items-center group ${
+            hudVisible ? 'pointer-events-auto' : 'pointer-events-none'
+          }`}
+        >
+          <div className="w-full h-1 sm:h-1.5 rounded-full bg-white/20 overflow-hidden relative">
             <div
-              className="absolute inset-y-0 left-0 bg-white/40 transition-all duration-200"
+              className="absolute inset-y-0 left-0 bg-white/30 transition-all duration-200"
               style={{ width: `${bufferedPct}%` }}
             />
             {duration > 0 &&
@@ -2255,18 +2343,18 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                 return (
                   <div
                     key={`${seg.type}-${seg.startTime}`}
-                    className="absolute inset-y-0 bg-white/65 pointer-events-none"
+                    className="absolute inset-y-0 bg-white/50 pointer-events-none"
                     style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
                   />
                 );
               })}
             <div
-              className="absolute inset-y-0 left-0 bg-white"
-              style={{ width: `${playedPct}%` }}
+              className="absolute inset-y-0 left-0"
+              style={{ width: `${playedPct}%`, backgroundColor: 'var(--nuvio-accent)' }}
             />
           </div>
           <div
-            className="absolute w-3 h-3 rounded-full bg-white shadow-md pointer-events-none -translate-x-1/2 transition-transform group-hover:scale-125"
+            className="absolute w-3.5 h-3.5 rounded-full bg-white shadow-md pointer-events-none -translate-x-1/2 transition-transform group-hover:scale-125"
             style={{ left: `${playedPct}%` }}
           />
           <input
@@ -2288,164 +2376,156 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
           />
         </div>
 
-        {/* Linha inferior de ícones estilo Nuvio ([CC] [🔊] [☁] [⏱] [⛶] [>]) alinhada com o tempo à direita */}
-        <div className="flex items-center justify-between gap-3">
-          {/* Dock de ícones limpos */}
-          <div className="flex items-center gap-3.5 sm:gap-5 min-w-0">
-            {/* [CC] Legendas */}
-            <button
-              type="button"
-              onClick={() => {
-                setShowSpeedPopover(false);
-                setSheet(sheet === 'subtitles' ? null : 'subtitles');
-              }}
-              className="text-white/90 hover:text-white transition cursor-pointer shrink-0 active:scale-95"
-              title="Legendas e sincronização"
-              aria-label="Legendas"
-            >
-              <NuvioCcIcon active={selectedSubId !== 'off'} />
-            </button>
+        {/* Linha inferior: Termina às / Faltam X min */}
+        <div className="flex items-center justify-between gap-3 mt-1 mb-2.5 sm:mb-3 text-[11px] sm:text-[12.5px] font-medium drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
+          <span className="inline-flex items-center gap-1.5 text-white/85 whitespace-nowrap">
+            <Clock className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--nuvio-accent)' }} />
+            <span>
+              Termina às <strong className="text-white font-mono-num">{endsInfo.endTime}</strong>
+            </span>
+          </span>
+          <span className="text-white/65 font-mono-num whitespace-nowrap">
+            Faltam {endsInfo.remainingMin} min
+          </span>
+        </div>
 
-            {/* [🔊] Áudio */}
-            <button
-              type="button"
-              onClick={() => {
-                setShowSpeedPopover(false);
-                setSheet(sheet === 'audio' ? null : 'audio');
-              }}
-              className="w-8 h-8 flex items-center justify-center text-white/90 hover:text-white transition cursor-pointer shrink-0 drop-shadow-[0_2px_4px_rgba(0,0,0,0.85)] active:scale-95"
-              title="Áudio e faixa"
-              aria-label="Áudio"
-            >
-              <NuvioAudioTrackIcon muted={muted} />
-            </button>
-
-            {/* [☁] Qualidade e fontes */}
-            <button
-              type="button"
-              onClick={() => {
-                setShowSpeedPopover(false);
-                if (sheet === 'source') {
-                  setSheet(null);
-                } else {
-                  setSourceSheetTab('quality');
-                  setSheet('source');
-                }
-              }}
-              className={`w-8 h-8 flex items-center justify-center transition cursor-pointer shrink-0 drop-shadow-[0_2px_4px_rgba(0,0,0,0.85)] active:scale-95 ${
-                sheet === 'source' ? 'text-white scale-105' : 'text-white/90 hover:text-white'
+        {/* Dock inferior de 5 botões uniformes: Legendas | Áudio | Reprodução | Episódios | Próximo */}
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          className={`grid gap-1.5 sm:gap-2.5 ${
+            episode && meta.videos && meta.videos.length > 1 ? 'grid-cols-5' : 'grid-cols-3'
+          } ${hudVisible ? 'pointer-events-auto' : 'pointer-events-none'}`}
+        >
+          {/* 1. Legendas ON/OFF */}
+          <button
+            type="button"
+            onClick={() => {
+              setShowSpeedPopover(false);
+              setSheet(sheet === 'subtitles' ? null : 'subtitles');
+            }}
+            className={`h-10 sm:h-11 px-2 sm:px-3 rounded-xl border text-[11.5px] sm:text-[12.5px] font-medium flex items-center justify-center gap-1.5 backdrop-blur-md transition cursor-pointer active:scale-95 whitespace-nowrap overflow-hidden ${
+              sheet === 'subtitles'
+                ? 'bg-white/18 border-white/40 text-white'
+                : 'bg-white/[0.06] hover:bg-white/[0.13] border-white/12 text-white/95'
+            }`}
+            title="Legendas e sincronização"
+            aria-label="Legendas"
+          >
+            <Subtitles className="w-4 h-4 shrink-0" />
+            <span className={isPartyDrawerOpen ? 'hidden lg:inline truncate' : 'hidden sm:inline truncate'}>
+              Legendas
+            </span>
+            <span
+              className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold leading-none shrink-0 ${
+                selectedSubId !== 'off'
+                  ? 'bg-white/22 text-white'
+                  : 'bg-white/10 text-white/55'
               }`}
-              title={`Qualidade e fontes · ${activeQualityDisplay}`}
-              aria-label="Qualidade e fontes"
             >
-              <Cloud className="w-5 h-5" />
-            </button>
+              {selectedSubId !== 'off' ? 'ON' : 'OFF'}
+            </span>
+          </button>
 
-            {/* [⏱] Velocidade e Término (com popover flutuante rápido) */}
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setShowSpeedPopover((v) => !v)}
-                className={`w-8 h-8 flex items-center justify-center transition cursor-pointer shrink-0 drop-shadow-[0_2px_4px_rgba(0,0,0,0.85)] active:scale-95 ${
-                  speed !== 1.0 || showSpeedPopover ? 'text-white' : 'text-white/90 hover:text-white'
-                }`}
-                title={`Velocidade (${speed}x) · Termina às ${endsInfo.endTime}`}
-                aria-label="Velocidade de reprodução"
-              >
-                <Gauge className="w-5 h-5" />
-              </button>
+          {/* 2. Áudio */}
+          <button
+            type="button"
+            onClick={() => {
+              setShowSpeedPopover(false);
+              setSheet(sheet === 'audio' ? null : 'audio');
+            }}
+            className={`h-10 sm:h-11 px-2 sm:px-3 rounded-xl border text-[11.5px] sm:text-[12.5px] font-medium flex items-center justify-center gap-1.5 backdrop-blur-md transition cursor-pointer active:scale-95 whitespace-nowrap overflow-hidden ${
+              sheet === 'audio'
+                ? 'bg-white/18 border-white/40 text-white'
+                : 'bg-white/[0.06] hover:bg-white/[0.13] border-white/12 text-white/95'
+            }`}
+            title="Áudio e faixa"
+            aria-label="Áudio"
+          >
+            {muted ? <VolumeX className="w-4 h-4 shrink-0" /> : <Volume2 className="w-4 h-4 shrink-0" />}
+            <span className={isPartyDrawerOpen ? 'hidden lg:inline truncate' : 'hidden sm:inline truncate'}>
+              Áudio
+            </span>
+          </button>
 
-              {showSpeedPopover && (
-                <div
-                  onClick={(e) => e.stopPropagation()}
-                  className="absolute bottom-11 left-0 z-40 bg-[#171719]/95 backdrop-blur-xl border border-white/15 rounded-2xl p-2.5 shadow-2xl space-y-2 min-w-[210px] animate-nuvio-sheet"
-                >
-                  <div className="text-[11px] text-[#A3A3A8] font-medium px-1 flex items-center justify-between">
-                    <span>Termina às <strong className="text-white font-mono-num">{endsInfo.endTime}</strong></span>
-                    <span className="font-mono-num">Faltam {endsInfo.remainingMin}m</span>
-                  </div>
-                  <div className="flex items-center gap-1">
-                    {SPEEDS.map((sp) => {
-                      const active = speed === sp;
-                      return (
-                        <button
-                          key={sp}
-                          type="button"
-                          onClick={() => {
-                            handleSpeedChange(sp);
-                            setShowSpeedPopover(false);
-                          }}
-                          className={`flex-1 h-7 rounded-lg text-[11px] font-semibold font-mono-num cursor-pointer transition ${
-                            active
-                              ? 'bg-white text-[#090909]'
-                              : 'bg-white/8 text-[#D1D1D6] hover:bg-white/15'
-                          }`}
-                        >
-                          {sp}x
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-            </div>
+          {/* 3. Reprodução (Qualidade + Velocidade + Fontes) */}
+          <button
+            type="button"
+            onClick={() => {
+              setShowSpeedPopover(false);
+              if (sheet === 'source') {
+                setSheet(null);
+              } else {
+                setSourceSheetTab('quality');
+                setSheet('source');
+              }
+            }}
+            className={`h-10 sm:h-11 px-2 sm:px-3 rounded-xl border text-[11.5px] sm:text-[12.5px] font-medium flex items-center justify-center gap-1.5 backdrop-blur-md transition cursor-pointer active:scale-95 whitespace-nowrap overflow-hidden ${
+              sheet === 'source'
+                ? 'bg-white/18 border-white/40 text-white'
+                : 'bg-white/[0.06] hover:bg-white/[0.13] border-white/12 text-white/95'
+            }`}
+            title={`Reprodução · ${activeQualityDisplay} · ${speed}x`}
+            aria-label="Reprodução"
+          >
+            <SlidersHorizontal className="w-4 h-4 shrink-0" />
+            <span className={isPartyDrawerOpen ? 'hidden lg:inline truncate' : 'hidden sm:inline truncate'}>
+              Reprodução
+            </span>
+            {speed !== 1.0 && (
+              <span className="px-1 py-0.5 rounded bg-white/18 text-[9.5px] font-mono-num font-bold leading-none text-white shrink-0">
+                {speed}x
+              </span>
+            )}
+          </button>
 
-            {/* [⛶] Ajuste da tela */}
+          {/* 4. Episódios */}
+          {episode && meta.videos && meta.videos.length > 1 && (
             <button
               type="button"
-              onClick={handleCycleFitMode}
-              className="w-8 h-8 flex items-center justify-center text-white/90 hover:text-white transition cursor-pointer shrink-0 drop-shadow-[0_2px_4px_rgba(0,0,0,0.85)] active:scale-95"
-              title={`Ajuste de tela: ${fitLabel}`}
-              aria-label="Ajuste de tela"
+              onClick={() => {
+                setShowSpeedPopover(false);
+                setSheet(sheet === 'episodes' ? null : 'episodes');
+              }}
+              className={`h-10 sm:h-11 px-2 sm:px-3 rounded-xl border text-[11.5px] sm:text-[12.5px] font-medium flex items-center justify-center gap-1.5 backdrop-blur-md transition cursor-pointer active:scale-95 whitespace-nowrap overflow-hidden ${
+                sheet === 'episodes'
+                  ? 'bg-white/18 border-white/40 text-white'
+                  : 'bg-white/[0.06] hover:bg-white/[0.13] border-white/12 text-white/95'
+              }`}
+              title="Lista de episódios"
+              aria-label="Episódios"
             >
-              <NuvioAspectIcon />
+              <ListVideo className="w-4 h-4 shrink-0" />
+              <span className={isPartyDrawerOpen ? 'hidden lg:inline truncate' : 'hidden sm:inline truncate'}>
+                Episódios
+              </span>
             </button>
+          )}
 
-            {/* [☰] Lista de episódios */}
-            {episode && meta.videos && meta.videos.length > 1 && (
-              <button
-                type="button"
-                onClick={() => {
-                  setShowSpeedPopover(false);
-                  setSheet(sheet === 'episodes' ? null : 'episodes');
-                }}
-                className={`w-8 h-8 flex items-center justify-center transition cursor-pointer shrink-0 drop-shadow-[0_2px_4px_rgba(0,0,0,0.85)] active:scale-95 ${
-                  sheet === 'episodes' ? 'text-white scale-105' : 'text-white/90 hover:text-white'
-                }`}
-                title="Lista de episódios"
-                aria-label="Episódios"
-              >
-                <ListVideo className="w-5 h-5" />
-              </button>
-            )}
-
-            {/* [>] Próximo episódio (se houver) */}
-            {episode && meta.videos && (
-              <button
-                type="button"
-                onClick={() => {
-                  const nextIndex = meta.videos!.findIndex((v) => v.id === episode.id) + 1;
-                  const nextEp = meta.videos![nextIndex];
-                  if (nextEp) onNextEpisode(nextEp);
-                }}
-                disabled={meta.videos.findIndex((v) => v.id === episode.id) >= meta.videos.length - 1}
-                className="w-8 h-8 flex items-center justify-center text-white/90 hover:text-white transition cursor-pointer shrink-0 drop-shadow-[0_2px_4px_rgba(0,0,0,0.85)] active:scale-95 disabled:opacity-30"
-                title="Próximo episódio"
-                aria-label="Próximo episódio"
-              >
-                <ChevronRight className="w-6 h-6" />
-              </button>
-            )}
-          </div>
-
-          {/* Tempo à direita no formato Nuvio (06:57 / 23:53) */}
-          <div className="text-[12px] sm:text-[13.5px] font-mono-num font-medium text-white drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)] whitespace-nowrap shrink-0">
-            {endsInfo.elapsedLabel} / {endsInfo.totalLabel}
-          </div>
+          {/* 5. Próximo */}
+          {episode && meta.videos && meta.videos.length > 1 && (
+            <button
+              type="button"
+              onClick={() => {
+                const nextIndex = meta.videos!.findIndex((v) => v.id === episode.id) + 1;
+                const nextEp = meta.videos![nextIndex];
+                if (nextEp) onNextEpisode(nextEp);
+              }}
+              disabled={meta.videos.findIndex((v) => v.id === episode.id) >= meta.videos.length - 1}
+              className="h-10 sm:h-11 px-2 sm:px-3 rounded-xl border bg-white/[0.06] hover:bg-white/[0.13] border-white/12 text-white/95 text-[11.5px] sm:text-[12.5px] font-medium flex items-center justify-center gap-1.5 backdrop-blur-md transition cursor-pointer active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed whitespace-nowrap overflow-hidden"
+              title="Próximo episódio"
+              aria-label="Próximo"
+            >
+              <SkipForward className="w-4 h-4 shrink-0" />
+              <span className={isPartyDrawerOpen ? 'hidden lg:inline truncate' : 'hidden sm:inline truncate'}>
+                Próximo
+              </span>
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Painel inferior (Sheet): Legendas, Áudio & Vídeo, Fontes, Episódios */}
+      {/* Painel inferior (Sheet): Legendas, Áudio, Reprodução, Episódios */}
       {sheet && sheet !== 'party' && (
         <div
           onClick={(e) => e.stopPropagation()}
@@ -2460,7 +2540,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                 : sheet === 'audio'
                   ? 'Áudio e Reprodução'
                   : sheet === 'source'
-                    ? 'Qualidade e fontes'
+                    ? 'Reprodução'
                     : 'Episódios'}
             </h3>
             <button
@@ -2879,9 +2959,41 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
               </div>
             )}
 
-            {/* Painel unificado: Qualidade (Automática por rede + Manual) e Fontes dos Addons */}
+            {/* Painel unificado: Reprodução (Velocidade + Qualidade + Fontes dos Addons) */}
             {sheet === 'source' && (
               <div className="space-y-3.5">
+                {/* Velocidade integrada diretamente em Reprodução */}
+                <div className="p-3 rounded-2xl bg-white/[0.04] border border-white/8 space-y-2">
+                  <div className="flex items-center justify-between gap-2 text-[12px]">
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-white">
+                      <Gauge className="w-3.5 h-3.5" style={{ color: 'var(--nuvio-accent)' }} />
+                      Velocidade de reprodução
+                    </span>
+                    <span className="text-[11px] text-[#A3A3A8] font-mono-num">
+                      Termina às <strong className="text-white">{endsInfo.endTime}</strong>
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-5 gap-1.5">
+                    {SPEEDS.map((sp) => {
+                      const active = speed === sp;
+                      return (
+                        <button
+                          key={sp}
+                          type="button"
+                          onClick={() => handleSpeedChange(sp)}
+                          className={`h-9 rounded-xl text-[12px] font-semibold font-mono-num cursor-pointer transition active:scale-95 ${
+                            active
+                              ? 'bg-white text-[#090909] shadow-md'
+                              : 'bg-white/[0.07] text-[#D1D1D6] hover:bg-white/[0.14]'
+                          }`}
+                        >
+                          {sp}x
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
                 <div className="flex items-center gap-1.5 p-1 rounded-xl bg-white/6 border border-white/8">
                   <button
                     type="button"

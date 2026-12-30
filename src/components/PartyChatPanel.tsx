@@ -35,6 +35,7 @@ import {
 import { PartyMessage, SavedGifItem } from '../types/nuvio';
 import type { SendMessageInput } from '../services/watchParty';
 import { formatMmSs } from '../utils/endsAt';
+import { SmartMediaImg } from './SmartMediaImg';
 
 interface PartyChatPanelProps {
   messages: PartyMessage[];
@@ -121,7 +122,7 @@ export const PartyChatPanel: React.FC<PartyChatPanelProps> = ({
       setGifsError(null);
       try {
         const cacheKey = trimmed ? `q:${trimmed.toLowerCase()}` : `cat:${mode}`;
-        const list = await fetchGifBatch(cacheKey, reactions, { count: 8, forceRefresh });
+        const list = await fetchGifBatch(cacheKey, reactions, { count: 6, forceRefresh });
         setRepoGifs(list);
         if (list.length === 0) {
           setGifsError('Não foi possível carregar GIFs agora. Tente novamente.');
@@ -466,12 +467,12 @@ export const PartyChatPanel: React.FC<PartyChatPanelProps> = ({
                           <span className="truncate">{msg.replyToPreview}</span>
                         </button>
                       )}
-                      <img
+                      <SmartMediaImg
                         src={msg.mediaUrl}
                         alt={msg.text || 'GIF animado'}
-                        referrerPolicy="no-referrer"
+                        containerClassName={compact ? 'min-w-[150px] h-[110px]' : 'min-w-[180px] h-[135px]'}
                         className={`w-full object-cover bg-[#111114] ${
-                          compact ? 'max-h-[130px]' : 'max-h-[165px]'
+                          compact ? 'h-[120px]' : 'h-[150px]'
                         }`}
                       />
                       <div className="px-2.5 py-1 flex items-center justify-between gap-2 text-[10.5px]">
@@ -767,10 +768,10 @@ export const PartyChatPanel: React.FC<PartyChatPanelProps> = ({
                     </div>
                     {linkError && <div className="text-[11px] text-[#FF4D5A]">{linkError}</div>}
                     {isGifUrlValid && (
-                      <img
+                      <SmartMediaImg
                         src={trimmedGifUrl}
                         alt="Prévia"
-                        referrerPolicy="no-referrer"
+                        retryCompact
                         className="w-24 h-20 object-cover rounded-lg border border-white/10 bg-black"
                       />
                     )}
@@ -793,10 +794,10 @@ export const PartyChatPanel: React.FC<PartyChatPanelProps> = ({
                             className="w-full block cursor-pointer"
                             title={`Enviar ${g.label}`}
                           >
-                            <img
+                            <SmartMediaImg
                               src={g.url}
                               alt={g.label}
-                              referrerPolicy="no-referrer"
+                              retryCompact
                               className="w-full h-20 object-cover group-hover:scale-105 transition-transform"
                             />
                           </button>
@@ -843,11 +844,10 @@ export const PartyChatPanel: React.FC<PartyChatPanelProps> = ({
                             className="w-full block cursor-pointer"
                             title={`Enviar GIF: ${g.label}`}
                           >
-                            <img
+                            <SmartMediaImg
                               src={g.url}
                               alt={g.label}
-                              loading="lazy"
-                              referrerPolicy="no-referrer"
+                              retryCompact
                               className="w-full h-20 object-cover group-hover:scale-105 transition-transform"
                             />
                             <span className="absolute inset-x-0 bottom-0 px-1.5 py-0.5 text-[9.5px] font-medium text-white bg-gradient-to-t from-black/85 to-transparent truncate text-left">
