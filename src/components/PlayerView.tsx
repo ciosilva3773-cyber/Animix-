@@ -9,6 +9,7 @@ import {
   Clock,
   Cloud,
   Gauge,
+  Languages,
   Layers,
   ListVideo,
   Lock,
@@ -266,6 +267,47 @@ function isPlaceholderStream(stream: StreamItem): boolean {
     stream.addonId === 'demo' ||
     stream.addonId === 'sample'
   );
+}
+
+type AudioLangKey = 'pt-dub' | 'dual' | 'jp-sub' | 'en-dub' | 'es-dub' | 'default';
+
+interface StreamAudioLangInfo {
+  key: AudioLangKey;
+  label: string;
+  badge: string;
+  order: number;
+}
+
+function detectStreamAudioLang(stream: StreamItem): StreamAudioLangInfo {
+  const raw = `${stream.audio || ''} ${stream.title || ''} ${stream.subtitle || ''} ${stream.providerTag || ''} ${stream.addonName || ''}`.toLowerCase();
+
+  if (/\bdual[\s_-]*(?:áudio|audio)?\b/i.test(raw)) {
+    return { key: 'dual', label: 'Dual Áudio (PT-BR / Japonês)', badge: 'DUAL', order: 1 };
+  }
+  if (
+    /\b(dublado|dub|pt-?br|portugu[eê]s|brazilian)\b|🇧🇷/i.test(raw) &&
+    !/\b(only sub|somente legendado)\b/i.test(raw)
+  ) {
+    return { key: 'pt-dub', label: 'Português (Dublado)', badge: 'PT-BR', order: 0 };
+  }
+  if (/\b(legendado|leg|subbed|japon[eê]s|japones|japanese|jpn|raw|original)\b|🇯🇵/i.test(raw)) {
+    return { key: 'jp-sub', label: 'Japonês · Original (Legendado)', badge: 'JP', order: 2 };
+  }
+  if (/\b(english|ingl[eê]s|eng dub|en-us)\b|🇺🇸|🇬🇧/i.test(raw)) {
+    return { key: 'en-dub', label: 'Inglês (Dublado)', badge: 'EN', order: 3 };
+  }
+  if (/\b(espa[nñ]ol|latino|castellano)\b|🇪🇸|🇲🇽/i.test(raw)) {
+    return { key: 'es-dub', label: 'Espanhol', badge: 'ES', order: 4 };
+  }
+  return { key: 'default', label: 'Áudio padrão da fonte', badge: 'PADRÃO', order: 5 };
+}
+
+function scoreStreamQualityRank(quality: string): number {
+  if (quality === '4K') return 5;
+  if (quality === '1080p') return 4;
+  if (quality === '720p') return 3;
+  if (quality === 'HD') return 2;
+  return 1;
 }
 
 export const PlayerView: React.FC<PlayerViewProps> = ({
@@ -1737,7 +1779,55 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
 
   const isPartyDrawerOpen = sheet === 'party';
   const hudVisible = showControls && !screenLocked;
-  const hudCenterVisible = hudVisible && !(buffering && !streamError && !autoplayBlocked);
+  const hudCenterVisible = hudVisible && !sheet && !(buffering && !streamError && !autoplayBlocked);
+
+  const currentAudioLang = useMemo(() => detectStreamAudioLang(currentStream), [currentStream]);
+
+  const audioLanguageOptions = useMemo(() => {
+    const playable = allStreams.filter((st) => st.isDirectPlayable && Boolean(st.url));
+    const pool = playable.length > 0 ? playable : [currentStream];
+    const groups = new Map<
+      AudioLangKey,
+      { info: StreamAudioLangInfo; streams: StreamItem[] }
+    >();
+
+    for (const st of pool) {
+      const info = detectStreamAudioLang(st);
+      const existing = groups.get(info.key);
+      if (existing) {
+        existing.streams.push(st);
+      } else {
+        groups.set(info.key, { info, streams: [st] });
+      }
+    }
+
+    return Array.from(groups.values())
+      .map(({ info, streams }) => {
+        const isCurrentGroup = currentAudioLang.key === info.key;
+        let bestStream = streams[0];
+        if (isCurrentGroup) {
+          bestStream = currentStream;
+        } else {
+          bestStream = [...streams].sort((a, b) => {
+            const score = (st: StreamItem) =>
+              (st.addonId === currentStream.addonId ? 100 : 0) +
+              (st.quality === currentStream.quality ? 40 : 0) +
+              scoreStreamQualityRank(st.quality);
+            return score(b) - score(a);
+          })[0];
+        }
+        return {
+          ...info,
+          count: streams.length,
+          bestStream,
+          isActive: isCurrentGroup,
+        };
+      })
+      .sort((a, b) => {
+        if (a.isActive !== b.isActive) return a.isActive ? -1 : 1;
+        return a.order - b.order;
+      });
+  }, [allStreams, currentStream, currentAudioLang.key]);
 
   return (
     <div
@@ -2507,7 +2597,16 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
         </div>
       </div>
 
-      {/* Painel inferior (Sheet) com estética vidro padronizada: Legendas, Áudio, Reprodução, Episódios */}
+      {/* Scrim fosco com leve desfoque atrás do painel, inspirado na central de notificações */}
+      {sheet && sheet !== 'party' && (
+        <div
+          onClick={() => setSheet(null)}
+          className="absolute inset-0 z-28 bg-black/55 backdrop-blur-[4px] transition-opacity animate-nuvio-fade cursor-pointer"
+          aria-hidden="true"
+        />
+      )}
+
+      {/* Painel inferior (Sheet) com estética vidro fosco estilo central de notificações: Legendas, Áudio, Reprodução, Episódios */}
       {sheet && sheet !== 'party' && (
         <div
           onClick={(e) => e.stopPropagation()}
@@ -2520,7 +2619,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
               {sheet === 'subtitles'
                 ? 'Legendas e Sincronização'
                 : sheet === 'audio'
-                  ? 'Áudio e Reprodução'
+                  ? 'Áudio'
                   : sheet === 'source'
                     ? 'Reprodução'
                     : 'Episódios'}
@@ -2545,8 +2644,8 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                     onClick={() => setSubSheetTab('tracks')}
                     className={`flex-1 min-h-[36px] rounded-lg text-[12px] font-semibold cursor-pointer transition ${
                       subSheetTab === 'tracks'
-                        ? 'bg-white text-[#090909]'
-                        : 'text-[#A3A3A8] hover:text-white'
+                        ? 'bg-white text-[#090909] shadow-md'
+                        : 'text-white/70 hover:text-white hover:bg-white/[0.08]'
                     }`}
                   >
                     Faixas ({allSubtitleOptions.length + embeddedSubTracks.length})
@@ -2556,8 +2655,8 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                     onClick={() => setSubSheetTab('style')}
                     className={`flex-1 min-h-[36px] rounded-lg text-[12px] font-semibold cursor-pointer transition ${
                       subSheetTab === 'style'
-                        ? 'bg-white text-[#090909]'
-                        : 'text-[#A3A3A8] hover:text-white'
+                        ? 'bg-white text-[#090909] shadow-md'
+                        : 'text-white/70 hover:text-white hover:bg-white/[0.08]'
                     }`}
                   >
                     Estilo e Atraso
@@ -2851,7 +2950,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
               </div>
             )}
 
-            {/* Sheet de Áudio e Reprodução */}
+            {/* Sheet de Áudio (somente volume, faixas do vídeo e troca de idioma entre fontes) */}
             {sheet === 'audio' && (
               <div className="space-y-3.5">
                 <div className="p-3.5 rounded-2xl player-glass-card space-y-2.5">
@@ -2887,7 +2986,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
 
                 {hlsAudioTracks.length > 0 && (
                   <div className="space-y-2">
-                    <div className="text-[11.5px] text-[#A3A3A8]">Faixas de áudio do vídeo</div>
+                    <div className="text-[11.5px] text-white/70 font-medium">Faixas de áudio do vídeo</div>
                     {hlsAudioTracks.map((tr) => {
                       const active = tr.index === activeHlsAudioIdx;
                       return (
@@ -2900,13 +2999,20 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                               setActiveHlsAudioIdx(tr.index);
                             }
                           }}
-                          className={`w-full min-h-[46px] px-3.5 py-2.5 rounded-2xl flex items-center justify-between text-left cursor-pointer transition ${
+                          className={`w-full min-h-[46px] px-3.5 py-2.5 rounded-2xl flex items-center justify-between gap-3 text-left cursor-pointer transition ${
                             active
                               ? 'player-glass-card-active text-white'
                               : 'player-glass-card text-white/85'
                           }`}
                         >
-                          <span className="font-medium truncate">{tr.name}</span>
+                          <div className="min-w-0 flex items-center gap-2">
+                            <span className="font-medium truncate">{tr.name}</span>
+                            {tr.lang && (
+                              <span className="px-1.5 py-0.5 rounded bg-white/10 text-[10px] font-mono-num uppercase text-white/75 shrink-0">
+                                {tr.lang}
+                              </span>
+                            )}
+                          </div>
                           {active && <Check className="w-4 h-4 text-[var(--nuvio-accent)] shrink-0" />}
                         </button>
                       );
@@ -2914,33 +3020,69 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                   </div>
                 )}
 
-                <div className="p-3.5 rounded-2xl player-glass-card space-y-2.5">
-                  <div className="text-[12.5px] font-medium text-white">Proporção do vídeo</div>
-                  <div className="grid grid-cols-3 gap-2">
-                    {[
-                      { id: 'contain' as VideoFitMode, label: 'Ajustar' },
-                      { id: 'cover' as VideoFitMode, label: 'Preencher' },
-                      { id: 'zoom' as VideoFitMode, label: 'Zoom' },
-                    ].map((opt) => (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-[11.5px] text-white/70 font-medium">
+                      <Languages className="w-3.5 h-3.5 text-[var(--nuvio-accent)]" />
+                      <span>Idioma do áudio</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void refreshStreams(true)}
+                      disabled={loadingStreams}
+                      className="h-7 px-2.5 rounded-full player-glass-pill text-[11px] font-medium text-white/90 inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 transition"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${loadingStreams ? 'animate-spin' : ''}`} />
+                      <span>{loadingStreams ? 'Buscando...' : 'Verificar fontes'}</span>
+                    </button>
+                  </div>
+
+                  <div className="space-y-2">
+                    {audioLanguageOptions.map((opt) => (
                       <button
-                        key={opt.id}
+                        key={opt.key}
                         type="button"
-                        onClick={() => setFitMode(opt.id)}
-                        className={`min-h-[38px] rounded-xl text-[12px] font-medium cursor-pointer transition ${
-                          fitMode === opt.id
-                            ? 'text-white shadow-[0_6px_18px_rgba(229,35,56,0.35),inset_0_1px_0_rgba(255,255,255,0.22)] border border-white/15'
-                            : 'player-glass-pill text-white/85'
+                        onClick={() => {
+                          if (!opt.isActive) {
+                            handleSwitchStream(opt.bestStream);
+                          }
+                        }}
+                        className={`w-full min-h-[50px] px-3.5 py-2.5 rounded-2xl flex items-center justify-between gap-3 text-left transition ${
+                          opt.isActive
+                            ? 'player-glass-card-active text-white cursor-default'
+                            : 'player-glass-card text-white/85 cursor-pointer active:scale-[0.99]'
                         }`}
-                        style={
-                          fitMode === opt.id
-                            ? { backgroundColor: 'var(--nuvio-accent)' }
-                            : undefined
-                        }
                       >
-                        {opt.label}
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="text-[13px] font-semibold text-white truncate">
+                              {opt.label}
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded bg-white/12 text-[9.5px] font-bold font-mono-num text-white/85 shrink-0">
+                              {opt.badge}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-white/65 truncate mt-0.5">
+                            {opt.bestStream.addonName} · {opt.bestStream.quality}
+                            {opt.count > 1 ? ` · ${opt.count} versões` : ''}
+                          </div>
+                        </div>
+                        {opt.isActive ? (
+                          <Check className="w-4 h-4 text-[var(--nuvio-accent)] shrink-0" />
+                        ) : (
+                          <span className="px-2.5 py-1 rounded-full player-glass-pill text-[11px] font-medium text-white shrink-0">
+                            Trocar
+                          </span>
+                        )}
                       </button>
                     ))}
                   </div>
+
+                  {audioLanguageOptions.length <= 1 && !loadingStreams && (
+                    <p className="text-[11px] text-white/55 px-1">
+                      Nenhuma outra versão de idioma foi encontrada nas fontes deste episódio.
+                    </p>
+                  )}
                 </div>
               </div>
             )}
@@ -2986,8 +3128,8 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                     onClick={() => setSourceSheetTab('quality')}
                     className={`flex-1 min-h-[36px] rounded-lg text-[12px] font-semibold cursor-pointer transition whitespace-nowrap ${
                       sourceSheetTab === 'quality'
-                        ? 'bg-white text-[#090909]'
-                        : 'text-[#A3A3A8] hover:text-white'
+                        ? 'bg-white text-[#090909] shadow-md'
+                        : 'text-white/70 hover:text-white hover:bg-white/[0.08]'
                     }`}
                   >
                     Qualidade · {activeQualityDisplay}
@@ -2997,8 +3139,8 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                     onClick={() => setSourceSheetTab('sources')}
                     className={`flex-1 min-h-[36px] rounded-lg text-[12px] font-semibold cursor-pointer transition whitespace-nowrap ${
                       sourceSheetTab === 'sources'
-                        ? 'bg-white text-[#090909]'
-                        : 'text-[#A3A3A8] hover:text-white'
+                        ? 'bg-white text-[#090909] shadow-md'
+                        : 'text-white/70 hover:text-white hover:bg-white/[0.08]'
                     }`}
                   >
                     Fontes ({allStreams.length})
