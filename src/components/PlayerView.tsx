@@ -2208,15 +2208,15 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
         </div>
       )}
 
-      {/* Topo do Player personalizado: Voltar à esquerda · Anime/Classificação/Episódio ao centro · Ajustar/Travar/Sala à direita */}
+      {/* Topo do Player personalizado: Voltar à esquerda junto com Anime/Classificação/Episódio · Ajustar/Travar/Sala à direita */}
       <div
-        className={`relative z-20 pointer-events-none flex items-center justify-between gap-2 sm:gap-4 pl-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] sm:px-8 pt-[max(0.75rem,var(--safe-top))] sm:pt-5 transition-all duration-200 ${
+        className={`relative z-20 pointer-events-none flex items-center justify-between gap-3 sm:gap-4 pl-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] sm:px-8 pt-[max(0.75rem,var(--safe-top))] sm:pt-5 transition-all duration-200 ${
           hudVisible
             ? 'opacity-100 translate-y-0'
             : 'opacity-0 -translate-y-4'
         }`}
       >
-        <div className="flex items-center shrink-0">
+        <div className="flex items-center gap-2.5 sm:gap-3.5 min-w-0 flex-1 mr-2">
           <button
             type="button"
             onPointerDown={(e) => e.stopPropagation()}
@@ -2232,18 +2232,18 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
           >
             <ChevronLeft className="w-5 h-5" />
           </button>
-        </div>
 
-        <div className="flex-1 min-w-0 text-center px-1 sm:px-3">
-          <h1 className="text-[15px] sm:text-[18px] font-bold text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.85)] truncate">
-            {meta.name}
-          </h1>
-          <div className="flex items-center justify-center gap-1.5 mt-0.5 text-[10.5px] sm:text-[12px] text-white/85 font-medium drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)] min-w-0">
-            <AgeRatingBadge rating={resolveAnimeAgeRating(meta)} size="xs" />
-            <span className="truncate">
-              {episode ? `T${episode.season || 1} E${episode.episode || 1}` : 'Filme'}
-              {episode?.title && episode.title !== `Episódio ${episode.episode}` ? ` · ${episode.title}` : ''}
-            </span>
+          <div className="min-w-0 text-left">
+            <h1 className="text-[14.5px] sm:text-[17px] font-bold text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.85)] truncate leading-tight">
+              {meta.name}
+            </h1>
+            <div className="flex items-center gap-1.5 mt-0.5 text-[10.5px] sm:text-[11.5px] text-white/85 font-medium drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)] min-w-0">
+              <AgeRatingBadge rating={resolveAnimeAgeRating(meta)} size="xs" />
+              <span className="truncate">
+                {episode ? `T${episode.season || 1} E${episode.episode || 1}` : 'Filme'}
+                {episode?.title && episode.title !== `Episódio ${episode.episode}` ? ` · ${episode.title}` : ''}
+              </span>
+            </div>
           </div>
         </div>
 
