@@ -43,6 +43,7 @@ interface PlayerPartyDrawerProps {
 }
 
 export const PlayerPartyDrawer: React.FC<PlayerPartyDrawerProps> = ({
+  meta,
   signedIn: _signedIn,
   currentUserUid,
   partyRoom,
@@ -120,20 +121,35 @@ export const PlayerPartyDrawer: React.FC<PlayerPartyDrawerProps> = ({
     onJoinRoom(clean);
   };
 
+  const ambientArt = meta.background || meta.poster || '';
+
   return (
     <aside
       onClick={(e) => e.stopPropagation()}
-      className="w-full h-[58%] sm:h-full sm:w-[44%] sm:min-w-[290px] sm:max-w-[440px] shrink-0 bg-[#141416] border-t sm:border-t-0 sm:border-l border-white/[0.08] rounded-t-[24px] sm:rounded-t-none sm:rounded-l-[28px] flex flex-col p-4 sm:p-5 z-30 shadow-2xl"
+      className="relative overflow-hidden w-full h-[58%] sm:h-full sm:w-[44%] sm:min-w-[290px] sm:max-w-[440px] shrink-0 player-glass-drawer border-t sm:border-t-0 sm:border-l rounded-t-[28px] sm:rounded-t-none sm:rounded-l-[28px] flex flex-col p-4 sm:p-5 z-30"
     >
-      {/* Cabeçalho estilo Nuvio */}
-      <div className="flex items-center justify-between gap-3 shrink-0">
-        <h2 className="font-display text-[19px] sm:text-[22px] font-semibold text-white tracking-tight truncate">
+      {/* Brilho ambiente sutil da arte do anime por trás do vidro */}
+      {ambientArt && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 -z-10 opacity-30 blur-3xl scale-125 bg-cover bg-center"
+          style={{ backgroundImage: `url(${ambientArt})` }}
+        />
+      )}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 -z-10 bg-gradient-to-b from-white/[0.06] via-transparent to-black/35"
+      />
+
+      {/* Cabeçalho estilo vidro */}
+      <div className="relative flex items-center justify-between gap-3 shrink-0">
+        <h2 className="font-display text-[19px] sm:text-[22px] font-semibold text-white tracking-tight truncate drop-shadow-[0_1px_4px_rgba(0,0,0,0.45)]">
           Sessão em grupo
         </h2>
         <button
           type="button"
           onClick={onClose}
-          className="h-9 px-4 rounded-2xl bg-white/[0.08] hover:bg-white/[0.15] text-[12.5px] font-medium text-white cursor-pointer transition shrink-0 whitespace-nowrap"
+          className="h-9 px-4 rounded-full player-glass-pill text-[12.5px] font-medium text-white cursor-pointer transition active:scale-95 shrink-0 whitespace-nowrap"
         >
           Fechar
         </button>
@@ -141,7 +157,7 @@ export const PlayerPartyDrawer: React.FC<PlayerPartyDrawerProps> = ({
 
       {/* Aviso discreto para convidados em modo só anfitrião */}
       {partyRoom?.active && !partyCanControl && (
-        <div className="mt-2.5 px-3 py-1.5 rounded-xl bg-white/[0.05] border border-white/[0.08] flex items-center justify-between gap-2 text-[11px] text-[#A3A3A8] shrink-0">
+        <div className="relative mt-2.5 px-3 py-1.5 rounded-xl player-glass-card flex items-center justify-between gap-2 text-[11px] text-white/75 shrink-0">
           <span className="inline-flex items-center gap-1.5 truncate">
             <Lock className="w-3 h-3 shrink-0" />
             Só o anfitrião controla a reprodução
@@ -157,14 +173,14 @@ export const PlayerPartyDrawer: React.FC<PlayerPartyDrawerProps> = ({
       )}
 
       {/* Abas Sessão | Chat */}
-      <div className="mt-3 p-1 rounded-2xl bg-white/[0.05] grid grid-cols-2 gap-1 shrink-0">
+      <div className="relative mt-3 p-1 rounded-2xl player-glass-track grid grid-cols-2 gap-1 shrink-0">
         <button
           type="button"
           onClick={() => setActiveTab('session')}
           className={`h-9 rounded-xl text-[13px] font-semibold transition cursor-pointer whitespace-nowrap ${
             activeTab === 'session'
-              ? 'bg-white/[0.16] text-white'
-              : 'text-[#8E8E93] hover:text-white'
+              ? 'bg-white/[0.18] border border-white/[0.22] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]'
+              : 'text-white/60 hover:text-white hover:bg-white/[0.06]'
           }`}
         >
           Sessão
@@ -177,8 +193,8 @@ export const PlayerPartyDrawer: React.FC<PlayerPartyDrawerProps> = ({
           }}
           className={`h-9 rounded-xl text-[13px] font-semibold transition cursor-pointer inline-flex items-center justify-center gap-1.5 whitespace-nowrap ${
             activeTab === 'chat'
-              ? 'bg-white/[0.16] text-white'
-              : 'text-[#8E8E93] hover:text-white'
+              ? 'bg-white/[0.18] border border-white/[0.22] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]'
+              : 'text-white/60 hover:text-white hover:bg-white/[0.06]'
           }`}
         >
           <span>Chat</span>
@@ -191,20 +207,20 @@ export const PlayerPartyDrawer: React.FC<PlayerPartyDrawerProps> = ({
       </div>
 
       {/* Conteúdo */}
-      <div className="flex-1 min-h-0 mt-5 flex flex-col">
+      <div className="relative flex-1 min-h-0 mt-5 flex flex-col">
         {!partyRoom || !partyRoom.active ? (
           /* Criar ou entrar em sessão direto do player */
           <div className="flex-1 overflow-y-auto nuvio-scrollbar-hide space-y-5 pr-0.5">
             <div className="space-y-3">
-              <div className="text-[13px] text-[#A3A3A8]">Criar nova sessão</div>
-              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-white/[0.05]">
+              <div className="text-[13px] text-white/70">Criar nova sessão</div>
+              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl player-glass-track">
                 <button
                   type="button"
                   onClick={() => setCreateLock('host_only')}
                   className={`h-8 rounded-lg text-[11.5px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer transition whitespace-nowrap ${
                     createLock === 'host_only'
-                      ? 'bg-white text-[#090909]'
-                      : 'text-[#A3A3A8] hover:text-white'
+                      ? 'bg-white text-[#090909] shadow-md'
+                      : 'text-white/70 hover:text-white hover:bg-white/[0.06]'
                   }`}
                 >
                   <Lock className="w-3 h-3" />
@@ -215,8 +231,8 @@ export const PlayerPartyDrawer: React.FC<PlayerPartyDrawerProps> = ({
                   onClick={() => setCreateLock('everyone')}
                   className={`h-8 rounded-lg text-[11.5px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer transition whitespace-nowrap ${
                     createLock === 'everyone'
-                      ? 'bg-white text-[#090909]'
-                      : 'text-[#A3A3A8] hover:text-white'
+                      ? 'bg-white text-[#090909] shadow-md'
+                      : 'text-white/70 hover:text-white hover:bg-white/[0.06]'
                   }`}
                 >
                   <Unlock className="w-3 h-3" />
@@ -227,22 +243,22 @@ export const PlayerPartyDrawer: React.FC<PlayerPartyDrawerProps> = ({
                 type="button"
                 disabled={roomBusy}
                 onClick={() => onCreateRoom?.(createLock)}
-                className="w-full h-11 rounded-xl text-[13.5px] font-semibold text-white cursor-pointer transition hover:opacity-92 disabled:opacity-50"
+                className="w-full h-11 rounded-xl text-[13.5px] font-semibold text-white cursor-pointer transition hover:opacity-92 disabled:opacity-50 shadow-[0_8px_24px_rgba(229,35,56,0.35),inset_0_1px_0_rgba(255,255,255,0.22)] border border-white/15"
                 style={{ backgroundColor: 'var(--nuvio-accent)' }}
               >
                 {roomBusy ? 'Criando sessão...' : 'Criar sessão agora'}
               </button>
             </div>
 
-            <div className="pt-4 border-t border-white/[0.08] space-y-2.5">
-              <div className="text-[13px] text-[#A3A3A8]">Entrar com código da sessão</div>
+            <div className="pt-4 border-t border-white/[0.12] space-y-2.5">
+              <div className="text-[13px] text-white/70">Entrar com código da sessão</div>
               <form onSubmit={handleJoinSubmit} className="space-y-2.5">
                 <input
                   type="text"
                   value={joinInput}
                   onChange={(e) => setJoinInput(e.target.value)}
                   placeholder="Ex.: FBAP8Z"
-                  className="w-full h-11 px-3.5 rounded-xl bg-black/50 border border-white/10 text-[15px] font-mono-num text-white placeholder-[#6E6E73] outline-none focus:border-white/50 uppercase tracking-[0.2em] text-center"
+                  className="w-full h-11 px-3.5 rounded-xl bg-white/[0.07] border border-white/[0.15] backdrop-blur-md text-[15px] font-mono-num text-white placeholder-white/40 outline-none focus:border-white/50 uppercase tracking-[0.2em] text-center shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
                 />
                 {roomError && (
                   <div className="text-[11.5px] text-[#FF4D5A] leading-snug">{roomError}</div>
@@ -250,7 +266,7 @@ export const PlayerPartyDrawer: React.FC<PlayerPartyDrawerProps> = ({
                 <button
                   type="submit"
                   disabled={roomBusy || extractRoomCodeFromInput(joinInput).length < 4}
-                  className="w-full h-10 rounded-xl bg-white text-[#090909] text-[13px] font-semibold cursor-pointer transition hover:opacity-92 disabled:opacity-40"
+                  className="w-full h-10 rounded-xl bg-white/90 hover:bg-white text-[#090909] text-[13px] font-semibold cursor-pointer transition disabled:opacity-40 shadow-lg"
                 >
                   {roomBusy ? 'Entrando...' : 'Entrar na sessão'}
                 </button>
@@ -368,7 +384,7 @@ export const PlayerPartyDrawer: React.FC<PlayerPartyDrawerProps> = ({
             </div>
 
             {/* Rodapé sutil de controles da sessão */}
-            <div className="pt-3 mt-3 border-t border-white/[0.08] flex items-center justify-between gap-2 shrink-0">
+            <div className="pt-3 mt-3 border-t border-white/[0.12] flex items-center justify-between gap-2 shrink-0">
               {partyIsHost ? (
                 <button
                   type="button"
@@ -377,7 +393,7 @@ export const PlayerPartyDrawer: React.FC<PlayerPartyDrawerProps> = ({
                       partyRoom.controlLock === 'host_only' ? 'everyone' : 'host_only',
                     )
                   }
-                  className="h-8 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-[11.5px] font-medium text-[#D1D1D6] hover:text-white inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap"
+                  className="h-8 px-3 rounded-full player-glass-pill text-[11.5px] font-medium text-white/85 hover:text-white inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap"
                 >
                   {partyRoom.controlLock === 'host_only' ? (
                     <>
@@ -395,7 +411,7 @@ export const PlayerPartyDrawer: React.FC<PlayerPartyDrawerProps> = ({
                 <button
                   type="button"
                   onClick={onResyncToHost}
-                  className="h-8 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-[11.5px] font-medium text-white inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap"
+                  className="h-8 px-3 rounded-full player-glass-pill text-[11.5px] font-medium text-white inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap"
                 >
                   <RefreshCw className="w-3 h-3" />
                   Sincronizar
@@ -406,7 +422,7 @@ export const PlayerPartyDrawer: React.FC<PlayerPartyDrawerProps> = ({
                 <button
                   type="button"
                   onClick={onLeaveRoom}
-                  className="h-8 px-2.5 rounded-lg text-[11.5px] text-[#A3A3A8] hover:text-white hover:bg-white/[0.08] inline-flex items-center gap-1 cursor-pointer transition"
+                  className="h-8 px-2.5 rounded-full text-[11.5px] text-white/75 hover:text-white hover:bg-white/[0.1] inline-flex items-center gap-1 cursor-pointer transition"
                 >
                   <LogOut className="w-3 h-3" />
                   Sair
@@ -415,7 +431,7 @@ export const PlayerPartyDrawer: React.FC<PlayerPartyDrawerProps> = ({
                   <button
                     type="button"
                     onClick={onCloseRoom}
-                    className="h-8 px-2.5 rounded-lg text-[11.5px] text-[#FF4D5A] hover:bg-[#E52338]/15 cursor-pointer transition"
+                    className="h-8 px-2.5 rounded-full text-[11.5px] text-[#FF4D5A] hover:bg-[#E52338]/20 cursor-pointer transition"
                   >
                     Encerrar
                   </button>
@@ -427,7 +443,7 @@ export const PlayerPartyDrawer: React.FC<PlayerPartyDrawerProps> = ({
           /* Aba Chat — altura total do painel lateral, com GIFs integrados e figurinhas */
           <div className="flex-1 min-h-0 flex flex-col gap-2">
             {/* Reações rápidas ao vivo que sobem no player */}
-            <div className="flex items-center justify-between gap-1 px-1.5 py-1 rounded-xl bg-white/[0.04] shrink-0">
+            <div className="flex items-center justify-between gap-1 px-1.5 py-1 rounded-xl player-glass-track shrink-0">
               {QUICK_REACTIONS.map((emoji) => (
                 <button
                   key={emoji}

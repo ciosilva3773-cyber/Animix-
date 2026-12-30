@@ -2507,16 +2507,16 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
         </div>
       </div>
 
-      {/* Painel inferior (Sheet): Legendas, Áudio, Reprodução, Episódios */}
+      {/* Painel inferior (Sheet) com estética vidro padronizada: Legendas, Áudio, Reprodução, Episódios */}
       {sheet && sheet !== 'party' && (
         <div
           onClick={(e) => e.stopPropagation()}
-          className="absolute inset-x-0 bottom-0 z-30 max-w-2xl mx-auto max-h-[82%] flex flex-col rounded-t-3xl bg-[#141416]/96 backdrop-blur-xl border-t border-x border-white/15 p-4 sm:p-6 animate-nuvio-sheet shadow-2xl"
+          className="absolute inset-x-0 bottom-0 z-30 max-w-2xl mx-auto max-h-[82%] flex flex-col rounded-t-[28px] player-glass-sheet border-t border-x p-4 sm:p-6 animate-nuvio-sheet"
         >
-          <div className="w-10 h-1 rounded-full bg-white/20 mx-auto mb-3 shrink-0" />
+          <div className="w-10 h-1 rounded-full bg-white/30 mx-auto mb-3 shrink-0" />
 
           <div className="flex items-center justify-between mb-3 shrink-0 gap-3">
-            <h3 className="text-[15px] font-semibold text-white truncate">
+            <h3 className="text-[16px] font-semibold text-white truncate drop-shadow-[0_1px_4px_rgba(0,0,0,0.45)]">
               {sheet === 'subtitles'
                 ? 'Legendas e Sincronização'
                 : sheet === 'audio'
@@ -2528,18 +2528,18 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
             <button
               type="button"
               onClick={() => setSheet(null)}
-              className="min-h-[36px] px-2.5 text-[12.5px] text-[#A3A3A8] hover:text-white inline-flex items-center gap-1 cursor-pointer shrink-0"
+              className="h-9 px-3.5 rounded-full player-glass-pill text-[12px] font-medium text-white/90 hover:text-white inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition active:scale-95"
             >
-              <X className="w-4 h-4" />
+              <X className="w-3.5 h-3.5" />
               <span>Fechar</span>
             </button>
           </div>
 
           <div className="space-y-3 overflow-y-auto nuvio-scrollbar-hide text-[13px] pb-2">
-            {/* Sheet de Legendas estilo Nuvio */}
+            {/* Sheet de Legendas estilo vidro */}
             {sheet === 'subtitles' && (
               <div className="space-y-3.5">
-                <div className="flex items-center gap-1.5 p-1 rounded-xl bg-white/6 border border-white/8">
+                <div className="flex items-center gap-1.5 p-1 rounded-xl player-glass-track">
                   <button
                     type="button"
                     onClick={() => setSubSheetTab('tracks')}
@@ -2577,7 +2577,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                           type="button"
                           onClick={() => void refreshSubtitles()}
                           disabled={loadingSubtitles}
-                          className="min-h-[34px] px-3 rounded-lg bg-white/8 hover:bg-white/14 text-[11.5px] text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                          className="min-h-[34px] px-3 rounded-full player-glass-pill text-[11.5px] text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition"
                         >
                           <RefreshCw className={`w-3.5 h-3.5 ${loadingSubtitles ? 'animate-spin' : ''}`} />
                           <span>Atualizar</span>
@@ -2585,7 +2585,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                         <button
                           type="button"
                           onClick={() => localSubInputRef.current?.click()}
-                          className="min-h-[34px] px-3 rounded-lg bg-white/8 hover:bg-white/14 text-[11.5px] text-white inline-flex items-center gap-1.5 cursor-pointer"
+                          className="min-h-[34px] px-3 rounded-full player-glass-pill text-[11.5px] text-white inline-flex items-center gap-1.5 cursor-pointer transition"
                         >
                           <Upload className="w-3.5 h-3.5" />
                           <span>Carregar .SRT/.VTT</span>
@@ -2608,8 +2608,8 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                       }}
                       className={`w-full min-h-[48px] px-3.5 py-2.5 rounded-2xl flex items-center justify-between text-left cursor-pointer transition ${
                         selectedSubId === 'off'
-                          ? 'bg-white/15 border border-[var(--nuvio-accent)] text-white'
-                          : 'bg-white/5 border border-white/8 text-[#D1D1D6] hover:border-white/20'
+                          ? 'player-glass-card-active text-white'
+                          : 'player-glass-card text-white/85'
                       }`}
                     >
                       <span className="font-medium">Desligada</span>
@@ -2631,8 +2631,8 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                           }}
                           className={`w-full min-h-[48px] px-3.5 py-2.5 rounded-2xl flex items-center justify-between gap-2 text-left cursor-pointer transition ${
                             active
-                              ? 'bg-white/15 border border-[var(--nuvio-accent)] text-white'
-                              : 'bg-white/5 border border-white/8 text-[#D1D1D6] hover:border-white/20'
+                              ? 'player-glass-card-active text-white'
+                              : 'player-glass-card text-white/85'
                           }`}
                         >
                           <div className="min-w-0">
@@ -2658,8 +2658,8 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                           }}
                           className={`w-full min-h-[50px] px-3.5 py-2.5 rounded-2xl flex items-center justify-between gap-3 text-left cursor-pointer transition ${
                             active
-                              ? 'bg-white/15 border border-[var(--nuvio-accent)] text-white'
-                              : 'bg-white/5 border border-white/8 text-[#D1D1D6] hover:border-white/20'
+                              ? 'player-glass-card-active text-white'
+                              : 'player-glass-card text-white/85'
                           }`}
                         >
                           <div className="min-w-0">
@@ -2688,7 +2688,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                 ) : (
                   <div className="space-y-4">
                     {/* Prévia ao vivo */}
-                    <div className="rounded-2xl bg-black/80 border border-white/10 h-20 flex items-center justify-center px-4">
+                    <div className="rounded-2xl bg-black/45 border border-white/15 backdrop-blur-md h-20 flex items-center justify-center px-4">
                       <span
                         className="px-3 py-1 rounded-lg text-center"
                         style={{
@@ -2703,7 +2703,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                     </div>
 
                     {/* Sincronização / Delay */}
-                    <div className="p-3.5 rounded-2xl bg-white/5 border border-white/8 space-y-2.5">
+                    <div className="p-3.5 rounded-2xl player-glass-card space-y-2.5">
                       <div className="flex items-center justify-between">
                         <span className="text-[12.5px] font-medium text-white">Sincronização (atraso)</span>
                         <span className="text-[12px] font-mono-num text-white/90">
@@ -2728,7 +2728,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                                   : Math.max(-15, Math.min(15, Number((prev + btn.delta).toFixed(1)))),
                               )
                             }
-                            className="min-h-[36px] rounded-xl bg-white/8 hover:bg-white/15 text-[11.5px] font-mono-num font-medium text-white cursor-pointer transition"
+                            className="min-h-[36px] rounded-xl player-glass-pill text-[11.5px] font-mono-num font-medium text-white cursor-pointer transition"
                           >
                             {btn.label}
                           </button>
@@ -2738,8 +2738,8 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
 
                     {/* Tamanho e posição */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div className="p-3.5 rounded-2xl bg-white/5 border border-white/8">
-                        <div className="flex justify-between text-[12px] text-[#A3A3A8] mb-2">
+                      <div className="p-3.5 rounded-2xl player-glass-card">
+                        <div className="flex justify-between text-[12px] text-white/75 mb-2">
                           <span>Tamanho da fonte</span>
                           <span className="font-mono-num text-white">{subAppearance.fontSize}px</span>
                         </div>
@@ -2757,8 +2757,8 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                         />
                       </div>
 
-                      <div className="p-3.5 rounded-2xl bg-white/5 border border-white/8">
-                        <div className="flex justify-between text-[12px] text-[#A3A3A8] mb-2">
+                      <div className="p-3.5 rounded-2xl player-glass-card">
+                        <div className="flex justify-between text-[12px] text-white/75 mb-2">
                           <span>Posição vertical</span>
                           <span className="font-mono-num text-white">{subAppearance.bottomOffset}%</span>
                         </div>
@@ -2778,7 +2778,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                     </div>
 
                     {/* Fundo, Cor e Negrito */}
-                    <div className="p-3.5 rounded-2xl bg-white/5 border border-white/8 space-y-3">
+                    <div className="p-3.5 rounded-2xl player-glass-card space-y-3">
                       <div>
                         <div className="flex justify-between text-[12px] text-[#A3A3A8] mb-2">
                           <span>Opacidade do fundo</span>
@@ -2854,17 +2854,17 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
             {/* Sheet de Áudio e Reprodução */}
             {sheet === 'audio' && (
               <div className="space-y-3.5">
-                <div className="p-3.5 rounded-2xl bg-white/5 border border-white/8 space-y-2.5">
+                <div className="p-3.5 rounded-2xl player-glass-card space-y-2.5">
                   <div className="flex items-center justify-between">
                     <span className="text-[12.5px] font-medium text-white">Volume</span>
                     <div className="flex items-center gap-2">
-                      <span className="text-[12px] font-mono-num text-[#A3A3A8]">
+                      <span className="text-[12px] font-mono-num text-white/75">
                         {muted ? 'Mudo' : `${Math.round(volume * 100)}%`}
                       </span>
                       <button
                         type="button"
                         onClick={handleToggleMute}
-                        className="px-2.5 py-1 rounded-lg bg-white/10 text-[11px] text-white cursor-pointer"
+                        className="px-3 py-1 rounded-full player-glass-pill text-[11px] font-medium text-white cursor-pointer transition"
                       >
                         {muted ? 'Ativar som' : 'Silenciar'}
                       </button>
@@ -2902,8 +2902,8 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                           }}
                           className={`w-full min-h-[46px] px-3.5 py-2.5 rounded-2xl flex items-center justify-between text-left cursor-pointer transition ${
                             active
-                              ? 'bg-white/15 border border-[var(--nuvio-accent)] text-white'
-                              : 'bg-white/5 border border-white/8 text-[#D1D1D6] hover:border-white/20'
+                              ? 'player-glass-card-active text-white'
+                              : 'player-glass-card text-white/85'
                           }`}
                         >
                           <span className="font-medium truncate">{tr.name}</span>
@@ -2914,7 +2914,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                   </div>
                 )}
 
-                <div className="p-3.5 rounded-2xl bg-white/5 border border-white/8 space-y-2.5">
+                <div className="p-3.5 rounded-2xl player-glass-card space-y-2.5">
                   <div className="text-[12.5px] font-medium text-white">Proporção do vídeo</div>
                   <div className="grid grid-cols-3 gap-2">
                     {[
@@ -2926,11 +2926,15 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                         key={opt.id}
                         type="button"
                         onClick={() => setFitMode(opt.id)}
-                        className="min-h-[38px] rounded-xl text-[12px] font-medium cursor-pointer transition"
+                        className={`min-h-[38px] rounded-xl text-[12px] font-medium cursor-pointer transition ${
+                          fitMode === opt.id
+                            ? 'text-white shadow-[0_6px_18px_rgba(229,35,56,0.35),inset_0_1px_0_rgba(255,255,255,0.22)] border border-white/15'
+                            : 'player-glass-pill text-white/85'
+                        }`}
                         style={
                           fitMode === opt.id
-                            ? { backgroundColor: 'var(--nuvio-accent)', color: '#fff' }
-                            : { backgroundColor: 'rgba(255,255,255,0.08)', color: '#D1D1D6' }
+                            ? { backgroundColor: 'var(--nuvio-accent)' }
+                            : undefined
                         }
                       >
                         {opt.label}
@@ -2945,13 +2949,13 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
             {sheet === 'source' && (
               <div className="space-y-3.5">
                 {/* Velocidade integrada diretamente em Reprodução */}
-                <div className="p-3 rounded-2xl bg-white/[0.04] border border-white/8 space-y-2">
+                <div className="p-3 rounded-2xl player-glass-card space-y-2">
                   <div className="flex items-center justify-between gap-2 text-[12px]">
                     <span className="inline-flex items-center gap-1.5 font-semibold text-white">
                       <Gauge className="w-3.5 h-3.5" style={{ color: 'var(--nuvio-accent)' }} />
                       Velocidade de reprodução
                     </span>
-                    <span className="text-[11px] text-[#A3A3A8] font-mono-num">
+                    <span className="text-[11px] text-white/70 font-mono-num">
                       Termina às <strong className="text-white">{endsInfo.endTime}</strong>
                     </span>
                   </div>
@@ -2966,7 +2970,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                           className={`h-9 rounded-xl text-[12px] font-semibold font-mono-num cursor-pointer transition active:scale-95 ${
                             active
                               ? 'bg-white text-[#090909] shadow-md'
-                              : 'bg-white/[0.07] text-[#D1D1D6] hover:bg-white/[0.14]'
+                              : 'player-glass-pill text-white/85'
                           }`}
                         >
                           {sp}x
@@ -2976,7 +2980,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1.5 p-1 rounded-xl bg-white/6 border border-white/8">
+                <div className="flex items-center gap-1.5 p-1 rounded-xl player-glass-track">
                   <button
                     type="button"
                     onClick={() => setSourceSheetTab('quality')}
@@ -3004,7 +3008,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                 {sourceSheetTab === 'quality' ? (
                   <div className="space-y-2.5">
                     {/* Leitura real da velocidade da rede */}
-                    <div className="px-3.5 py-2.5 rounded-2xl bg-white/[0.04] border border-white/8 flex items-center justify-between gap-3">
+                    <div className="px-3.5 py-2.5 rounded-2xl player-glass-card flex items-center justify-between gap-3">
                       <div className="flex items-center gap-2 text-[12px] text-[#D1D1D6] min-w-0">
                         <Wifi className="w-4 h-4 text-[#22c55e] shrink-0" />
                         <span className="truncate">
@@ -3026,8 +3030,8 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                       onClick={() => handleSelectQualityOption('auto')}
                       className={`w-full p-3.5 rounded-2xl flex items-center justify-between gap-3 text-left transition cursor-pointer ${
                         isAutoQuality
-                          ? 'bg-white/15 border border-[var(--nuvio-accent)] shadow-lg'
-                          : 'bg-white/5 border border-white/8 hover:border-white/20'
+                          ? 'player-glass-card-active'
+                          : 'player-glass-card'
                       }`}
                     >
                       <div className="min-w-0">
@@ -3062,8 +3066,8 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                           onClick={() => handleSelectQualityOption(opt)}
                           className={`w-full min-h-[50px] px-3.5 py-2.5 rounded-2xl flex items-center justify-between gap-3 text-left transition cursor-pointer ${
                             active
-                              ? 'bg-white/15 border border-[var(--nuvio-accent)] shadow-lg'
-                              : 'bg-white/5 border border-white/8 hover:border-white/20'
+                              ? 'player-glass-card-active'
+                              : 'player-glass-card'
                           }`}
                         >
                           <div className="min-w-0">
@@ -3104,7 +3108,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                         type="button"
                         onClick={() => void refreshStreams(true)}
                         disabled={loadingStreams}
-                        className="min-h-[32px] px-3 rounded-lg bg-white/8 hover:bg-white/15 text-[11.5px] text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        className="min-h-[32px] px-3 rounded-full player-glass-pill text-[11.5px] text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition"
                       >
                         <RefreshCw className={`w-3.5 h-3.5 ${loadingStreams ? 'animate-spin' : ''}`} />
                         <span>Atualizar</span>
@@ -3121,8 +3125,8 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                           onClick={() => handleSwitchStream(st)}
                           className={`w-full p-3.5 rounded-2xl flex items-center justify-between gap-3 text-left transition cursor-pointer ${
                             isCurrent
-                              ? 'bg-white/15 border border-[var(--nuvio-accent)] shadow-lg'
-                              : 'bg-white/5 border border-white/8 hover:border-white/20'
+                              ? 'player-glass-card-active'
+                              : 'player-glass-card'
                           }`}
                         >
                           <div className="min-w-0">
@@ -3173,11 +3177,15 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                           key={sn}
                           type="button"
                           onClick={() => setEpisodeSheetSeason(sn)}
-                          className="min-h-[34px] shrink-0 px-3.5 py-1 rounded-full text-[12px] font-semibold cursor-pointer transition"
+                          className={`min-h-[34px] shrink-0 px-3.5 py-1 rounded-full text-[12px] font-semibold cursor-pointer transition ${
+                            active
+                              ? 'text-white border border-white/15 shadow-md'
+                              : 'player-glass-pill text-white/75'
+                          }`}
                           style={
                             active
-                              ? { backgroundColor: 'var(--nuvio-accent)', color: '#fff' }
-                              : { backgroundColor: 'rgba(255,255,255,0.08)', color: '#A3A3A8' }
+                              ? { backgroundColor: 'var(--nuvio-accent)' }
+                              : undefined
                           }
                         >
                           T{sn}
@@ -3201,8 +3209,8 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                           }}
                           className={`w-full min-h-[48px] p-3.5 rounded-2xl text-left flex items-center justify-between gap-2 cursor-pointer transition ${
                             isCurrent
-                              ? 'bg-white/15 border border-[var(--nuvio-accent)] text-white'
-                              : 'bg-white/5 border border-white/8 text-[#A3A3A8] hover:text-white'
+                              ? 'player-glass-card-active text-white'
+                              : 'player-glass-card text-white/80 hover:text-white'
                           }`}
                         >
                           <span className="truncate font-medium">

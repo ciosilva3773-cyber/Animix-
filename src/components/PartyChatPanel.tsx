@@ -335,7 +335,7 @@ export const PartyChatPanel: React.FC<PartyChatPanelProps> = ({
                   {showActions && (
                     <div
                       onClick={(e) => e.stopPropagation()}
-                      className={`mb-1 flex items-center gap-0.5 px-1.5 py-1 rounded-xl bg-[#202024] border border-white/12 shadow-xl animate-nuvio-fade ${
+                      className={`mb-1 flex items-center gap-0.5 px-1.5 py-1 rounded-xl player-glass-card shadow-xl animate-nuvio-fade ${
                         isMine ? 'self-end' : 'self-start'
                       }`}
                     >
@@ -578,9 +578,9 @@ export const PartyChatPanel: React.FC<PartyChatPanelProps> = ({
 
       {/* Gaveta integrada de GIFs / Figurinhas / Frases */}
       {drawerTab && (
-        <div className="mt-2.5 rounded-2xl bg-[#101014] border border-white/10 p-2.5 sm:p-3 animate-nuvio-fade shrink-0">
+        <div className="mt-2.5 rounded-2xl player-glass-card p-2.5 sm:p-3 animate-nuvio-fade shrink-0">
           <div className="flex items-center justify-between gap-2 mb-2">
-            <div className="flex items-center gap-1 p-0.5 rounded-xl bg-white/[0.06]">
+            <div className="flex items-center gap-1 p-0.5 rounded-xl player-glass-track">
               <button
                 type="button"
                 onClick={() => setDrawerTab('gifs')}
@@ -640,7 +640,7 @@ export const PartyChatPanel: React.FC<PartyChatPanelProps> = ({
                       if (gifMode === 'saved' || gifMode === 'link') setGifMode('trending');
                     }}
                     placeholder="Buscar GIF (rindo, choque, luta, hype...)"
-                    className="w-full h-8 pl-8 pr-7 rounded-lg bg-black/55 border border-white/10 text-[12px] text-white placeholder-[#6E6E73] outline-none focus:border-[var(--nuvio-accent)]"
+                    className="w-full h-8 pl-8 pr-7 rounded-lg bg-white/[0.07] border border-white/[0.14] text-[12px] text-white placeholder-white/40 outline-none focus:border-[var(--nuvio-accent)]"
                   />
                   {gifSearch && (
                     <button
@@ -1035,7 +1035,7 @@ export const PartyChatPanel: React.FC<PartyChatPanelProps> = ({
           onChange={(e) => setText(e.target.value)}
           placeholder="Enviar mensagem..."
           maxLength={600}
-          className="flex-1 h-10 px-3.5 rounded-xl bg-black/55 border border-white/10 text-[13px] text-white placeholder-[#6E6E73] outline-none focus:border-[var(--nuvio-accent)] min-w-0"
+          className="flex-1 h-10 px-3.5 rounded-xl bg-white/[0.07] border border-white/[0.14] backdrop-blur-md text-[13px] text-white placeholder-white/45 outline-none focus:border-[var(--nuvio-accent)] min-w-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
         />
 
         <button
