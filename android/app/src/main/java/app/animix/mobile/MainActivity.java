@@ -30,6 +30,10 @@ import android.widget.Toast;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.Manifest;
+import android.content.pm.PackageManager;
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
@@ -41,9 +45,14 @@ import com.getcapacitor.WebViewListener;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.RandomAccessFile;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.Locale;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
@@ -61,6 +70,12 @@ public class MainActivity extends BridgeActivity {
     private volatile File pendingApkFile = null;
     private volatile boolean apkDownloadInProgress = false;
     private volatile boolean waitingForInstallPermission = false;
+
+    private static final int REQ_STORAGE_PERMISSION = 4201;
+    private final ExecutorService downloadExecutor = Executors.newFixedThreadPool(2);
+    private final ConcurrentHashMap<String, AtomicBoolean> downloadPauseFlags = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, AtomicBoolean> downloadCancelFlags = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, File> downloadActiveFiles = new ConcurrentHashMap<>();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -99,7 +114,173 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onDestroy() {
         dismissAuthPopup();
+        for (AtomicBoolean flag : downloadPauseFlags.values()) {
+            flag.set(true);
+        }
+        downloadExecutor.shutdownNow();
         super.onDestroy();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_STORAGE_PERMISSION) {
+            boolean granted = hasStoragePermissionInternal();
+            emitStoragePermissionEvent(granted);
+        }
+    }
+
+    private String[] getRequiredStoragePermissions() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            return new String[] { Manifest.permission.READ_MEDIA_VIDEO };
+        }
+        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P) {
+            return new String[] {
+                Manifest.permission.READ_EXTERNAL_STORAGE,
+                Manifest.permission.WRITE_EXTERNAL_STORAGE
+            };
+        }
+        return new String[] { Manifest.permission.READ_EXTERNAL_STORAGE };
+    }
+
+    private boolean hasStoragePermissionInternal() {
+        String[] perms = getRequiredStoragePermissions();
+        for (String perm : perms) {
+            if (ContextCompat.checkSelfPermission(this, perm) != PackageManager.PERMISSION_GRANTED) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private void emitStoragePermissionEvent(final boolean granted) {
+        if (this.bridge == null || this.bridge.getWebView() == null) return;
+        final WebView webView = this.bridge.getWebView();
+        final String js =
+            "(function(){window.dispatchEvent(new CustomEvent('animix-storage-permission',{detail:{granted:" +
+            granted +
+            "}}));})();";
+        webView.post(() -> webView.evaluateJavascript(js, null));
+    }
+
+    private File getOrCreateAnimixDownloadsDir() {
+        try {
+            File appExtDir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+            if (appExtDir != null) {
+                File animixAppDir = new File(appExtDir, "Animix");
+                if (animixAppDir.exists() || animixAppDir.mkdirs()) {
+                    return animixAppDir;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        try {
+            File publicDownloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+            if (publicDownloads != null) {
+                File animixDir = new File(publicDownloads, "Animix");
+                if (animixDir.exists() || animixDir.mkdirs()) {
+                    File probe = new File(animixDir, ".write_test");
+                    try (FileOutputStream fos = new FileOutputStream(probe)) {
+                        fos.write(1);
+                    }
+                    //noinspection ResultOfMethodCallIgnored
+                    probe.delete();
+                    return animixDir;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        File fallback = new File(getFilesDir(), "AnimixDownloads");
+        if (!fallback.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            fallback.mkdirs();
+        }
+        return fallback;
+    }
+
+    private String sanitizeDownloadFilename(String rawName, String mimeType) {
+        String clean = (rawName != null && !rawName.trim().isEmpty())
+            ? rawName.trim()
+            : "animix_episode.mp4";
+        clean = clean.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_").replaceAll("\\s+", " ").trim();
+        if (clean.startsWith(".")) {
+            clean = "animix_" + clean.substring(1);
+        }
+        if (clean.length() > 140) {
+            int dot = clean.lastIndexOf('.');
+            String ext = dot > 0 && clean.length() - dot <= 6 ? clean.substring(dot) : ".mp4";
+            clean = clean.substring(0, 130) + ext;
+        }
+        if (!clean.contains(".")) {
+            if (mimeType != null && mimeType.contains("matroska")) {
+                clean += ".mkv";
+            } else if (mimeType != null && mimeType.contains("webm")) {
+                clean += ".webm";
+            } else {
+                clean += ".mp4";
+            }
+        }
+        return clean;
+    }
+
+    private boolean isPathInsideAnimixDir(File file) {
+        try {
+            String target = file.getCanonicalPath();
+            File appDir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+            if (appDir != null) {
+                String base = new File(appDir, "Animix").getCanonicalPath();
+                if (target.startsWith(base + File.separator)) return true;
+            }
+            File pubDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+            if (pubDir != null) {
+                String base = new File(pubDir, "Animix").getCanonicalPath();
+                if (target.startsWith(base + File.separator)) return true;
+            }
+            String internalBase = new File(getFilesDir(), "AnimixDownloads").getCanonicalPath();
+            return target.startsWith(internalBase + File.separator);
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private String buildLocalPlaybackUrl(File file) {
+        if (file == null || !file.exists()) return "";
+        String serverUrl = (this.bridge != null && this.bridge.getServerUrl() != null)
+            ? this.bridge.getServerUrl()
+            : "https://localhost";
+        String absPath = file.getAbsolutePath();
+        if (!absPath.startsWith("/")) {
+            absPath = "/" + absPath;
+        }
+        return serverUrl + "/_capacitor_file_" + absPath;
+    }
+
+    private void emitInAppDownloadEvent(
+        final String id,
+        final String status,
+        final int progress,
+        final long downloadedBytes,
+        final long totalBytes,
+        final String localPath,
+        final String playbackUrl,
+        final String folderPath,
+        final String error
+    ) {
+        if (this.bridge == null || this.bridge.getWebView() == null) return;
+        final WebView webView = this.bridge.getWebView();
+        final String js =
+            "(function(){window.dispatchEvent(new CustomEvent('animix-download-progress',{detail:{" +
+            "id:" + JSONObject.quote(id != null ? id : "") + "," +
+            "status:" + JSONObject.quote(status != null ? status : "downloading") + "," +
+            "progress:" + progress + "," +
+            "downloadedBytes:" + downloadedBytes + "," +
+            "totalBytes:" + totalBytes + "," +
+            "localPath:" + JSONObject.quote(localPath != null ? localPath : "") + "," +
+            "playbackUrl:" + JSONObject.quote(playbackUrl != null ? playbackUrl : "") + "," +
+            "folderPath:" + JSONObject.quote(folderPath != null ? folderPath : "") + "," +
+            "error:" + JSONObject.quote(error != null ? error : "") +
+            "}}));})();";
+        webView.post(() -> webView.evaluateJavascript(js, null));
     }
 
     private void configureSystemBars(boolean landscapeImmersive) {
@@ -513,6 +694,249 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public boolean downloadMedia(final String fileUrl, final String filename, final String title, final String mimeType) {
             return downloadFileWithManager(fileUrl, filename, title, mimeType);
+        }
+
+        @JavascriptInterface
+        public boolean hasStoragePermission() {
+            return hasStoragePermissionInternal();
+        }
+
+        @JavascriptInterface
+        public void requestStoragePermission() {
+            runOnUiThread(() -> {
+                if (hasStoragePermissionInternal()) {
+                    emitStoragePermissionEvent(true);
+                    return;
+                }
+                ActivityCompat.requestPermissions(
+                    MainActivity.this,
+                    getRequiredStoragePermissions(),
+                    REQ_STORAGE_PERMISSION
+                );
+            });
+        }
+
+        @JavascriptInterface
+        public String getDownloadsDirPath() {
+            return getOrCreateAnimixDownloadsDir().getAbsolutePath();
+        }
+
+        @JavascriptInterface
+        public String getLocalPlaybackUrl(final String localPath) {
+            if (localPath == null || localPath.trim().isEmpty()) return "";
+            File file = new File(localPath.trim());
+            if (!file.exists() || !isPathInsideAnimixDir(file)) return "";
+            return buildLocalPlaybackUrl(file);
+        }
+
+        @JavascriptInterface
+        public boolean startInAppDownload(
+            final String id,
+            final String fileUrl,
+            final String filename,
+            final String title,
+            final String mimeType
+        ) {
+            if (id == null || id.trim().isEmpty() || fileUrl == null || fileUrl.trim().isEmpty()) {
+                return false;
+            }
+            final String cleanId = id.trim();
+            final String cleanUrl = fileUrl.trim();
+            if (!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://")) {
+                emitInAppDownloadEvent(cleanId, "failed", 0, 0, 0, "", "", "", "Link inválido para download offline.");
+                return false;
+            }
+
+            final File dir = getOrCreateAnimixDownloadsDir();
+            final String folderPath = dir.getAbsolutePath();
+            final String safeName = sanitizeDownloadFilename(filename, mimeType);
+            final File destFile = new File(dir, safeName);
+
+            final AtomicBoolean paused = new AtomicBoolean(false);
+            final AtomicBoolean cancelled = new AtomicBoolean(false);
+            downloadPauseFlags.put(cleanId, paused);
+            downloadCancelFlags.put(cleanId, cancelled);
+            downloadActiveFiles.put(cleanId, destFile);
+
+            long existingBytes = destFile.exists() ? destFile.length() : 0L;
+            emitInAppDownloadEvent(cleanId, "downloading", 0, existingBytes, 0, destFile.getAbsolutePath(), "", folderPath, "");
+
+            downloadExecutor.execute(() -> {
+                HttpURLConnection conn = null;
+                try {
+                    String currentUrl = cleanUrl;
+                    int redirects = 0;
+                    int code = -1;
+                    long resumeFrom = destFile.exists() ? destFile.length() : 0L;
+
+                    while (redirects < 6) {
+                        URL url = new URL(currentUrl);
+                        conn = (HttpURLConnection) url.openConnection();
+                        conn.setInstanceFollowRedirects(false);
+                        conn.setConnectTimeout(20000);
+                        conn.setReadTimeout(45000);
+                        conn.setRequestProperty("User-Agent", "Animix-Android/1.0");
+                        if (resumeFrom > 0) {
+                            conn.setRequestProperty("Range", "bytes=" + resumeFrom + "-");
+                        }
+                        conn.connect();
+                        code = conn.getResponseCode();
+
+                        if (
+                            code == HttpURLConnection.HTTP_MOVED_PERM ||
+                            code == HttpURLConnection.HTTP_MOVED_TEMP ||
+                            code == HttpURLConnection.HTTP_SEE_OTHER ||
+                            code == 307 ||
+                            code == 308
+                        ) {
+                            String location = conn.getHeaderField("Location");
+                            conn.disconnect();
+                            conn = null;
+                            if (location == null || location.isEmpty()) {
+                                throw new Exception("Redirecionamento inválido ao baixar.");
+                            }
+                            currentUrl = new URL(url, location).toString();
+                            redirects++;
+                            continue;
+                        }
+                        break;
+                    }
+
+                    if (conn == null || (code != HttpURLConnection.HTTP_OK && code != HttpURLConnection.HTTP_PARTIAL && code != 416)) {
+                        throw new Exception("Servidor retornou HTTP " + code + ".");
+                    }
+
+                    if (code == 416 && destFile.exists() && destFile.length() > 1024) {
+                        String pbUrl = buildLocalPlaybackUrl(destFile);
+                        emitInAppDownloadEvent(cleanId, "completed", 100, destFile.length(), destFile.length(), destFile.getAbsolutePath(), pbUrl, folderPath, "");
+                        return;
+                    }
+
+                    boolean append = (code == HttpURLConnection.HTTP_PARTIAL && resumeFrom > 0);
+                    long contentLen = conn.getContentLengthLong();
+                    long totalBytes = append
+                        ? (contentLen > 0 ? resumeFrom + contentLen : 0L)
+                        : (contentLen > 0 ? contentLen : 0L);
+
+                    if (!append) {
+                        resumeFrom = 0L;
+                    }
+
+                    try (InputStream in = conn.getInputStream();
+                         RandomAccessFile raf = new RandomAccessFile(destFile, "rw")) {
+                        if (append) {
+                            raf.seek(resumeFrom);
+                        } else {
+                            raf.setLength(0L);
+                        }
+
+                        byte[] buffer = new byte[16384];
+                        long downloaded = resumeFrom;
+                        long lastEmitMs = 0;
+                        int lastPercent = -1;
+                        int read;
+                        while ((read = in.read(buffer)) != -1) {
+                            if (cancelled.get()) {
+                                try {
+                                    raf.close();
+                                } catch (Exception ignored) {
+                                }
+                                if (destFile.exists() && isPathInsideAnimixDir(destFile)) {
+                                    //noinspection ResultOfMethodCallIgnored
+                                    destFile.delete();
+                                }
+                                emitInAppDownloadEvent(cleanId, "failed", 0, 0, totalBytes, "", "", folderPath, "Download cancelado.");
+                                return;
+                            }
+                            if (paused.get()) {
+                                int pPct = totalBytes > 0 ? (int) Math.min(99, (downloaded * 100L) / totalBytes) : 0;
+                                emitInAppDownloadEvent(cleanId, "paused", pPct, downloaded, totalBytes, destFile.getAbsolutePath(), "", folderPath, "");
+                                return;
+                            }
+                            raf.write(buffer, 0, read);
+                            downloaded += read;
+                            long now = System.currentTimeMillis();
+                            int pct = totalBytes > 0 ? (int) Math.min(99, (downloaded * 100L) / totalBytes) : -1;
+                            if (now - lastEmitMs > 280 || (pct >= 0 && pct != lastPercent && pct % 5 == 0)) {
+                                lastEmitMs = now;
+                                lastPercent = pct;
+                                emitInAppDownloadEvent(cleanId, "downloading", Math.max(0, pct), downloaded, totalBytes, destFile.getAbsolutePath(), "", folderPath, "");
+                            }
+                        }
+                        if (!destFile.exists() || destFile.length() < 1024) {
+                            throw new Exception("O arquivo baixado ficou vazio ou incompleto.");
+                        }
+                        long finalLen = destFile.length();
+                        String pbUrl = buildLocalPlaybackUrl(destFile);
+                        emitInAppDownloadEvent(cleanId, "completed", 100, finalLen, Math.max(finalLen, totalBytes), destFile.getAbsolutePath(), pbUrl, folderPath, "");
+                    }
+                } catch (Exception e) {
+                    if (cancelled.get()) {
+                        if (destFile.exists() && isPathInsideAnimixDir(destFile)) {
+                            //noinspection ResultOfMethodCallIgnored
+                            destFile.delete();
+                        }
+                        emitInAppDownloadEvent(cleanId, "failed", 0, 0, 0, "", "", folderPath, "Download cancelado.");
+                    } else if (paused.get()) {
+                        long cur = destFile.exists() ? destFile.length() : 0L;
+                        emitInAppDownloadEvent(cleanId, "paused", 0, cur, 0, destFile.getAbsolutePath(), "", folderPath, "");
+                    } else {
+                        String msg = e.getMessage() != null && !e.getMessage().isEmpty()
+                            ? e.getMessage()
+                            : "Falha ao baixar episódio.";
+                        emitInAppDownloadEvent(cleanId, "failed", 0, destFile.exists() ? destFile.length() : 0L, 0, destFile.getAbsolutePath(), "", folderPath, msg);
+                    }
+                } finally {
+                    if (conn != null) {
+                        conn.disconnect();
+                    }
+                    downloadPauseFlags.remove(cleanId);
+                    downloadCancelFlags.remove(cleanId);
+                    downloadActiveFiles.remove(cleanId);
+                }
+            });
+
+            return true;
+        }
+
+        @JavascriptInterface
+        public void pauseInAppDownload(final String id) {
+            if (id == null) return;
+            AtomicBoolean flag = downloadPauseFlags.get(id.trim());
+            if (flag != null) {
+                flag.set(true);
+            }
+        }
+
+        @JavascriptInterface
+        public void cancelInAppDownload(final String id) {
+            if (id == null) return;
+            String cleanId = id.trim();
+            AtomicBoolean flag = downloadCancelFlags.get(cleanId);
+            if (flag != null) {
+                flag.set(true);
+            }
+            File f = downloadActiveFiles.get(cleanId);
+            if (f != null && f.exists() && isPathInsideAnimixDir(f)) {
+                //noinspection ResultOfMethodCallIgnored
+                f.delete();
+            }
+        }
+
+        @JavascriptInterface
+        public boolean deleteInAppDownload(final String id, final String localPath) {
+            if (id != null) {
+                cancelInAppDownload(id);
+            }
+            if (localPath == null || localPath.trim().isEmpty()) {
+                return true;
+            }
+            File f = new File(localPath.trim());
+            if (!f.exists()) return true;
+            if (!isPathInsideAnimixDir(f)) {
+                return false;
+            }
+            return f.delete();
         }
 
         @JavascriptInterface

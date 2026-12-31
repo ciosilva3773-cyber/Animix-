@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
   Download,
+  HardDrive,
   Info,
   Lock,
   Play,
@@ -14,6 +15,7 @@ import {
 } from 'lucide-react';
 import type { User } from '../services/firebase';
 import {
+  AutoClearCacheInterval,
   InstalledAddon,
   LibraryItem,
   MetaPreview,
@@ -21,6 +23,11 @@ import {
   NuvioSettingsState,
   ProfileWatchStats,
 } from '../types/nuvio';
+import {
+  clearAllAppCaches,
+  formatCacheSize,
+  getTotalAppCacheSizeBytes,
+} from '../utils/cacheManager';
 import type { VersionCheckResponse } from '../data/appVersion';
 import { APP_RELEASE } from '../data/appVersion';
 import { SUGGESTED_ADDONS } from '../data/seedCatalog';
@@ -511,6 +518,15 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
               </button>
             </div>
           </div>
+
+          <CacheSettingsSection
+            interval={settings.player.autoClearCacheInterval ?? 'off'}
+            lastClearedAt={settings.player.lastCacheClearedAt}
+            onChangeInterval={(next) =>
+              onUpdatePlayerSettings({ autoClearCacheInterval: next })
+            }
+            onCleared={(ts) => onUpdatePlayerSettings({ lastCacheClearedAt: ts })}
+          />
         </div>
       )}
 
@@ -553,3 +569,128 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
     </div>
   );
 });
+
+interface CacheSettingsSectionProps {
+  interval: AutoClearCacheInterval;
+  lastClearedAt?: number;
+  onChangeInterval: (next: AutoClearCacheInterval) => void;
+  onCleared: (ts: number) => void;
+}
+
+const CACHE_INTERVAL_OPTIONS: Array<{ id: AutoClearCacheInterval; label: string }> = [
+  { id: 'off', label: 'Desativado' },
+  { id: 'on_launch', label: 'Ao abrir o app' },
+  { id: 'daily', label: 'Diariamente' },
+  { id: 'weekly', label: 'Semanalmente' },
+];
+
+const CacheSettingsSection: React.FC<CacheSettingsSectionProps> = ({
+  interval,
+  lastClearedAt,
+  onChangeInterval,
+  onCleared,
+}) => {
+  const [sizeBytes, setSizeBytes] = useState<number>(0);
+  const [clearing, setClearing] = useState(false);
+  const [feedback, setFeedback] = useState<string | null>(null);
+
+  const refreshSize = async () => {
+    try {
+      const info = await getTotalAppCacheSizeBytes();
+      setSizeBytes(info.bytes);
+    } catch {
+      setSizeBytes(0);
+    }
+  };
+
+  useEffect(() => {
+    void refreshSize();
+  }, []);
+
+  const handleClear = async () => {
+    if (clearing) return;
+    setClearing(true);
+    setFeedback(null);
+    try {
+      const res = await clearAllAppCaches();
+      const now = Date.now();
+      onCleared(now);
+      await refreshSize();
+      setFeedback(
+        `Cache limpo (${formatCacheSize(res.freedBytes)} liberados). Seus dados e downloads foram mantidos.`,
+      );
+    } catch {
+      setFeedback('Não foi possível limpar o cache agora.');
+    } finally {
+      setClearing(false);
+    }
+  };
+
+  const formattedLast = lastClearedAt
+    ? new Date(lastClearedAt).toLocaleString('pt-BR', {
+        day: '2-digit',
+        month: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    : 'Nunca';
+
+  return (
+    <div className="rounded-2xl bg-[#171717] border border-white/10 p-4 space-y-4 mt-2">
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <span className="w-9 h-9 rounded-xl bg-white/8 text-white/90 flex items-center justify-center shrink-0">
+            <HardDrive className="w-4 h-4" />
+          </span>
+          <div className="min-w-0">
+            <div className="text-[13.5px] font-semibold text-white">Armazenamento e cache</div>
+            <div className="text-[11.5px] text-[#A3A3A8] tabular-nums">
+              Cache atual: <span className="text-white/90 font-medium">{formatCacheSize(sizeBytes)}</span> · Última limpeza: {formattedLast}
+            </div>
+          </div>
+        </div>
+        <button
+          type="button"
+          disabled={clearing}
+          onClick={() => void handleClear()}
+          className="h-9 px-3.5 rounded-xl bg-[var(--nuvio-accent)] text-white text-[12px] font-semibold hover:brightness-110 active:scale-95 transition cursor-pointer shrink-0 disabled:opacity-60 inline-flex items-center gap-1.5"
+        >
+          <Trash2 className="w-3.5 h-3.5" />
+          <span>{clearing ? 'Limpando...' : 'Limpar agora'}</span>
+        </button>
+      </div>
+
+      {feedback && (
+        <div className="rounded-xl bg-[#22c55e]/12 border border-[#22c55e]/30 px-3 py-2 text-[11.5px] text-[#86efac]">
+          {feedback}
+        </div>
+      )}
+
+      <div className="space-y-2">
+        <div className="text-[12px] text-[#A3A3A8]">Limpeza automática</div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          {CACHE_INTERVAL_OPTIONS.map((opt) => {
+            const active = interval === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => onChangeInterval(opt.id)}
+                className={`h-9 px-2.5 rounded-xl text-[12px] font-medium border transition cursor-pointer ${
+                  active
+                    ? 'bg-white text-[#090909] border-white font-semibold'
+                    : 'bg-[#202020] text-[#A3A3A8] border-white/8 hover:text-white hover:border-white/20'
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+        <p className="text-[11px] text-[#6E6E73] leading-relaxed">
+          Remove apenas caches temporários de catálogos, fontes e traduções. Suas listas, perfis, histórico e episódios baixados permanecem intactos.
+        </p>
+      </div>
+    </div>
+  );
+};

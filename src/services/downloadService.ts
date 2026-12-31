@@ -1,5 +1,14 @@
 import { EpisodeVideo, MetaPreview, StreamItem } from '../types/nuvio';
-import '../utils/nativeBridge';
+import {
+  AnimixDownloadProgressEvent,
+  getNativeDownloadsDirPath,
+  getNativeLocalPlaybackUrl,
+  requestNativeStoragePermission,
+} from '../utils/nativeBridge';
+
+export const OFFLINE_MEDIA_CACHE_NAME = 'animix-offline-media-v1';
+
+const activeWebControllers = new Map<string, AbortController>();
 
 export function parseSizeLabelToBytes(sizeLabel?: string): number {
   if (!sizeLabel) return 0;
@@ -15,7 +24,7 @@ export function parseSizeLabelToBytes(sizeLabel?: string): number {
   return Math.round(val);
 }
 
-function detectExtensionAndMime(url: string): { ext: string; mime: string } {
+export function detectExtensionAndMime(url: string): { ext: string; mime: string } {
   const cleanPath = url.split('?')[0].split('#')[0].toLowerCase();
   if (cleanPath.endsWith('.mkv')) return { ext: '.mkv', mime: 'video/x-matroska' };
   if (cleanPath.endsWith('.webm')) return { ext: '.webm', mime: 'video/webm' };
@@ -56,8 +65,10 @@ export interface RealDownloadResult {
   success: boolean;
   filename: string;
   url: string;
-  mode: 'native' | 'browser' | 'magnet' | 'hls_unsupported';
+  mode: 'native_in_app' | 'web_in_app' | 'magnet' | 'hls_unsupported';
   message: string;
+  folderPath?: string;
+  mimeType?: string;
 }
 
 export function canStreamBeDownloaded(stream: StreamItem): boolean {
@@ -82,11 +93,28 @@ export function openMagnetLink(magnetUrl: string, title = 'Torrent'): boolean {
   }
 }
 
-export function startMediaDownload(
+export function getOfflineFolderLabel(): string {
+  const nativePath = getNativeDownloadsDirPath();
+  if (nativePath) return nativePath;
+  return 'Armazenamento interno do app (Animix Offline)';
+}
+
+function getWebCacheRequestKey(downloadId: string): string {
+  return `https://animix.offline/${encodeURIComponent(downloadId)}`;
+}
+
+/**
+ * Inicia download dentro do próprio aplicativo (estilo Nuvio):
+ * - No Android nativo: solicita permissão de armazenamento, cria a pasta Animix e baixa direto com progresso real + retomada Range.
+ * - Na Web/PWA: baixa via stream Fetch para o Cache API offline dedicado do app com progresso real.
+ */
+export async function startInAppMediaDownload(
+  downloadId: string,
   meta: MetaPreview,
   stream: StreamItem,
-  episode?: EpisodeVideo,
-): RealDownloadResult {
+  episode: EpisodeVideo | undefined,
+  onProgress: (ev: AnimixDownloadProgressEvent) => void,
+): Promise<RealDownloadResult> {
   const targetUrl = (stream.url || stream.externalUrl || '').trim();
   const displayTitle = episode
     ? `${meta.name} - Ep. ${episode.absoluteEpisode ?? episode.episode}`
@@ -114,12 +142,11 @@ export function startMediaDownload(
       success: false,
       filename: buildDownloadFilename(meta, episode, stream.quality),
       url: '',
-      mode: 'browser',
+      mode: 'web_in_app',
       message: 'Esta fonte não possui link direto disponível para download.',
     };
   }
 
-  // Magnet direto no campo url
   if (targetUrl.startsWith('magnet:')) {
     const filename = buildDownloadFilename(meta, episode, stream.quality, '.mp4');
     const opened = openMagnetLink(targetUrl, displayTitle);
@@ -134,7 +161,6 @@ export function startMediaDownload(
     };
   }
 
-  // Playlists HLS (.m3u8) não podem ser salvas como um único arquivo .mp4 pelo DownloadManager
   const lowerClean = targetUrl.split('?')[0].toLowerCase();
   if (lowerClean.endsWith('.m3u8') || lowerClean.endsWith('.mpd')) {
     return {
@@ -143,55 +169,252 @@ export function startMediaDownload(
       url: targetUrl,
       mode: 'hls_unsupported',
       message:
-        'Esta fonte é streaming segmentado (HLS) e não pode ser baixada diretamente. Escolha outra fonte (MP4/MKV ou Magnet).',
+        'Esta fonte é streaming segmentado (HLS). Escolha uma fonte MP4/MKV para baixar offline dentro do app.',
     };
   }
 
   const { ext, mime } = detectExtensionAndMime(targetUrl);
   const filename = buildDownloadFilename(meta, episode, stream.quality, ext);
 
-  // 1. App Android nativo (DownloadManager real com barra de notificação)
-  if (typeof window !== 'undefined' && window.AnimixNative?.downloadMedia) {
+  // 1. Android Nativo: motor embutido (cria pasta Animix, sem downloader externo)
+  if (typeof window !== 'undefined' && window.AnimixNative?.startInAppDownload) {
     try {
-      const handled = window.AnimixNative.downloadMedia(targetUrl, filename, displayTitle, mime);
-      if (handled) {
+      await requestNativeStoragePermission();
+      const folderPath = getNativeDownloadsDirPath() ?? 'Downloads/Animix';
+      const started = window.AnimixNative.startInAppDownload(
+        downloadId,
+        targetUrl,
+        filename,
+        displayTitle,
+        mime,
+      );
+      if (started) {
         return {
           success: true,
           filename,
           url: targetUrl,
-          mode: 'native',
-          message: `Download iniciado: ${filename}`,
+          mode: 'native_in_app',
+          folderPath,
+          mimeType: mime,
+          message: `Baixando no Animix (${filename})`,
         };
       }
     } catch (err) {
-      console.warn('Erro ao chamar download nativo:', err);
+      console.warn('Erro ao iniciar download interno Android:', err);
     }
   }
 
-  // 2. Navegador web / PWA: dispara download real via âncora
-  try {
-    const a = document.createElement('a');
-    a.href = targetUrl;
-    a.download = filename;
-    a.rel = 'noopener noreferrer';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-
-    return {
-      success: true,
-      filename,
-      url: targetUrl,
-      mode: 'browser',
-      message: `Download iniciado: ${filename}`,
-    };
-  } catch {
-    return {
-      success: false,
-      filename,
-      url: targetUrl,
-      mode: 'browser',
-      message: 'Não foi possível iniciar o download automaticamente. Tente copiar o link.',
-    };
+  // 2. Web / PWA: download interno com progresso real via Fetch + Cache API offline
+  const existingCtrl = activeWebControllers.get(downloadId);
+  if (existingCtrl) {
+    existingCtrl.abort();
   }
+  const controller = new AbortController();
+  activeWebControllers.set(downloadId, controller);
+
+  void (async () => {
+    try {
+      const response = await fetch(targetUrl, {
+        signal: controller.signal,
+        credentials: 'omit',
+      });
+      if (!response.ok) {
+        throw new Error(`Servidor retornou HTTP ${response.status}`);
+      }
+      const totalBytes = Number(response.headers.get('content-length') || 0);
+      const reader = response.body?.getReader();
+
+      if (!reader) {
+        const blob = await response.blob();
+        if (typeof caches !== 'undefined') {
+          const cache = await caches.open(OFFLINE_MEDIA_CACHE_NAME);
+          await cache.put(
+            getWebCacheRequestKey(downloadId),
+            new Response(blob, { headers: { 'Content-Type': blob.type || mime } }),
+          );
+        }
+        const playbackUrl = URL.createObjectURL(blob);
+        onProgress({
+          id: downloadId,
+          status: 'completed',
+          progress: 100,
+          downloadedBytes: blob.size,
+          totalBytes: blob.size,
+          localPath: getWebCacheRequestKey(downloadId),
+          playbackUrl,
+          folderPath: 'Animix Offline (Cache do App)',
+        });
+        return;
+      }
+
+      const chunks: BlobPart[] = [];
+      let received = 0;
+      let lastEmit = 0;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          chunks.push(value);
+          received += value.byteLength;
+          const now = Date.now();
+          if (now - lastEmit > 250) {
+            lastEmit = now;
+            const pct = totalBytes > 0 ? Math.min(99, Math.round((received * 100) / totalBytes)) : 0;
+            onProgress({
+              id: downloadId,
+              status: 'downloading',
+              progress: pct,
+              downloadedBytes: received,
+              totalBytes,
+              localPath: '',
+              playbackUrl: '',
+              folderPath: 'Animix Offline (Cache do App)',
+            });
+          }
+        }
+      }
+
+      const blob = new Blob(chunks, { type: response.headers.get('content-type') || mime });
+      if (typeof caches !== 'undefined') {
+        const cache = await caches.open(OFFLINE_MEDIA_CACHE_NAME);
+        await cache.put(
+          getWebCacheRequestKey(downloadId),
+          new Response(blob, { headers: { 'Content-Type': blob.type || mime } }),
+        );
+      }
+      const playbackUrl = URL.createObjectURL(blob);
+      onProgress({
+        id: downloadId,
+        status: 'completed',
+        progress: 100,
+        downloadedBytes: blob.size,
+        totalBytes: Math.max(blob.size, totalBytes),
+        localPath: getWebCacheRequestKey(downloadId),
+        playbackUrl,
+        folderPath: 'Animix Offline (Cache do App)',
+      });
+    } catch (err) {
+      if (controller.signal.aborted) {
+        onProgress({
+          id: downloadId,
+          status: 'paused',
+          progress: 0,
+          downloadedBytes: 0,
+          totalBytes: 0,
+          localPath: '',
+          playbackUrl: '',
+          folderPath: 'Animix Offline (Cache do App)',
+        });
+        return;
+      }
+      const msg =
+        err instanceof Error && err.message
+          ? `Falha ao salvar no navegador (${err.message}). No app Android o download direto é salvo na pasta Animix.`
+          : 'Servidor bloqueou o download offline no navegador. Use o APK Android para salvar localmente.';
+      onProgress({
+        id: downloadId,
+        status: 'failed',
+        progress: 0,
+        downloadedBytes: 0,
+        totalBytes: 0,
+        localPath: '',
+        playbackUrl: '',
+        folderPath: 'Animix Offline (Cache do App)',
+        error: msg,
+      });
+    } finally {
+      activeWebControllers.delete(downloadId);
+    }
+  })();
+
+  return {
+    success: true,
+    filename,
+    url: targetUrl,
+    mode: 'web_in_app',
+    folderPath: 'Animix Offline (Cache do App)',
+    mimeType: mime,
+    message: `Baixando offline no Animix: ${filename}`,
+  };
+}
+
+export function pauseInAppDownload(id: string): void {
+  if (typeof window !== 'undefined' && window.AnimixNative?.pauseInAppDownload) {
+    window.AnimixNative.pauseInAppDownload(id);
+  }
+  const ctrl = activeWebControllers.get(id);
+  if (ctrl) {
+    ctrl.abort();
+    activeWebControllers.delete(id);
+  }
+}
+
+export async function deleteInAppDownload(id: string, localPath?: string): Promise<void> {
+  const ctrl = activeWebControllers.get(id);
+  if (ctrl) {
+    ctrl.abort();
+    activeWebControllers.delete(id);
+  }
+  if (typeof window !== 'undefined' && window.AnimixNative?.deleteInAppDownload) {
+    window.AnimixNative.deleteInAppDownload(id, localPath || '');
+  }
+  if (typeof caches !== 'undefined') {
+    try {
+      const cache = await caches.open(OFFLINE_MEDIA_CACHE_NAME);
+      await cache.delete(getWebCacheRequestKey(id));
+    } catch {
+      // ignora erro ao remover do cache offline
+    }
+  }
+}
+
+/**
+ * Resolve a melhor URL reproduzível dentro do Player para um item baixado offline.
+ */
+export async function resolveOfflinePlaybackUrl(dl: {
+  id: string;
+  localPath?: string;
+  playbackUrl?: string;
+  videoUrl?: string;
+  isCachedInWeb?: boolean;
+}): Promise<string> {
+  if (dl.localPath) {
+    const nativeUrl = getNativeLocalPlaybackUrl(dl.localPath);
+    if (nativeUrl) return nativeUrl;
+  }
+  if (dl.playbackUrl && (dl.playbackUrl.includes('/_capacitor_file_') || dl.playbackUrl.startsWith('blob:'))) {
+    return dl.playbackUrl;
+  }
+  if ((dl.isCachedInWeb || dl.localPath?.startsWith('https://animix.offline/')) && typeof caches !== 'undefined') {
+    try {
+      const cache = await caches.open(OFFLINE_MEDIA_CACHE_NAME);
+      const res = await cache.match(getWebCacheRequestKey(dl.id));
+      if (res) {
+        const blob = await res.blob();
+        return URL.createObjectURL(blob);
+      }
+    } catch {
+      // fallback abaixo
+    }
+  }
+  return dl.playbackUrl || dl.videoUrl || '';
+}
+
+/** Compatibilidade com chamadas existentes */
+export function startMediaDownload(
+  meta: MetaPreview,
+  stream: StreamItem,
+  episode?: EpisodeVideo,
+): RealDownloadResult {
+  const { ext, mime } = detectExtensionAndMime((stream.url || stream.externalUrl || '').trim());
+  const filename = buildDownloadFilename(meta, episode, stream.quality, ext);
+  return {
+    success: Boolean(stream.url || stream.externalUrl || stream.infoHash),
+    filename,
+    url: (stream.url || stream.externalUrl || '').trim(),
+    mode: 'native_in_app',
+    mimeType: mime,
+    message: `Baixando no Animix: ${filename}`,
+  };
 }

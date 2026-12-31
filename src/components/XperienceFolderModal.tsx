@@ -82,8 +82,17 @@ export const XperienceFolderModal: React.FC<XperienceFolderModalProps> = ({
   }, [folder.slug]);
 
   return (
-    <div className="fixed inset-0 z-[72] bg-black/80 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-5">
-      <div className="w-full sm:max-w-4xl rounded-t-3xl sm:rounded-3xl bg-[#0F0F11] border border-white/12 overflow-hidden animate-nuvio-sheet max-h-[90vh] flex flex-col">
+    <div
+      className="fixed inset-0 z-[72] bg-black/80 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-5 animate-animix-backdrop"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label={folder.title}
+    >
+      <div
+        className="w-full sm:max-w-4xl rounded-t-3xl sm:rounded-3xl bg-[#0F0F11] border border-white/12 overflow-hidden animate-nuvio-sheet max-h-[90vh] flex flex-col"
+        onClick={(e) => e.stopPropagation()}
+      >
         {/* Cabeçalho Dark Cinematográfico com arte real do anime */}
         <div
           className="relative px-5 sm:px-7 py-7 sm:py-8 shrink-0 overflow-hidden border-b border-white/10 bg-[#17171B]"
@@ -110,7 +119,7 @@ export const XperienceFolderModal: React.FC<XperienceFolderModalProps> = ({
               background: `radial-gradient(circle at top left, ${accent} 0%, transparent 55%)`,
             }}
           />
-          <div className="relative z-10 flex items-center gap-4 pr-12">
+          <div className="relative z-10 flex items-center gap-4 pr-14">
             <span
               className="w-12 h-12 rounded-2xl shrink-0 flex items-center justify-center border border-white/15 bg-black/50 backdrop-blur-md shadow-lg"
               style={{ color: accent }}
@@ -128,11 +137,14 @@ export const XperienceFolderModal: React.FC<XperienceFolderModalProps> = ({
           </div>
           <button
             type="button"
-            onClick={onClose}
-            className="absolute top-5 right-5 w-9 h-9 rounded-full bg-black/55 backdrop-blur border border-white/15 text-white flex items-center justify-center hover:bg-black/80 cursor-pointer"
+            onClick={(e) => {
+              e.stopPropagation();
+              onClose();
+            }}
+            className="absolute top-4 right-4 z-20 w-11 h-11 rounded-full bg-black/65 backdrop-blur border border-white/20 text-white flex items-center justify-center hover:bg-black/85 active:scale-95 transition cursor-pointer"
             aria-label="Fechar"
           >
-            <X className="w-4 h-4" />
+            <X className="w-5 h-5" />
           </button>
         </div>
 

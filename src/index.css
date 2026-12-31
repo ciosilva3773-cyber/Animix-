@@ -521,25 +521,65 @@
   }
 }
 
+@keyframes animixBackdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes animixHeroCrossfade {
+  from {
+    opacity: 0.35;
+    transform: scale(1.025);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
 .animate-nuvio-fade {
-  animation: nuvioFadeIn 190ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: nuvioFadeIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .animate-nuvio-sheet {
-  animation: nuvioSheetUp 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: nuvioSheetUp 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .animate-nuvio-tab {
-  animation: nuvioTabIn 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: nuvioTabIn 190ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .animate-animix-page {
-  animation: animixPageEnter 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: animixPageEnter 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
   will-change: transform, opacity;
 }
 
+.animate-animix-backdrop {
+  animation: animixBackdropIn 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-animix-hero {
+  animation: animixHeroCrossfade 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animix-card-press {
+  transition:
+    transform 190ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 160ms ease,
+    border-color 180ms ease;
+  will-change: transform;
+}
+
+.animix-card-press:active {
+  transform: scale(0.955);
+}
+
 .animix-tab-panel {
-  animation: animixTabCrossfade 130ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: animixTabCrossfade 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .animix-route-stage {
@@ -838,6 +878,29 @@
   pointer-events: none !important;
 }
 
+@keyframes pinShake {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  20% {
+    transform: translate3d(-10px, 0, 0);
+  }
+  40% {
+    transform: translate3d(9px, 0, 0);
+  }
+  60% {
+    transform: translate3d(-6px, 0, 0);
+  }
+  80% {
+    transform: translate3d(5px, 0, 0);
+  }
+}
+
+.animate-pin-shake {
+  animation: pinShake 400ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-nuvio-fade,
   .animate-nuvio-sheet,
@@ -858,14 +921,18 @@
   .animate-live-toast-in,
   .animate-live-toast-out,
   .animix-tab-panel,
-  .animix-detail-swap {
+  .animix-detail-swap,
+  .animate-animix-backdrop,
+  .animate-animix-hero,
+  .animate-pin-shake {
     animation: none;
   }
 
   .animix-route-stage,
   .animix-route-scrim,
   .animix-route-push,
-  .animix-nav-pill {
+  .animix-nav-pill,
+  .animix-card-press {
     transition: none;
   }
 

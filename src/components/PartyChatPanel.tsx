@@ -95,6 +95,31 @@ export const PartyChatPanel: React.FC<PartyChatPanelProps> = memo(({
   const [attachTime, setAttachTime] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
+  // WhatsApp-style swipe-to-reply & long-press reaction state
+  const [swipingMsgId, setSwipingMsgId] = useState<string | null>(null);
+  const [swipeOffset, setSwipeOffset] = useState(0);
+  const swipeGestureRef = useRef<{
+    msgId: string;
+    msg: PartyMessage;
+    startX: number;
+    startY: number;
+    decided: boolean;
+    horizontal: boolean;
+    offset: number;
+    vibrated: boolean;
+  } | null>(null);
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressTriggeredRef = useRef(false);
+
+  const clearLongPress = useCallback(() => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => () => clearLongPress(), [clearLongPress]);
+
   // Integrated GIF repository state
   const [gifMode, setGifMode] = useState<GifSubMode>('trending');
   const [gifSearch, setGifSearch] = useState('');
@@ -319,6 +344,8 @@ export const PartyChatPanel: React.FC<PartyChatPanelProps> = memo(({
             );
             const canDelete = isMine || isHost;
             const showActions = activeActionMsgId === msg.id;
+            const currentSwipe = swipingMsgId === msg.id ? swipeOffset : 0;
+            const replyProgress = Math.min(1, currentSwipe / 50);
 
             return (
               <div
@@ -326,14 +353,113 @@ export const PartyChatPanel: React.FC<PartyChatPanelProps> = memo(({
                 ref={(el) => {
                   msgRefs.current[msg.id] = el;
                 }}
+                onTouchStart={(e) => {
+                  const touch = e.touches[0];
+                  if (!touch) return;
+                  longPressTriggeredRef.current = false;
+                  swipeGestureRef.current = {
+                    msgId: msg.id,
+                    msg,
+                    startX: touch.clientX,
+                    startY: touch.clientY,
+                    decided: false,
+                    horizontal: false,
+                    offset: 0,
+                    vibrated: false,
+                  };
+                  clearLongPress();
+                  longPressTimerRef.current = window.setTimeout(() => {
+                    longPressTriggeredRef.current = true;
+                    setActiveActionMsgId(msg.id);
+                    try {
+                      navigator.vibrate?.(15);
+                    } catch {
+                      // ignore vibrate errors
+                    }
+                  }, 420);
+                }}
+                onTouchMove={(e) => {
+                  const g = swipeGestureRef.current;
+                  const touch = e.touches[0];
+                  if (!g || !touch || g.msgId !== msg.id) return;
+                  const dx = touch.clientX - g.startX;
+                  const dy = touch.clientY - g.startY;
+                  if (Math.abs(dx) > 10 || Math.abs(dy) > 10) {
+                    clearLongPress();
+                  }
+                  if (!g.decided) {
+                    if (Math.abs(dy) > 8 && Math.abs(dy) >= Math.abs(dx)) {
+                      g.decided = true;
+                      g.horizontal = false;
+                      return;
+                    }
+                    if (dx > 10 && Math.abs(dx) > Math.abs(dy)) {
+                      g.decided = true;
+                      g.horizontal = true;
+                      setSwipingMsgId(msg.id);
+                    }
+                  }
+                  if (g.horizontal) {
+                    const clamped = Math.max(0, Math.min(72, dx * 0.85));
+                    g.offset = clamped;
+                    setSwipeOffset(clamped);
+                    if (clamped >= 50 && !g.vibrated) {
+                      g.vibrated = true;
+                      try {
+                        navigator.vibrate?.(12);
+                      } catch {
+                        // ignore vibrate errors
+                      }
+                    }
+                  }
+                }}
+                onTouchEnd={() => {
+                  clearLongPress();
+                  const g = swipeGestureRef.current;
+                  if (g && g.msgId === msg.id && g.horizontal && g.offset >= 50) {
+                    setReplyTo(g.msg);
+                    setActiveActionMsgId(null);
+                    window.setTimeout(() => inputRef.current?.focus(), 40);
+                  }
+                  swipeGestureRef.current = null;
+                  setSwipingMsgId(null);
+                  setSwipeOffset(0);
+                }}
+                onTouchCancel={() => {
+                  clearLongPress();
+                  swipeGestureRef.current = null;
+                  setSwipingMsgId(null);
+                  setSwipeOffset(0);
+                }}
                 onClick={(e) => {
                   e.stopPropagation();
+                  if (longPressTriggeredRef.current) {
+                    longPressTriggeredRef.current = false;
+                    return;
+                  }
                   setActiveActionMsgId((curr) => (curr === msg.id ? null : msg.id));
                 }}
-                className={`flex items-end gap-2 animate-party-msg rounded-2xl transition ${
+                className={`relative flex items-end gap-2 animate-party-msg rounded-2xl select-none touch-pan-y ${
                   isMine ? 'flex-row-reverse' : 'flex-row'
                 } ${groupedWithPrev ? 'mt-0.5' : 'mt-2'}`}
+                style={{
+                  transform: currentSwipe > 0 ? `translate3d(${currentSwipe}px, 0, 0)` : undefined,
+                  transition: currentSwipe > 0 ? 'none' : 'transform 190ms cubic-bezier(0.22, 1, 0.36, 1)',
+                }}
               >
+                {currentSwipe > 6 && (
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute -left-9 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full flex items-center justify-center bg-white/12 border border-white/15"
+                    style={{
+                      opacity: replyProgress,
+                      transform: `translate3d(0, -50%, 0) scale(${0.65 + replyProgress * 0.35})`,
+                      backgroundColor: replyProgress >= 1 ? 'var(--nuvio-accent)' : undefined,
+                    }}
+                  >
+                    <Reply className="w-3.5 h-3.5 text-white" />
+                  </div>
+                )}
                 {!isMine && (
                   <div className="w-7 h-7 shrink-0">
                     {!groupedWithPrev && (

@@ -8,6 +8,7 @@ import {
   searchAnimeCharacterAvatars,
 } from '../data/profileAvatars';
 import { MetaPreview, NuvioProfile, ThemeId } from '../types/nuvio';
+import { PinUnlockModal } from './PinUnlockModal';
 import { ProfileAvatar } from './ProfileAvatar';
 
 interface ProfileSwitcherModalProps {
@@ -20,6 +21,7 @@ interface ProfileSwitcherModalProps {
   onSignOutCloud: () => void;
   onClose: () => void;
   onSelect: (profile: NuvioProfile) => void;
+  mode?: 'switch' | 'launch';
   onSaveProfile: (input: {
     id?: number;
     name: string;
@@ -44,13 +46,15 @@ export const ProfileSwitcherModal: React.FC<ProfileSwitcherModalProps> = ({
   onSignOutCloud,
   onClose,
   onSelect,
+  mode = 'switch',
   onSaveProfile,
   onDeleteProfile,
 }) => {
   const [manageMode, setManageMode] = useState(false);
-  const [pinTarget, setPinTarget] = useState<NuvioProfile | null>(null);
-  const [pinInput, setPinInput] = useState('');
-  const [pinError, setPinError] = useState('');
+  const [pinRequest, setPinRequest] = useState<{
+    profile: NuvioProfile;
+    reason: 'enter' | 'edit' | 'delete';
+  } | null>(null);
 
   const [editing, setEditing] = useState<NuvioProfile | 'new' | null>(null);
   const [formName, setFormName] = useState('');
@@ -59,6 +63,7 @@ export const ProfileSwitcherModal: React.FC<ProfileSwitcherModalProps> = ({
   const [showCustomUrlInput, setShowCustomUrlInput] = useState(false);
   const [avatarUploadError, setAvatarUploadError] = useState('');
   const [formPin, setFormPin] = useState('');
+  const [formPinError, setFormPinError] = useState('');
   const [formTag, setFormTag] = useState('');
   const [charQuery, setCharQuery] = useState('');
   const [charResults, setCharResults] = useState<AnimeCharacterAvatar[]>(ANIME_CHARACTER_AVATARS);
@@ -146,6 +151,7 @@ export const ProfileSwitcherModal: React.FC<ProfileSwitcherModalProps> = ({
   const openEditor = (target: NuvioProfile | 'new') => {
     setEditing(target);
     setAvatarUploadError('');
+    setFormPinError('');
     setCharQuery('');
     setCharResults(ANIME_CHARACTER_AVATARS);
     setCharSearchError('');
@@ -170,30 +176,37 @@ export const ProfileSwitcherModal: React.FC<ProfileSwitcherModalProps> = ({
   };
 
   const handleTileClick = (profile: NuvioProfile) => {
+    const hasValidPin = Boolean(profile.pin && /^\d{4}$/.test(profile.pin));
     if (manageMode) {
+      if (hasValidPin) {
+        setPinRequest({ profile, reason: 'edit' });
+        return;
+      }
       openEditor(profile);
       return;
     }
-    if (profile.pin && profile.id !== activeProfile.id) {
-      setPinTarget(profile);
-      setPinInput('');
-      setPinError('');
+    if (hasValidPin) {
+      setPinRequest({ profile, reason: 'enter' });
       return;
     }
     onSelect(profile);
     onClose();
   };
 
-  const handleVerifyPin = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!pinTarget) return;
-    if (pinInput === pinTarget.pin) {
-      onSelect(pinTarget);
-      setPinTarget(null);
-      onClose();
-    } else {
-      setPinError(`PIN incorreto (use ${pinTarget.pin})`);
+  const handlePinSuccess = () => {
+    if (!pinRequest) return;
+    const { profile, reason } = pinRequest;
+    setPinRequest(null);
+    if (reason === 'edit') {
+      openEditor(profile);
+      return;
     }
+    if (reason === 'delete') {
+      onDeleteProfile(profile.id);
+      return;
+    }
+    onSelect(profile);
+    onClose();
   };
 
   const handleUploadAvatarFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -215,13 +228,19 @@ export const ProfileSwitcherModal: React.FC<ProfileSwitcherModalProps> = ({
   const handleSaveEditor = (e: React.FormEvent) => {
     e.preventDefault();
     if (!formName.trim()) return;
+    const digitsOnly = formPin.replace(/\D/g, '');
+    if (digitsOnly.length > 0 && digitsOnly.length !== 4) {
+      setFormPinError('O PIN deve ter exatamente 4 dígitos numéricos.');
+      return;
+    }
+    setFormPinError('');
     onSaveProfile({
       id: editing && editing !== 'new' ? editing.id : undefined,
       name: formName.trim(),
       avatarColorHex: formColor,
       avatarUrl: formAvatarUrl.trim() || undefined,
       themeId: 'crimson',
-      pin: formPin.trim() ? formPin.trim().slice(0, 4) : undefined,
+      pin: digitsOnly.length === 4 ? digitsOnly : undefined,
       tag: formTag.trim() || undefined,
     });
     setEditing(null);
@@ -232,7 +251,7 @@ export const ProfileSwitcherModal: React.FC<ProfileSwitcherModalProps> = ({
       className="fixed inset-0 z-[70] bg-[#090909] flex flex-col justify-between px-5 sm:px-6 pt-[calc(1rem+var(--safe-top))] pb-[calc(1.5rem+var(--safe-bottom))] sm:py-8 overflow-y-auto animate-nuvio-fade"
       style={{
         background:
-          'radial-gradient(80% 50% at 50% 0%, rgba(229,35,56,0.18) 0%, #090909 70%)',
+          'radial-gradient(80% 50% at 50% 0%, rgba(229,35,56,0.22) 0%, rgba(9,9,9,0) 70%), #090909',
       }}
     >
       {/* Topo */}
@@ -259,7 +278,9 @@ export const ProfileSwitcherModal: React.FC<ProfileSwitcherModalProps> = ({
           Quem está assistindo?
         </h1>
         <p className="text-[13px] sm:text-[14px] text-[#A3A3A8] text-center mt-2 mb-10">
-          Listas, progresso e recomendações separados por perfil.
+          {mode === 'launch'
+            ? 'Escolha seu perfil para entrar no Animix.'
+            : 'Listas, progresso e recomendações separados por perfil.'}
         </p>
 
         <div
@@ -282,6 +303,10 @@ export const ProfileSwitcherModal: React.FC<ProfileSwitcherModalProps> = ({
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
+                      if (pr.pin && /^\d{4}$/.test(pr.pin)) {
+                        setPinRequest({ profile: pr, reason: 'delete' });
+                        return;
+                      }
                       onDeleteProfile(pr.id);
                     }}
                     className="absolute -top-2 -right-2 z-20 w-7 h-7 rounded-full bg-[#242428] border border-white/20 text-[#FF4D5A] hover:bg-[#FF4D5A] hover:text-white flex items-center justify-center shadow-lg transition cursor-pointer"
@@ -374,67 +399,30 @@ export const ProfileSwitcherModal: React.FC<ProfileSwitcherModalProps> = ({
       </div>
 
       {/* Rodapé */}
-      <div className="max-w-xs w-full mx-auto">
-        <button
-          type="button"
-          onClick={onClose}
-          className="w-full h-11 rounded-xl bg-[#171717] border border-white/10 text-[13px] font-medium text-white hover:border-white/25 transition cursor-pointer"
-        >
-          Voltar ao app
-        </button>
+      <div className="max-w-xs w-full mx-auto min-h-[44px] flex items-center justify-center">
+        {mode === 'switch' ? (
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-full h-11 rounded-xl bg-[#171717] border border-white/10 text-[13px] font-medium text-white hover:border-white/25 transition cursor-pointer"
+          >
+            Voltar ao app
+          </button>
+        ) : (
+          <span className="text-[11.5px] text-[#6E6E73]">
+            Toque em um perfil para continuar
+          </span>
+        )}
       </div>
 
-      {/* Modal de PIN */}
-      {pinTarget && (
-        <div className="fixed inset-0 z-[75] bg-black/80 backdrop-blur-md flex items-center justify-center px-5">
-          <form
-            onSubmit={handleVerifyPin}
-            className="w-full max-w-[320px] rounded-3xl bg-[#171717] border border-white/15 p-6 text-center animate-nuvio-sheet shadow-2xl"
-          >
-            <ProfileAvatar
-              profile={pinTarget}
-              gradientBackground
-              className="w-16 h-16 mx-auto rounded-2xl mb-3 shadow-lg"
-              textClassName="text-2xl font-bold"
-            />
-            <div className="text-[16px] font-semibold text-white">
-              PIN de {pinTarget.name}
-            </div>
-            <div className="text-[12px] text-[#A3A3A8] mt-1">
-              Digite <code className="font-mono text-white">{pinTarget.pin}</code> para desbloquear
-            </div>
-            <input
-              type="password"
-              inputMode="numeric"
-              maxLength={4}
-              autoFocus
-              value={pinInput}
-              onChange={(e) => {
-                setPinInput(e.target.value);
-                setPinError('');
-              }}
-              placeholder="••••"
-              className="w-full h-12 mt-4 rounded-xl bg-black/60 border border-white/15 text-center text-xl tracking-[0.6em] text-white outline-none focus:border-[var(--nuvio-accent)]"
-            />
-            {pinError && <p className="text-[12px] text-[#FF4D5A] mt-2">{pinError}</p>}
-            <div className="flex gap-2.5 mt-5">
-              <button
-                type="button"
-                onClick={() => setPinTarget(null)}
-                className="flex-1 h-10 rounded-xl bg-white/10 text-[13px] font-medium text-white cursor-pointer"
-              >
-                Cancelar
-              </button>
-              <button
-                type="submit"
-                className="flex-1 h-10 rounded-xl text-[13px] font-semibold text-white cursor-pointer"
-                style={{ backgroundColor: 'var(--nuvio-accent)' }}
-              >
-                Entrar
-              </button>
-            </div>
-          </form>
-        </div>
+      {/* Tela de desbloqueio por PIN (4 dígitos) inspirada na imagem de referência */}
+      {pinRequest && (
+        <PinUnlockModal
+          profile={pinRequest.profile}
+          reason={pinRequest.reason}
+          onSuccess={handlePinSuccess}
+          onCancel={() => setPinRequest(null)}
+        />
       )}
 
       {/* Editor de Perfil */}
@@ -711,16 +699,36 @@ export const ProfileSwitcherModal: React.FC<ProfileSwitcherModalProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="text-[12px] text-[#A3A3A8] block mb-1.5">PIN (opcional)</label>
+                <label className="text-[12px] text-[#A3A3A8] block mb-1.5">
+                  PIN de bloqueio (4 dígitos)
+                </label>
                 <input
                   type="password"
                   inputMode="numeric"
+                  pattern="[0-9]*"
                   maxLength={4}
                   value={formPin}
-                  onChange={(e) => setFormPin(e.target.value)}
-                  placeholder="4 dígitos"
-                  className="w-full h-10 px-3 rounded-xl bg-black/50 border border-white/12 text-[13px] text-white outline-none"
+                  onChange={(e) => {
+                    const clean = e.target.value.replace(/\D/g, '').slice(0, 4);
+                    setFormPin(clean);
+                    setFormPinError('');
+                  }}
+                  placeholder="Ex.: 1234 (opcional)"
+                  className={`w-full h-10 px-3 rounded-xl bg-black/50 border text-[13px] text-white tracking-[0.25em] outline-none ${
+                    formPinError
+                      ? 'border-[#FF4D5A]'
+                      : 'border-white/12 focus:border-[var(--nuvio-accent)]'
+                  }`}
                 />
+                {formPinError ? (
+                  <p className="text-[11px] text-[#FF4D5A] mt-1">{formPinError}</p>
+                ) : (
+                  <p className="text-[10.5px] text-[#6E6E73] mt-1">
+                    {formPin.length === 4
+                      ? 'Bloqueio ativo (4 dígitos).'
+                      : 'Deixe vazio para sem bloqueio.'}
+                  </p>
+                )}
               </div>
 
               <div>

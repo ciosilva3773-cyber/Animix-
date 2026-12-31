@@ -940,6 +940,9 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   // Busca fontes reais dos addons em segundo plano sem reiniciar o vídeo se já estiver reproduzindo uma fonte válida
   const refreshStreams = useCallback(
     async (force = false) => {
+      if (currentStreamRef.current.addonId === 'downloads' && !force) {
+        return;
+      }
       if (!force && allStreamsRef.current.length > 1 && !isPlaceholderStream(currentStreamRef.current)) {
         return;
       }
@@ -1242,7 +1245,11 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
         }
       };
 
-      const useHls = (forceHls || isHlsUrl(url)) && Hls.isSupported();
+      const isLocalOfflineUrl =
+        url.startsWith('blob:') ||
+        url.includes('/_capacitor_file_') ||
+        url.startsWith('file://');
+      const useHls = !isLocalOfflineUrl && (forceHls || isHlsUrl(url)) && Hls.isSupported();
 
       if (useHls) {
         hlsTriedFallbackRef.current.add(url);
@@ -2147,8 +2154,9 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   const fitLabel = fitMode === 'contain' ? 'Ajustar' : fitMode === 'cover' ? 'Preencher' : 'Zoom';
   const subAppearance = playerSettings.subtitles;
   const isPartyDrawerOpen = sheet === 'party';
-  const hudVisible = showControls && !screenLocked;
-  const hudCenterVisible = hudVisible && !sheet && !(buffering && !streamError && !autoplayBlocked);
+  const hasBlockingOverlay = Boolean(buffering || streamError || autoplayBlocked);
+  const hudVisible = showControls && !screenLocked && !streamError && !autoplayBlocked;
+  const hudCenterVisible = hudVisible && !sheet && !isPartyDrawerOpen && !hasBlockingOverlay;
   const subtitleLiftPx =
     hudVisible && !isPartyDrawerOpen && subAppearance.bottomOffset < 16
       ? -(16 - subAppearance.bottomOffset) * 4.5
@@ -2410,8 +2418,15 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
           }}
           onError={() => {
             const failedUrl = currentStream.url;
+            const isLocalOffline = Boolean(
+              failedUrl &&
+                (failedUrl.startsWith('blob:') ||
+                  failedUrl.includes('/_capacitor_file_') ||
+                  failedUrl.startsWith('file://')),
+            );
             if (
               failedUrl &&
+              !isLocalOffline &&
               Hls.isSupported() &&
               !hlsTriedFallbackRef.current.has(failedUrl)
             ) {
@@ -2527,7 +2542,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
 
       {/* Indicador de carregamento / buffering — sempre isolado no centro sem botão de play/pause por cima */}
       {buffering && !streamError && !autoplayBlocked && (
-        <div className="absolute inset-0 z-[19] flex flex-col items-center justify-center pointer-events-none px-6 animate-nuvio-fade">
+        <div className="absolute inset-0 z-[25] flex flex-col items-center justify-center pointer-events-none px-6 animate-nuvio-fade">
           <AnimixLoader
             variant="section"
             className="!py-0"
@@ -2539,7 +2554,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
 
       {/* Botão de início manual caso a WebView bloqueie autoplay sem toque */}
       {autoplayBlocked && !streamError && (
-        <div className="absolute inset-0 z-[22] flex items-center justify-center bg-black/55 backdrop-blur-sm animate-nuvio-fade">
+        <div className="absolute inset-0 z-[28] flex items-center justify-center bg-black/65 backdrop-blur-sm animate-nuvio-fade">
           <button
             type="button"
             onClick={(e) => {
@@ -2573,7 +2588,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
 
       {/* Mensagem amigável de erro na fonte */}
       {streamError && (
-        <div className="absolute inset-0 z-20 bg-black/85 backdrop-blur-md flex items-center justify-center p-6 text-center animate-nuvio-fade">
+        <div className="absolute inset-0 z-[30] bg-black/88 backdrop-blur-md flex items-center justify-center p-6 text-center animate-nuvio-fade">
           <div className="max-w-md p-6 rounded-3xl nuvio-glass border border-white/15 space-y-4 shadow-2xl">
             <div className="w-12 h-12 mx-auto rounded-2xl bg-[var(--nuvio-accent-soft)] text-[var(--nuvio-accent)] flex items-center justify-center">
               <RefreshCw className="w-6 h-6" />
@@ -3829,6 +3844,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
           meta={meta}
           signedIn={signedIn}
           currentUserUid={currentUserUid}
+          activeProfile={activeProfile}
           partyRoom={partyRoom}
           partyParticipants={partyParticipants}
           partyMessages={partyMessages}

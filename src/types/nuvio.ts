@@ -227,14 +227,26 @@ export interface DownloadItem {
   type: MediaType;
   title: string;
   episodeLabel?: string;
+  episodeId?: string;
+  seasonNumber?: number;
+  episodeNumber?: number;
   poster?: string;
   background?: string;
   sizeBytes: number;
+  downloadedBytes?: number;
+  totalBytes?: number;
   progress: number;
   status: 'downloading' | 'paused' | 'completed' | 'failed';
   quality: string;
   createdAt: number;
   videoUrl?: string;
+  localPath?: string;
+  playbackUrl?: string;
+  folderPath?: string;
+  errorMessage?: string;
+  sourceStreamId?: string;
+  mimeType?: string;
+  isCachedInWeb?: boolean;
 }
 
 export type HomeRowShape = 'poster' | 'wide' | 'ranked';
@@ -304,6 +316,8 @@ export interface SubtitleAppearance {
   bold: boolean;
 }
 
+export type AutoClearCacheInterval = 'off' | 'on_launch' | 'daily' | 'weekly';
+
 export interface PlayerSettings {
   autoPlayNextEpisode: boolean;
   autoSkipIntro: boolean;
@@ -316,6 +330,8 @@ export interface PlayerSettings {
   preferredAudioLang: string;
   rememberPlaybackSpeed: boolean;
   playbackSpeed: number;
+  autoClearCacheInterval?: AutoClearCacheInterval;
+  lastCacheClearedAt?: number;
   subtitles: SubtitleAppearance;
 }
 

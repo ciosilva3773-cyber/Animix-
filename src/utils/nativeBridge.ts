@@ -1,8 +1,28 @@
+export interface AnimixDownloadProgressEvent {
+  id: string;
+  status: 'downloading' | 'paused' | 'completed' | 'failed';
+  progress: number;
+  downloadedBytes: number;
+  totalBytes: number;
+  localPath: string;
+  playbackUrl: string;
+  folderPath: string;
+  error?: string;
+}
+
 interface AnimixNativeBridge {
   isNativeApp?: () => boolean;
   getSafeAreaInsetsJson?: () => string;
   setLandscapeMode?: (landscape: boolean) => void;
   downloadMedia?: (fileUrl: string, filename: string, title: string, mimeType: string) => boolean;
+  hasStoragePermission?: () => boolean;
+  requestStoragePermission?: () => void;
+  getDownloadsDirPath?: () => string;
+  getLocalPlaybackUrl?: (localPath: string) => string;
+  startInAppDownload?: (id: string, fileUrl: string, filename: string, title: string, mimeType: string) => boolean;
+  pauseInAppDownload?: (id: string) => void;
+  cancelInAppDownload?: (id: string) => void;
+  deleteInAppDownload?: (id: string, localPath: string) => boolean;
   downloadAndInstallApk?: (url: string) => void;
 }
 
@@ -141,5 +161,78 @@ export function installApkNative(url: string): boolean {
   link.rel = 'noopener noreferrer';
   link.click();
   return false;
+}
+
+export function hasNativeStoragePermission(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (!window.AnimixNative?.hasStoragePermission) return true;
+  try {
+    return Boolean(window.AnimixNative.hasStoragePermission());
+  } catch {
+    return false;
+  }
+}
+
+export function requestNativeStoragePermission(): Promise<boolean> {
+  if (typeof window === 'undefined') return Promise.resolve(false);
+  if (!window.AnimixNative?.requestStoragePermission) return Promise.resolve(true);
+  if (hasNativeStoragePermission()) return Promise.resolve(true);
+
+  return new Promise((resolve) => {
+    const timer = window.setTimeout(() => {
+      window.removeEventListener('animix-storage-permission', handler);
+      resolve(hasNativeStoragePermission());
+    }, 15000);
+    const handler = (ev: Event) => {
+      window.clearTimeout(timer);
+      window.removeEventListener('animix-storage-permission', handler);
+      const detail = (ev as CustomEvent<{ granted?: boolean }>).detail;
+      resolve(Boolean(detail?.granted));
+    };
+    window.addEventListener('animix-storage-permission', handler);
+    try {
+      window.AnimixNative?.requestStoragePermission?.();
+    } catch {
+      window.clearTimeout(timer);
+      window.removeEventListener('animix-storage-permission', handler);
+      resolve(false);
+    }
+  });
+}
+
+export function getNativeDownloadsDirPath(): string | null {
+  if (typeof window === 'undefined' || !window.AnimixNative?.getDownloadsDirPath) return null;
+  try {
+    const path = window.AnimixNative.getDownloadsDirPath();
+    return path || null;
+  } catch {
+    return null;
+  }
+}
+
+export function getNativeLocalPlaybackUrl(localPath?: string): string | null {
+  if (typeof window === 'undefined' || !localPath || !window.AnimixNative?.getLocalPlaybackUrl) {
+    return null;
+  }
+  try {
+    const url = window.AnimixNative.getLocalPlaybackUrl(localPath);
+    return url || null;
+  } catch {
+    return null;
+  }
+}
+
+export function onNativeDownloadProgress(
+  listener: (event: AnimixDownloadProgressEvent) => void,
+): () => void {
+  if (typeof window === 'undefined') return () => {};
+  const handler = (ev: Event) => {
+    const detail = (ev as CustomEvent<AnimixDownloadProgressEvent>).detail;
+    if (detail && detail.id) {
+      listener(detail);
+    }
+  };
+  window.addEventListener('animix-download-progress', handler);
+  return () => window.removeEventListener('animix-download-progress', handler);
 }
 

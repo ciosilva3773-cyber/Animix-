@@ -23,6 +23,10 @@ import {
 } from './xperienceAnime';
 import { classifyAnimeAgeRating } from '../utils/ageRating';
 import { formatSubtitleLang, isPortugueseSubLang } from '../utils/subtitles';
+import {
+  FilteredStreamsResult,
+  filterAndRankStreamsForEpisode,
+} from '../utils/streamMatcher';
 
 export function normalizeManifestUrl(rawUrl: string): string {
   let trimmed = rawUrl.trim();
@@ -770,7 +774,34 @@ export function clearStreamCacheForEpisode(
   }
 }
 
+if (typeof window !== 'undefined') {
+  window.addEventListener('animix-cache-cleared', () => {
+    streamResolutionCache.clear();
+  });
+}
+
+export async function resolveStreamsDetailedForAnime(
+  addons: InstalledAddon[],
+  meta: MetaPreview,
+  episode?: EpisodeVideo,
+  forceRefresh = false,
+): Promise<FilteredStreamsResult> {
+  const all = await resolveRawStreamsForAnime(addons, meta, episode, forceRefresh);
+  return filterAndRankStreamsForEpisode(all, episode);
+}
+
 export async function resolveStreamsForAnime(
+  addons: InstalledAddon[],
+  meta: MetaPreview,
+  episode?: EpisodeVideo,
+  forceRefresh = false,
+): Promise<StreamItem[]> {
+  const detailed = await resolveStreamsDetailedForAnime(addons, meta, episode, forceRefresh);
+  if (detailed.matched.length > 0) return detailed.matched;
+  return detailed.mismatched;
+}
+
+async function resolveRawStreamsForAnime(
   addons: InstalledAddon[],
   meta: MetaPreview,
   episode?: EpisodeVideo,
@@ -821,10 +852,16 @@ export async function resolveStreamsForAnime(
   }
 
   // 2. ID nativo do episódio ou meta (ignora tt... divergente do imdbId validado)
+  const hasEpisodeScopedId = Boolean(isSeries && (episode?.id || imdbId || meta.anilistId || mappings?.anilistId || meta.idMal || mappings?.malId));
   if (episode?.id && (!imdbId || !episode.id.startsWith('tt') || episode.id.startsWith(imdbId))) {
     targetIds.push(episode.id);
   }
-  if (!imdbId || !meta.id.startsWith('tt') || meta.id === imdbId) {
+  // Evita consultar meta.id sem temporada/episódio quando já temos IDs específicos em temporadas >= 2
+  // (muitos addons retornam T01 EP01 ao receber o ID genérico da série!)
+  if (
+    (!isSeries || season <= 1 || !hasEpisodeScopedId) &&
+    (!imdbId || !meta.id.startsWith('tt') || meta.id === imdbId)
+  ) {
     targetIds.push(meta.id);
   }
 
@@ -867,6 +904,23 @@ export async function resolveStreamsForAnime(
       allFoundStreams.push(st);
     }
   });
+
+  // Fallback raro: se temporada >= 2 não retornou nada com IDs de episódio, consulta meta.id uma única vez
+  if (
+    allFoundStreams.length === 0 &&
+    isSeries &&
+    season > 1 &&
+    !uniqueIds.includes(meta.id) &&
+    (!imdbId || !meta.id.startsWith('tt') || meta.id === imdbId)
+  ) {
+    const fallbackStreams = await fetchAddonStreams(streamAddons, meta.type, meta.id).catch(() => []);
+    for (const st of fallbackStreams) {
+      if (!st.url || seenUrls.has(st.url)) continue;
+      if (isNonAnimeStream(st, meta)) continue;
+      seenUrls.add(st.url);
+      allFoundStreams.push(st);
+    }
+  }
 
   // Ordena streams priorizando Dual Áudio / Dublado PT-BR e resolução 1080p
   allFoundStreams.sort((a, b) => {

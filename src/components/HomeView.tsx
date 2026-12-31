@@ -34,9 +34,12 @@ import {
 import { getCachedPt, isLikelyPortuguese, translateToPtBr } from '../services/translatePt';
 import { peekCachedArtwork } from '../services/artworkEnrichment';
 import {
+  fetchDiscoverAniListCatalog,
+  fetchDiscoverKitsuBrowsePage,
   FORMAT_PT_MAP,
   GENRE_PT_MAP,
   resolveHighResCoverUrl,
+  unifyAnimeSeriesList,
 } from '../services/xperienceAnime';
 import { resolveAnimeAgeRating } from '../utils/ageRating';
 import { AgeRatingBadge } from './AgeRatingBadge';
@@ -128,6 +131,24 @@ const HOME_CATEGORY_CHIPS = [
   'Terror',
   'Clássicos',
 ];
+
+const HOME_CATEGORY_TO_API_GENRE: Record<string, string> = {
+  Ação: 'Action',
+  Aventura: 'Adventure',
+  Fantasia: 'Fantasy',
+  Romance: 'Romance',
+  Drama: 'Drama',
+  Comédia: 'Comedy',
+  Mistério: 'Mystery',
+  Suspense: 'Thriller',
+  Psicológico: 'Psychological',
+  'Ficção Científica': 'Sci-Fi',
+  Mecha: 'Mecha',
+  Cotidiano: 'Slice of Life',
+  Esportes: 'Sports',
+  Sobrenatural: 'Supernatural',
+  Terror: 'Horror',
+};
 
 const ROW_ACTION_GENRE_MAP: Record<string, string> = {
   anime_action_shonen: 'Ação',
@@ -329,7 +350,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
     };
   }, [hero?.id, hero?.description]);
 
-  const categoryMatches = useMemo(() => {
+  const localCategoryMatches = useMemo(() => {
     if (activeCategory === 'Tudo') return null;
     const target = activeCategory.toLowerCase();
     return allKnownMeta.filter((item) => {
@@ -353,6 +374,165 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
       return item.genres.some((g) => (GENRE_PT_MAP[g] ?? g).toLowerCase() === target);
     });
   }, [activeCategory, allKnownMeta]);
+
+  const [remoteCatItems, setRemoteCatItems] = useState<MetaPreview[]>([]);
+  const [remoteCatPage, setRemoteCatPage] = useState(1);
+  const [remoteCatKitsuOffset, setRemoteCatKitsuOffset] = useState(0);
+  const [remoteCatLoading, setRemoteCatLoading] = useState(false);
+  const [remoteCatHasMore, setRemoteCatHasMore] = useState(false);
+  const categorySentinelRef = useRef<HTMLDivElement | null>(null);
+  const catReqIdRef = useRef(0);
+
+  const loadCategoryPage = useCallback(
+    async (category: string, page: number, kitsuOffset: number, replace: boolean) => {
+      const reqId = ++catReqIdRef.current;
+      setRemoteCatLoading(true);
+      try {
+        let fetched: MetaPreview[] = [];
+        let hasMore = false;
+        let nextKitsuOffset = kitsuOffset;
+
+        if (category === 'Em exibição') {
+          const res = await fetchDiscoverKitsuBrowsePage({
+            airingOnly: true,
+            offset: kitsuOffset,
+            limit: 20,
+          });
+          fetched = res.items;
+          hasMore = res.hasMore;
+          nextKitsuOffset = res.nextOffset;
+        } else if (category === 'Em breve') {
+          const res = await fetchDiscoverKitsuBrowsePage({
+            offset: kitsuOffset,
+            limit: 20,
+          });
+          fetched = res.items.filter((i) => i.status === 'Em breve' || !i.year || Number(i.year) >= 2026);
+          hasMore = res.hasMore && res.items.length > 0;
+          nextKitsuOffset = res.nextOffset;
+        } else if (category === 'Filmes') {
+          const batch = await fetchDiscoverAniListCatalog('genre', {
+            format: 'MOVIE',
+            page,
+            perPage: 48,
+          });
+          if (batch.length > 0) {
+            fetched = batch;
+            hasMore = batch.length >= 24;
+          } else {
+            const kRes = await fetchDiscoverKitsuBrowsePage({
+              format: 'MOVIE',
+              offset: kitsuOffset,
+              limit: 20,
+            });
+            fetched = kRes.items;
+            hasMore = kRes.hasMore;
+            nextKitsuOffset = kRes.nextOffset;
+          }
+        } else if (category === 'Clássicos') {
+          const batch = await fetchDiscoverAniListCatalog('classics', {
+            page,
+            perPage: 48,
+          });
+          fetched = batch;
+          hasMore = batch.length >= 20;
+        } else {
+          const apiGenre = HOME_CATEGORY_TO_API_GENRE[category];
+          if (apiGenre) {
+            const batch = await fetchDiscoverAniListCatalog('genre', {
+              genre: apiGenre,
+              page,
+              perPage: 48,
+            });
+            if (batch.length > 0) {
+              fetched = batch;
+              hasMore = batch.length >= 24;
+            } else {
+              const kRes = await fetchDiscoverKitsuBrowsePage({
+                genre: apiGenre,
+                offset: kitsuOffset,
+                limit: 20,
+              });
+              fetched = kRes.items;
+              hasMore = kRes.hasMore;
+              nextKitsuOffset = kRes.nextOffset;
+            }
+          }
+        }
+
+        if (catReqIdRef.current !== reqId) return;
+        setRemoteCatItems((prev) => {
+          const combined = replace ? fetched : [...prev, ...fetched];
+          const seen = new Set<string>();
+          const deduped: MetaPreview[] = [];
+          for (const item of combined) {
+            if (!seen.has(item.id)) {
+              seen.add(item.id);
+              deduped.push(item);
+            }
+          }
+          return unifyAnimeSeriesList(deduped);
+        });
+        setRemoteCatPage(page + 1);
+        setRemoteCatKitsuOffset(nextKitsuOffset);
+        setRemoteCatHasMore(hasMore);
+      } catch {
+        if (catReqIdRef.current === reqId) {
+          setRemoteCatHasMore(false);
+        }
+      } finally {
+        if (catReqIdRef.current === reqId) {
+          setRemoteCatLoading(false);
+        }
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (activeCategory === 'Tudo') {
+      catReqIdRef.current += 1;
+      setRemoteCatItems([]);
+      setRemoteCatPage(1);
+      setRemoteCatKitsuOffset(0);
+      setRemoteCatHasMore(false);
+      setRemoteCatLoading(false);
+      return;
+    }
+    setRemoteCatItems([]);
+    setRemoteCatPage(1);
+    setRemoteCatKitsuOffset(0);
+    setRemoteCatHasMore(true);
+    void loadCategoryPage(activeCategory, 1, 0, true);
+  }, [activeCategory, loadCategoryPage]);
+
+  useEffect(() => {
+    if (activeCategory === 'Tudo' || !remoteCatHasMore || remoteCatLoading) return;
+    const node = categorySentinelRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting) && !remoteCatLoading) {
+          void loadCategoryPage(activeCategory, remoteCatPage, remoteCatKitsuOffset, false);
+        }
+      },
+      { rootMargin: '420px 0px' },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [activeCategory, remoteCatHasMore, remoteCatLoading, remoteCatPage, remoteCatKitsuOffset, loadCategoryPage]);
+
+  const categoryMatches = useMemo(() => {
+    if (activeCategory === 'Tudo' || !localCategoryMatches) return null;
+    const seen = new Set<string>();
+    const combined: MetaPreview[] = [];
+    for (const item of [...localCategoryMatches, ...remoteCatItems]) {
+      if (!seen.has(item.id)) {
+        seen.add(item.id);
+        combined.push(item);
+      }
+    }
+    return unifyAnimeSeriesList(combined);
+  }, [activeCategory, localCategoryMatches, remoteCatItems]);
 
   const enabledSections = useMemo(
     () => sections.filter((s) => s.enabled),
@@ -1072,37 +1252,25 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
           </div>
         )}
 
-        {/* Grade filtrada quando uma categoria específica é selecionada */}
+        {/* Grade filtrada sem limite quando uma categoria específica é selecionada */}
         {categoryMatches ? (
-          <section className="space-y-4">
+          <section className="space-y-4 animate-animix-page">
             <div className="flex items-center justify-between gap-3 flex-wrap">
               <h2 className="text-[19px] font-semibold text-white">
                 {activeCategory}{' '}
-                <span className="text-[13px] font-normal text-[#A3A3A8]">
-                  ({categoryMatches.length})
+                <span className="text-[13px] font-normal text-[#A3A3A8] tabular-nums">
+                  ({categoryMatches.length}{remoteCatHasMore ? '+' : ''})
                 </span>
               </h2>
-              <div className="flex items-center gap-3">
-                {!['Filmes', 'Em exibição', 'Em breve', 'Clássicos'].includes(activeCategory) && (
-                  <button
-                    type="button"
-                    onClick={() => onSearchGenre(activeCategory)}
-                    className="text-[12px] font-medium hover:opacity-85 cursor-pointer"
-                    style={{ color: 'var(--nuvio-accent)' }}
-                  >
-                    Ver mais na busca
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setActiveCategory('Tudo')}
-                  className="text-[12px] text-[#A3A3A8] hover:text-white cursor-pointer"
-                >
-                  Limpar filtro
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => setActiveCategory('Tudo')}
+                className="text-[12px] text-[#A3A3A8] hover:text-white cursor-pointer px-3 py-1.5 rounded-full bg-white/5 border border-white/10 transition"
+              >
+                Limpar filtro
+              </button>
             </div>
-            {categoryMatches.length === 0 ? (
+            {categoryMatches.length === 0 && !remoteCatLoading ? (
               <div className="rounded-2xl bg-[#171717] border border-white/10 p-8 text-center">
                 <p className="text-[14px] text-white font-medium">
                   Nenhum anime nesta categoria no momento
@@ -1112,30 +1280,52 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                 </p>
               </div>
             ) : (
-              <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-2 sm:gap-2.5">
-                {categoryMatches.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => onOpenMeta(item)}
-                    className="w-full min-w-0 flex flex-col items-stretch cursor-pointer group text-left"
-                  >
-                    <PosterCover
-                      item={item}
-                      className="nuvio-poster-aspect rounded-xl"
-                      imageClassName="transition-transform duration-300 group-hover:scale-[1.03]"
-                    />
-                    <div className="mt-1 px-0.5 text-[12px] font-semibold text-white leading-tight line-clamp-2">
-                      {item.name}
-                    </div>
-                    {item.year && (
-                      <div className="px-0.5 text-[11px] text-[#A3A3A8] mt-0.5 truncate tabular-nums">
-                        {item.year}
+              <>
+                <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-2.5 sm:gap-3">
+                  {categoryMatches.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => onOpenMeta(item)}
+                      className="w-full min-w-0 flex flex-col items-stretch cursor-pointer group text-left animix-card-press"
+                    >
+                      <PosterCover
+                        item={item}
+                        className="nuvio-poster-aspect rounded-xl"
+                        imageClassName="transition-transform duration-300 group-hover:scale-[1.03]"
+                      />
+                      <div className="mt-1.5 px-0.5 text-[12px] font-semibold text-white leading-tight line-clamp-2">
+                        {item.name}
                       </div>
-                    )}
-                  </button>
-                ))}
-              </div>
+                      {item.year && (
+                        <div className="px-0.5 text-[11px] text-[#A3A3A8] mt-0.5 truncate tabular-nums">
+                          {item.year}
+                        </div>
+                      )}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Sentinela de rolagem infinita + botão manual */}
+                <div ref={categorySentinelRef} className="pt-2 flex flex-col items-center gap-3">
+                  {remoteCatLoading && (
+                    <div className="py-3 text-[12.5px] text-[#A3A3A8]">
+                      Carregando mais títulos de {activeCategory}...
+                    </div>
+                  )}
+                  {remoteCatHasMore && !remoteCatLoading && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void loadCategoryPage(activeCategory, remoteCatPage, remoteCatKitsuOffset, false)
+                      }
+                      className="h-10 px-5 rounded-full bg-[#171717] border border-white/12 text-[12.5px] font-semibold text-white hover:bg-[#222226] transition cursor-pointer"
+                    >
+                      Carregar mais de {activeCategory}
+                    </button>
+                  )}
+                </div>
+              </>
             )}
           </section>
         ) : (

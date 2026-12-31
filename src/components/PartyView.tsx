@@ -4,17 +4,23 @@ import {
   ChevronLeft,
   Copy,
   Crown,
+  Film,
   Link2,
+  Loader2,
   Lock,
   LogOut,
   Pause,
   Play,
   RefreshCw,
+  Search,
   Server,
   ShieldCheck,
   Unlock,
+  X,
 } from 'lucide-react';
 import {
+  EpisodeVideo,
+  MediaType,
   MetaPreview,
   PartyControlLock,
   PartyMessage,
@@ -22,6 +28,7 @@ import {
   WatchRoomParticipant,
 } from '../types/nuvio';
 import type { SendMessageInput, WatchPartyHealth } from '../services/watchParty';
+import { searchRealAnime } from '../services/xperienceAnime';
 import { extractRoomCodeFromInput } from '../data/partyStickers';
 import { resolveAnimeAgeRating } from '../utils/ageRating';
 import { formatMmSs } from '../utils/endsAt';
@@ -34,6 +41,7 @@ import { NuvioProfile } from '../types/nuvio';
 
 interface PartyViewProps {
   meta: MetaPreview;
+  allKnownMeta?: MetaPreview[];
   signedIn: boolean;
   currentUserUid?: string;
   activeProfile?: NuvioProfile;
@@ -50,9 +58,15 @@ interface PartyViewProps {
   activeServerEndpoint?: string;
   onUpdateServerUrl?: (url: string) => Promise<WatchPartyHealth>;
   onRefreshServerHealth?: () => Promise<WatchPartyHealth>;
+  onResolveMeta?: (type: MediaType, id: string, hint?: MetaPreview) => Promise<MetaPreview | null>;
+  onChangeRoomMedia?: (meta: MetaPreview, episode?: EpisodeVideo) => Promise<void> | void;
   onSignIn: () => void;
   onClose: () => void;
-  onCreateRoom: (meta: MetaPreview, controlLock: PartyControlLock) => Promise<WatchRoomDoc | null>;
+  onCreateRoom: (
+    meta: MetaPreview,
+    controlLock: PartyControlLock,
+    episode?: EpisodeVideo,
+  ) => Promise<WatchRoomDoc | null>;
   onJoinRoom: (code: string) => Promise<WatchRoomDoc | null>;
   onLeaveRoom: () => void;
   onCloseRoom: () => void;
@@ -69,6 +83,7 @@ interface PartyViewProps {
 
 export const PartyView: React.FC<PartyViewProps> = ({
   meta,
+  allKnownMeta = [],
   signedIn: _signedIn,
   currentUserUid,
   activeProfile,
@@ -85,6 +100,8 @@ export const PartyView: React.FC<PartyViewProps> = ({
   activeServerEndpoint,
   onUpdateServerUrl,
   onRefreshServerHealth,
+  onResolveMeta,
+  onChangeRoomMedia,
   onSignIn: _onSignIn,
   onClose,
   onCreateRoom,
@@ -108,6 +125,95 @@ export const PartyView: React.FC<PartyViewProps> = ({
   const [serverDraft, setServerDraft] = useState(customServerUrl);
   const [serverError, setServerError] = useState<string | null>(null);
   const [savingServer, setSavingServer] = useState(false);
+
+  // Selected content & episode before room creation
+  const [selectedMeta, setSelectedMeta] = useState<MetaPreview>(meta);
+  const [selectedEpisode, setSelectedEpisode] = useState<EpisodeVideo | undefined>(meta.videos?.[0]);
+
+  // Content picker modal state (works before AND after room creation)
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerQuery, setPickerQuery] = useState('');
+  const [pickerResults, setPickerResults] = useState<MetaPreview[]>([]);
+  const [pickerSearching, setPickerSearching] = useState(false);
+  const [pickerCandidate, setPickerCandidate] = useState<MetaPreview | null>(null);
+  const [pickerLoadingEp, setPickerLoadingEp] = useState(false);
+
+  useEffect(() => {
+    setSelectedMeta(meta);
+    setSelectedEpisode(meta.videos?.[0]);
+  }, [meta]);
+
+  useEffect(() => {
+    if (!pickerOpen) return;
+    const clean = pickerQuery.trim();
+    if (clean.length < 2) {
+      setPickerResults(allKnownMeta.slice(0, 24));
+      setPickerSearching(false);
+      return;
+    }
+    const q = clean.toLowerCase();
+    const localHits = allKnownMeta.filter((m) => m.name.toLowerCase().includes(q)).slice(0, 12);
+    setPickerResults(localHits);
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      setPickerSearching(true);
+      try {
+        const remote = await searchRealAnime(clean);
+        if (!cancelled) {
+          const seen = new Set<string>();
+          const merged: MetaPreview[] = [];
+          for (const item of [...remote, ...localHits]) {
+            if (seen.has(item.id)) continue;
+            seen.add(item.id);
+            merged.push(item);
+          }
+          setPickerResults(merged);
+        }
+      } catch {
+        // mantém resultados locais
+      } finally {
+        if (!cancelled) setPickerSearching(false);
+      }
+    }, 320);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [pickerOpen, pickerQuery, allKnownMeta]);
+
+  const openContentPicker = () => {
+    setPickerCandidate(null);
+    setPickerQuery('');
+    setPickerResults(allKnownMeta.slice(0, 24));
+    setPickerOpen(true);
+  };
+
+  const handlePickCandidate = async (candidate: MetaPreview) => {
+    setPickerCandidate(candidate);
+    if (candidate.type === 'movie') return;
+    if (candidate.videos && candidate.videos.length > 0) return;
+    if (!onResolveMeta) return;
+    setPickerLoadingEp(true);
+    try {
+      const resolved = await onResolveMeta(candidate.type, candidate.id, candidate);
+      if (resolved) setPickerCandidate(resolved);
+    } finally {
+      setPickerLoadingEp(false);
+    }
+  };
+
+  const handleConfirmMediaChoice = async (target: MetaPreview, ep?: EpisodeVideo) => {
+    setPickerOpen(false);
+    setPickerCandidate(null);
+    if (room && isHost && onChangeRoomMedia) {
+      await onChangeRoomMedia(target, ep ?? target.videos?.[0]);
+      setSelectedMeta(target);
+      setSelectedEpisode(ep ?? target.videos?.[0]);
+    } else {
+      setSelectedMeta(target);
+      setSelectedEpisode(ep ?? target.videos?.[0]);
+    }
+  };
 
   useEffect(() => {
     setServerDraft(customServerUrl);
@@ -190,34 +296,71 @@ export const PartyView: React.FC<PartyViewProps> = ({
           <>
             {/* Criar sala */}
             <section className="rounded-2xl overflow-hidden border border-white/10 bg-[#171717]">
-              <div className="relative h-[175px] sm:h-[210px] nuvio-grain">
-                <MediaImage
-                  src={meta.background || meta.poster}
-                  alt={meta.name}
-                  className="w-full h-full object-cover"
-                  fallbackLabel={meta.name}
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/92 via-black/35 to-transparent" />
+              <div className="relative h-[185px] sm:h-[220px] nuvio-grain bg-[#121215]">
+                {selectedMeta.name ? (
+                  <MediaImage
+                    src={selectedMeta.background || selectedMeta.poster}
+                    alt={selectedMeta.name}
+                    className="w-full h-full object-cover"
+                    fallbackLabel={selectedMeta.name}
+                  />
+                ) : (
+                  <div className="w-full h-full flex flex-col items-center justify-center text-center px-6 pb-8">
+                    <Film className="w-8 h-8 text-[#6E6E73] mb-2" />
+                    <div className="text-[14px] font-semibold text-white">
+                      Nenhum anime escolhido ainda
+                    </div>
+                    <p className="text-[12px] text-[#8E8E93] mt-0.5">
+                      Toque em “Escolher conteúdo” para selecionar o anime e episódio da sessão.
+                    </p>
+                  </div>
+                )}
+                <div className="absolute inset-0 bg-gradient-to-t from-black/92 via-black/40 to-black/15 pointer-events-none" />
+                <button
+                  type="button"
+                  onClick={openContentPicker}
+                  className="absolute top-3 right-3 h-8 px-3 rounded-full bg-black/65 hover:bg-black/85 border border-white/20 text-[11.5px] font-medium text-white inline-flex items-center gap-1.5 cursor-pointer transition backdrop-blur-md"
+                >
+                  <Film className="w-3.5 h-3.5" />
+                  {selectedMeta.name ? 'Trocar conteúdo' : 'Escolher conteúdo'}
+                </button>
                 <div className="absolute left-4 right-4 bottom-4 flex items-end justify-between gap-4">
                   <div className="min-w-0">
-                    <div className="flex items-center gap-2 mb-1">
-                      <AgeRatingBadge rating={resolveAnimeAgeRating(meta)} size="xs" />
-                      <span className="text-[10.5px] text-white/80 font-medium">
-                        {meta.year} · {meta.type === 'movie' ? 'Filme' : 'Série'}
-                      </span>
-                    </div>
-                    <div className="font-display text-[21px] sm:text-[25px] font-bold text-white leading-tight truncate">
-                      {meta.name}
-                    </div>
+                    {selectedMeta.name && (
+                      <>
+                        <div className="flex items-center gap-2 mb-1">
+                          <AgeRatingBadge rating={resolveAnimeAgeRating(selectedMeta)} size="xs" />
+                          <span className="text-[10.5px] text-white/80 font-medium">
+                            {selectedMeta.year ? `${selectedMeta.year} · ` : ''}
+                            {selectedMeta.type === 'movie' ? 'Filme' : 'Série'}
+                          </span>
+                        </div>
+                        <div className="font-display text-[21px] sm:text-[25px] font-bold text-white leading-tight truncate">
+                          {selectedMeta.name}
+                        </div>
+                        {selectedEpisode && selectedMeta.type !== 'movie' && (
+                          <div className="text-[12px] text-white/80 truncate mt-0.5">
+                            T{selectedEpisode.season} · Ep {selectedEpisode.episode}
+                            {selectedEpisode.title ? ` · ${selectedEpisode.title}` : ''}
+                          </div>
+                        )}
+                      </>
+                    )}
                   </div>
                   <button
                     type="button"
                     disabled={roomBusy}
-                    onClick={() => onCreateRoom(meta, createLock)}
+                    onClick={() => {
+                      if (!selectedMeta.name) {
+                        openContentPicker();
+                        return;
+                      }
+                      void onCreateRoom(selectedMeta, createLock, selectedEpisode);
+                    }}
                     className="h-10 px-5 rounded-xl text-[13px] font-semibold text-white cursor-pointer shrink-0 disabled:opacity-50 transition hover:opacity-92 active:scale-[0.98] whitespace-nowrap"
                     style={{ backgroundColor: 'var(--nuvio-accent)' }}
                   >
-                    {roomBusy ? 'Criando...' : 'Criar sala'}
+                    {roomBusy ? 'Criando...' : selectedMeta.name ? 'Criar sala' : 'Escolher anime'}
                   </button>
                 </div>
               </div>
@@ -459,25 +602,37 @@ export const PartyView: React.FC<PartyViewProps> = ({
                   </button>
 
                   {isHost ? (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onSetControlLock(room.controlLock === 'host_only' ? 'everyone' : 'host_only')
-                      }
-                      className="h-8 px-3 rounded-lg bg-white/[0.07] hover:bg-white/[0.13] text-[12px] font-medium text-white inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap"
-                    >
-                      {room.controlLock === 'host_only' ? (
-                        <>
-                          <Lock className="w-3.5 h-3.5" />
-                          Só anfitrião
-                        </>
-                      ) : (
-                        <>
-                          <Unlock className="w-3.5 h-3.5 text-[#22c55e]" />
-                          Todos controlam
-                        </>
+                    <>
+                      {onChangeRoomMedia && (
+                        <button
+                          type="button"
+                          onClick={openContentPicker}
+                          className="h-8 px-3 rounded-lg bg-white/[0.07] hover:bg-white/[0.13] text-[12px] font-medium text-white inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap"
+                        >
+                          <Film className="w-3.5 h-3.5" />
+                          Trocar anime / ep
+                        </button>
                       )}
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onSetControlLock(room.controlLock === 'host_only' ? 'everyone' : 'host_only')
+                        }
+                        className="h-8 px-3 rounded-lg bg-white/[0.07] hover:bg-white/[0.13] text-[12px] font-medium text-white inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap"
+                      >
+                        {room.controlLock === 'host_only' ? (
+                          <>
+                            <Lock className="w-3.5 h-3.5" />
+                            Só anfitrião
+                          </>
+                        ) : (
+                          <>
+                            <Unlock className="w-3.5 h-3.5 text-[#22c55e]" />
+                            Todos controlam
+                          </>
+                        )}
+                      </button>
+                    </>
                   ) : (
                     <button
                       type="button"
@@ -570,7 +725,7 @@ export const PartyView: React.FC<PartyViewProps> = ({
               <div className="flex items-center justify-between gap-2 mb-3">
                 <h2 className="text-[13.5px] font-semibold text-white">Chat da sala</h2>
                 <span className="text-[11px] text-[#8E8E93]">
-                  Toque para reagir ou responder
+                  Deslize para responder · Segure para reagir
                 </span>
               </div>
               <PartyChatPanel
@@ -586,6 +741,169 @@ export const PartyView: React.FC<PartyViewProps> = ({
           </>
         )}
       </div>
+
+      {/* Modal de escolha de anime e episódio (antes ou depois de criar a sala) */}
+      {pickerOpen && (
+        <div
+          className="fixed inset-0 z-[72] bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 animate-animix-backdrop"
+          onClick={() => {
+            setPickerOpen(false);
+            setPickerCandidate(null);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Escolher anime e episódio"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-xl max-h-[85vh] rounded-t-3xl sm:rounded-3xl bg-[#141416] border border-white/12 flex flex-col overflow-hidden animate-nuvio-sheet shadow-2xl"
+          >
+            <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                {pickerCandidate && (
+                  <button
+                    type="button"
+                    onClick={() => setPickerCandidate(null)}
+                    className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/18 text-white flex items-center justify-center cursor-pointer shrink-0"
+                    aria-label="Voltar para busca"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                )}
+                <h3 className="text-[16px] font-semibold text-white truncate">
+                  {pickerCandidate ? pickerCandidate.name : 'Escolher anime ou filme'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setPickerOpen(false);
+                  setPickerCandidate(null);
+                }}
+                className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/18 text-white flex items-center justify-center cursor-pointer shrink-0"
+                aria-label="Fechar seletor"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {!pickerCandidate ? (
+              <div className="flex-1 min-h-0 flex flex-col p-4 gap-3 overflow-hidden">
+                <div className="relative shrink-0">
+                  <Search className="w-4 h-4 text-[#8E8E93] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    autoFocus
+                    value={pickerQuery}
+                    onChange={(e) => setPickerQuery(e.target.value)}
+                    placeholder="Buscar anime ou filme..."
+                    className="w-full h-11 pl-10 pr-9 rounded-xl bg-black/55 border border-white/12 text-[13.5px] text-white placeholder-[#6E6E73] outline-none focus:border-[var(--nuvio-accent)]"
+                  />
+                  {pickerSearching && (
+                    <Loader2 className="w-4 h-4 text-[var(--nuvio-accent)] animate-spin absolute right-3 top-1/2 -translate-y-1/2" />
+                  )}
+                </div>
+
+                <div className="flex-1 overflow-y-auto pr-1 grid grid-cols-3 sm:grid-cols-4 gap-2.5">
+                  {pickerResults.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => void handlePickCandidate(item)}
+                      className="text-left group cursor-pointer focus:outline-none animix-card-press"
+                    >
+                      <div className="aspect-[2/3] rounded-xl overflow-hidden bg-[#1D1D20] border border-white/8 group-hover:border-[var(--nuvio-accent)] transition">
+                        <MediaImage
+                          src={item.poster}
+                          alt={item.name}
+                          className="w-full h-full object-cover"
+                          fallbackLabel={item.name}
+                        />
+                      </div>
+                      <div className="text-[11.5px] font-medium text-white mt-1.5 line-clamp-2 leading-tight">
+                        {item.name}
+                      </div>
+                    </button>
+                  ))}
+                  {!pickerSearching && pickerResults.length === 0 && (
+                    <div className="col-span-full py-10 text-center text-[13px] text-[#8E8E93]">
+                      Nenhum resultado encontrado. Tente outro nome.
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="flex-1 min-h-0 flex flex-col p-4 gap-3 overflow-y-auto">
+                <div className="flex items-center gap-3 p-3 rounded-2xl bg-white/[0.04] border border-white/8 shrink-0">
+                  <div className="w-14 aspect-[2/3] rounded-lg overflow-hidden bg-[#1D1D20] shrink-0">
+                    <MediaImage
+                      src={pickerCandidate.poster}
+                      alt={pickerCandidate.name}
+                      className="w-full h-full object-cover"
+                      fallbackLabel={pickerCandidate.name}
+                    />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[14px] font-semibold text-white truncate">
+                      {pickerCandidate.name}
+                    </div>
+                    <div className="text-[12px] text-[#A3A3A8] mt-0.5">
+                      {pickerCandidate.year} · {pickerCandidate.type === 'movie' ? 'Filme' : 'Série'}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleConfirmMediaChoice(pickerCandidate, pickerCandidate.videos?.[0])
+                      }
+                      className="mt-2.5 h-8 px-3.5 rounded-lg text-[12px] font-semibold text-white cursor-pointer"
+                      style={{ backgroundColor: 'var(--nuvio-accent)' }}
+                    >
+                      {room ? 'Trocar para este título' : 'Usar este título'}
+                    </button>
+                  </div>
+                </div>
+
+                {pickerCandidate.type !== 'movie' && (
+                  <div className="space-y-2">
+                    <div className="text-[12px] font-medium text-[#A3A3A8] px-1">
+                      Ou escolha um episódio específico:
+                    </div>
+                    {pickerLoadingEp ? (
+                      <div className="py-8 flex items-center justify-center gap-2 text-[12.5px] text-[#A3A3A8]">
+                        <Loader2 className="w-4 h-4 animate-spin text-[var(--nuvio-accent)]" />
+                        Carregando episódios...
+                      </div>
+                    ) : pickerCandidate.videos && pickerCandidate.videos.length > 0 ? (
+                      <div className="space-y-1.5 max-h-[300px] overflow-y-auto pr-1">
+                        {pickerCandidate.videos.map((ep) => (
+                          <button
+                            key={ep.id}
+                            type="button"
+                            onClick={() => void handleConfirmMediaChoice(pickerCandidate, ep)}
+                            className="w-full px-3.5 py-2.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.12] border border-white/8 text-left flex items-center justify-between gap-2 cursor-pointer transition"
+                          >
+                            <span className="text-[12.5px] text-white truncate">
+                              <span className="font-mono-num text-[#A3A3A8] mr-2">
+                                T{ep.season}E{ep.episode}
+                              </span>
+                              {ep.title || `Episódio ${ep.episode}`}
+                            </span>
+                            <Play className="w-3.5 h-3.5 text-white/60 shrink-0" />
+                          </button>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="py-6 text-center text-[12px] text-[#8E8E93]">
+                        Nenhum episódio detalhado disponível. Toque no botão acima para selecionar o título.
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -1,14 +1,19 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Bookmark,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronUp,
   Download,
+  Eye,
   Layers,
   Play,
   Plus,
   Star,
+  Trash2,
+  X,
 } from 'lucide-react';
 import {
   ContinueWatchingItem,
@@ -64,6 +69,7 @@ export const DetailsView: React.FC<DetailsViewProps> = React.memo(({
   onBack,
   onPlay,
   onSelectSource,
+  onSetLibraryStatus,
   onToggleLibrary,
   onToggleWatched,
   onOpenMeta,
@@ -71,6 +77,7 @@ export const DetailsView: React.FC<DetailsViewProps> = React.memo(({
   onOpenParty,
   onDownloadEpisode,
 }) => {
+  const [statusPickerOpen, setStatusPickerOpen] = useState(false);
   const seasons = useMemo(() => {
     if (!meta.videos || meta.videos.length === 0) return [];
     const unique = Array.from(new Set(meta.videos.map((v) => v.season))).sort((a, b) => a - b);
@@ -376,10 +383,12 @@ export const DetailsView: React.FC<DetailsViewProps> = React.memo(({
         >
           <button
             type="button"
-            onClick={() => onToggleLibrary(meta)}
-            className={`py-2.5 rounded-xl bg-[#171717] border text-[11.5px] font-medium flex flex-col items-center gap-1 cursor-pointer text-white transition ${
-              inLibrary ? 'border-[var(--nuvio-accent)]/50' : 'border-white/10 hover:border-white/20'
+            onClick={() => setStatusPickerOpen(true)}
+            className={`py-2.5 rounded-xl bg-[#171717] border text-[11.5px] font-medium flex flex-col items-center gap-1 cursor-pointer text-white transition active:scale-95 ${
+              inLibrary ? 'border-[var(--nuvio-accent)]/60 bg-[var(--nuvio-accent)]/10' : 'border-white/10 hover:border-white/20'
             }`}
+            aria-haspopup="dialog"
+            aria-expanded={statusPickerOpen}
           >
             {inLibrary ? (
               <Check className="w-4 h-4" style={{ color: 'var(--nuvio-accent)' }} />
@@ -419,6 +428,111 @@ export const DetailsView: React.FC<DetailsViewProps> = React.memo(({
             <span>Juntos</span>
           </button>
         </div>
+
+        {/* Sheet de seleção de status da lista (Planejo ver, Assistindo, Assistido, Remover) */}
+        {statusPickerOpen && (
+          <div
+            className="fixed inset-0 z-[80] bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-5 animate-animix-backdrop"
+            onClick={() => setStatusPickerOpen(false)}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Organizar na lista"
+          >
+            <div
+              className="w-full sm:max-w-sm rounded-t-3xl sm:rounded-3xl bg-[#171717] border border-white/12 p-5 pb-[calc(1.5rem+var(--safe-bottom))] sm:p-6 animate-nuvio-sheet space-y-3"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h3 className="text-[16px] font-semibold text-white truncate">Organizar na lista</h3>
+                  <p className="text-[12px] text-[#A3A3A8] truncate mt-0.5">{meta.name}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setStatusPickerOpen(false)}
+                  className="w-9 h-9 rounded-full bg-white/10 text-white flex items-center justify-center hover:bg-white/15 cursor-pointer shrink-0"
+                  aria-label="Fechar"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="space-y-2 pt-1">
+                {(
+                  [
+                    {
+                      id: 'plan_to_watch' as LibraryStatus,
+                      label: 'Planejo ver',
+                      desc: 'Salvar na aba Salvos para assistir depois',
+                      icon: Bookmark,
+                    },
+                    {
+                      id: 'watching' as LibraryStatus,
+                      label: 'Assistindo',
+                      desc: 'Mover para a aba Assistindo agora',
+                      icon: Eye,
+                    },
+                    {
+                      id: 'completed' as LibraryStatus,
+                      label: 'Assistido',
+                      desc: 'Marcar como concluído na aba Assistidos',
+                      icon: CheckCircle2,
+                    },
+                  ]
+                ).map((opt) => {
+                  const Icon = opt.icon;
+                  const active = libraryStatus === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        onSetLibraryStatus(meta, opt.id);
+                        setStatusPickerOpen(false);
+                      }}
+                      className={`w-full min-h-[54px] px-3.5 py-2.5 rounded-2xl border flex items-center justify-between gap-3 text-left transition cursor-pointer active:scale-[0.99] ${
+                        active
+                          ? 'bg-[var(--nuvio-accent)]/14 border-[var(--nuvio-accent)]/55 text-white'
+                          : 'bg-[#202020] border-white/8 text-white hover:border-white/20'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span
+                          className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+                          style={{
+                            backgroundColor: active ? 'var(--nuvio-accent)' : 'rgba(255,255,255,0.08)',
+                            color: '#fff',
+                          }}
+                        >
+                          <Icon className="w-4 h-4" />
+                        </span>
+                        <div className="min-w-0">
+                          <div className="text-[13.5px] font-semibold truncate">{opt.label}</div>
+                          <div className="text-[11px] text-[#A3A3A8] truncate">{opt.desc}</div>
+                        </div>
+                      </div>
+                      {active && <Check className="w-4 h-4 shrink-0" style={{ color: 'var(--nuvio-accent)' }} />}
+                    </button>
+                  );
+                })}
+
+                {inLibrary && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onToggleLibrary(meta);
+                      setStatusPickerOpen(false);
+                    }}
+                    className="w-full min-h-[46px] px-3.5 py-2.5 rounded-2xl bg-[#202020] border border-red-500/20 text-[#ff6b76] hover:bg-red-500/10 transition flex items-center gap-3 text-[13px] font-medium cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4 shrink-0 ml-1" />
+                    <span>Remover da lista</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Sinopse dividida em parágrafos com Ver mais */}
         {fullDescription && (

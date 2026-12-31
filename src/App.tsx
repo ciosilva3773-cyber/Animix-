@@ -16,7 +16,7 @@ import { useNuvioStore } from './store/useNuvioStore';
 import { useWatchParty } from './hooks/useWatchParty';
 import { buildDemoStreamsForMeta, HERO_IDS } from './data/seedCatalog';
 import { resolveStreamsForAnime } from './services/stremio';
-import { openMagnetLink } from './services/downloadService';
+import { openMagnetLink, resolveOfflinePlaybackUrl } from './services/downloadService';
 import { normalizeSeriesKey } from './services/xperienceAnime';
 import { FloatingNav } from './components/FloatingNav';
 import { HomeView } from './components/HomeView';
@@ -70,6 +70,16 @@ export default function App() {
   } | null>(null);
   const [playerLaunch, setPlayerLaunch] = useState<PlayerLaunchData | null>(null);
   const [showProfileSwitcher, setShowProfileSwitcher] = useState(false);
+  const [profileGateOpen, setProfileGateOpen] = useState(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('autostart') === '1') return false;
+      if (params.get('sala')) return false;
+      return window.sessionStorage.getItem('animix_profile_selected_v1') !== '1';
+    } catch {
+      return false;
+    }
+  });
   const [showCalendar, setShowCalendar] = useState(false);
   const [showDownloads, setShowDownloads] = useState(false);
   const [activeFolder, setActiveFolder] = useState<XperienceFolder | null>(null);
@@ -642,23 +652,48 @@ export default function App() {
     }
     setResolvingMeta(true);
     try {
+      const offlineUrl = await resolveOfflinePlaybackUrl(dl);
       const resolved = (await store.resolveMeta(dl.type, dl.metaId)) ?? store.allKnownMeta[0];
       if (!resolved) return;
+      const playableUrl = offlineUrl || dl.playbackUrl || dl.videoUrl || resolved.sampleVideoUrl;
+      if (!playableUrl) {
+        store.showToast('Arquivo offline não encontrado. Baixe novamente este episódio.');
+        return;
+      }
+      const matchedEp =
+        dl.seasonNumber && dl.episodeNumber
+          ? resolved.videos?.find(
+              (v) => v.season === dl.seasonNumber && v.episode === dl.episodeNumber,
+            ) ?? {
+              id: dl.episodeId || `${dl.metaId}:${dl.seasonNumber}:${dl.episodeNumber}`,
+              season: dl.seasonNumber,
+              episode: dl.episodeNumber,
+              title: dl.title,
+              overview: '',
+              released: '',
+              thumbnail: dl.poster,
+            }
+          : undefined;
       const stream: StreamItem = {
         id: dl.id,
         addonId: 'downloads',
-        addonName: 'Download',
+        addonName: dl.localPath || dl.isCachedInWeb ? 'Offline no app' : 'Download',
         title: dl.title,
         subtitle: dl.quality,
-        url: dl.videoUrl ?? resolved.sampleVideoUrl,
+        url: playableUrl,
         quality: dl.quality.includes('4K') ? '4K' : dl.quality.includes('720p') ? '720p' : '1080p',
         isDirectPlayable: true,
       };
-      setPlayerLaunch({ meta: resolved, stream });
+      setPlayerLaunch({ meta: resolved, episode: matchedEp, stream });
     } finally {
       setResolvingMeta(false);
     }
   };
+
+  const handleSignOutCloud = useCallback(() => {
+    void watchParty.leaveRoom();
+    store.signOutCloud();
+  }, [watchParty, store]);
 
   const handleOpenParty = useCallback((meta?: MetaPreview) => {
     const { selectedMeta: currMeta } = routeStateRef.current;
@@ -951,6 +986,7 @@ export default function App() {
                 showRatingsOnPosters={store.settings.showRatingsOnPosters}
                 onOpenMetaById={openMetaById}
                 onResumeItem={resumeItem}
+                onSetLibraryStatus={store.setLibraryStatus}
                 onRemoveFromLibrary={store.removeFromLibrary}
                 onOpenCalendar={handleOpenCalendar}
                 onOpenDownloads={handleOpenDownloads}
@@ -979,7 +1015,7 @@ export default function App() {
                 partyCode={watchParty.activeRoomCode || ''}
                 onSelectGenre={openSearchWithGenre}
                 onSignInCloud={store.signInCloud}
-                onSignOutCloud={store.signOutCloud}
+                onSignOutCloud={handleSignOutCloud}
                 onUpdatePlayerSettings={store.updatePlayerSettings}
                 onUpdateIntegrations={store.updateIntegrations}
                 onAddAddon={store.addAddon}
@@ -1070,6 +1106,7 @@ export default function App() {
       {partyMeta && (
         <PartyView
           meta={partyMeta}
+          allKnownMeta={store.allKnownMeta}
           signedIn
           activeProfile={store.activeProfile}
           currentUserUid={watchParty.currentUserUid}
@@ -1086,9 +1123,11 @@ export default function App() {
           activeServerEndpoint={watchParty.activeServerEndpoint}
           onUpdateServerUrl={watchParty.updateServerUrl}
           onRefreshServerHealth={watchParty.refreshServerHealth}
+          onResolveMeta={store.resolveMeta}
+          onChangeRoomMedia={(nextMeta, nextEp) => watchParty.changeRoomMedia(nextMeta, nextEp)}
           onSignIn={store.signInCloud}
           onClose={() => setPartyMeta(null)}
-          onCreateRoom={(meta, lock) => watchParty.createRoom(meta, meta.videos?.[0], lock)}
+          onCreateRoom={(meta, lock, ep) => watchParty.createRoom(meta, ep ?? meta.videos?.[0], lock)}
           onJoinRoom={(code) => watchParty.joinRoom(code)}
           onLeaveRoom={() => {
             void watchParty.leaveRoom();
@@ -1158,17 +1197,36 @@ export default function App() {
         />
       )}
 
-      {showProfileSwitcher && (
+      {(showProfileSwitcher || profileGateOpen) && (
         <ProfileSwitcherModal
+          mode={profileGateOpen && !showProfileSwitcher ? 'launch' : 'switch'}
           profiles={store.profiles}
           activeProfile={store.activeProfile}
           animeSuggestions={store.allKnownMeta}
           cloudUser={store.cloudUser}
           cloudSyncing={store.cloudSyncing}
           onSignInCloud={store.signInCloud}
-          onSignOutCloud={store.signOutCloud}
-          onClose={() => setShowProfileSwitcher(false)}
-          onSelect={store.selectProfile}
+          onSignOutCloud={handleSignOutCloud}
+          onClose={() => {
+            setShowProfileSwitcher(false);
+            if (profileGateOpen) {
+              try {
+                window.sessionStorage.setItem('animix_profile_selected_v1', '1');
+              } catch {
+                // ignore storage errors
+              }
+              setProfileGateOpen(false);
+            }
+          }}
+          onSelect={(profile) => {
+            store.selectProfile(profile);
+            try {
+              window.sessionStorage.setItem('animix_profile_selected_v1', '1');
+            } catch {
+              // ignore storage errors
+            }
+            setProfileGateOpen(false);
+          }}
           onSaveProfile={store.upsertProfile}
           onDeleteProfile={store.deleteProfile}
         />
@@ -1189,6 +1247,7 @@ export default function App() {
           onClose={() => setShowDownloads(false)}
           onPlayDownload={playDownload}
           onTogglePause={store.toggleDownloadPause}
+          onRetry={store.retryDownload}
           onRemove={store.removeDownload}
         />
       )}

@@ -45,7 +45,14 @@ import {
   readCachedAddonCatalog,
   resolveAnimeMappings,
 } from '../services/stremio';
-import { parseSizeLabelToBytes, startMediaDownload } from '../services/downloadService';
+import {
+  deleteInAppDownload,
+  parseSizeLabelToBytes,
+  pauseInAppDownload,
+  startInAppMediaDownload,
+} from '../services/downloadService';
+import { onNativeDownloadProgress } from '../utils/nativeBridge';
+import { clearAllAppCaches, isAutoClearCacheDue } from '../utils/cacheManager';
 import { isLikelyPortuguese, translateToPtBr } from '../services/translatePt';
 import {
   fetchAiringCalendarForLibrary,
@@ -158,6 +165,7 @@ const DEFAULT_SETTINGS: NuvioSettingsState = {
     preferredAudioLang: 'pt',
     rememberPlaybackSpeed: true,
     playbackSpeed: 1,
+    autoClearCacheInterval: 'off',
     subtitles: {
       fontSize: 20,
       color: '#FFFFFF',
@@ -1110,6 +1118,9 @@ export function useNuvioStore() {
         .join('')
         .slice(0, 2);
 
+      const cleanPin =
+        input.pin && /^\d{4}$/.test(input.pin.trim()) ? input.pin.trim() : undefined;
+
       if (input.id) {
         setProfiles((prev) => {
           const next = prev.map((p) =>
@@ -1120,7 +1131,7 @@ export function useNuvioStore() {
                   avatarColorHex: input.avatarColorHex,
                   avatarUrl: cleanAvatarUrl,
                   themeId: input.themeId,
-                  pin: input.pin || undefined,
+                  pin: cleanPin,
                   tag: input.tag ?? p.tag,
                   initials,
                 }
@@ -1141,7 +1152,7 @@ export function useNuvioStore() {
               avatarColorHex: input.avatarColorHex,
               avatarUrl: cleanAvatarUrl,
               themeId: input.themeId,
-              pin: input.pin || undefined,
+              pin: cleanPin,
               tag: input.tag ?? 'Perfil personalizado',
               initials,
             },
@@ -1630,11 +1641,66 @@ export function useNuvioStore() {
     [addons, showToast],
   );
 
+  const autoClearRanRef = useRef(false);
+  useEffect(() => {
+    if (autoClearRanRef.current) return;
+    autoClearRanRef.current = true;
+    const interval = settings.player.autoClearCacheInterval ?? 'off';
+    const lastAt = settings.player.lastCacheClearedAt ?? 0;
+    if (isAutoClearCacheDue(interval, lastAt, Date.now(), true)) {
+      void clearAllAppCaches().then(() => {
+        setSettings((prev) => ({
+          ...prev,
+          player: { ...prev.player, lastCacheClearedAt: Date.now() },
+        }));
+      });
+    }
+  }, [settings.player.autoClearCacheInterval, settings.player.lastCacheClearedAt]);
+
+  const applyDownloadProgressEvent = useCallback(
+    (ev: {
+      id: string;
+      status: DownloadItem['status'];
+      progress: number;
+      downloadedBytes: number;
+      totalBytes: number;
+      localPath: string;
+      playbackUrl: string;
+      folderPath: string;
+      error?: string;
+    }) => {
+      setDownloads((prev) =>
+        prev.map((d) => {
+          if (d.id !== ev.id) return d;
+          return {
+            ...d,
+            status: ev.status,
+            progress: ev.status === 'completed' ? 100 : ev.progress >= 0 ? ev.progress : d.progress,
+            downloadedBytes: ev.downloadedBytes > 0 ? ev.downloadedBytes : d.downloadedBytes,
+            totalBytes: ev.totalBytes > 0 ? ev.totalBytes : d.totalBytes,
+            sizeBytes: ev.totalBytes > 0 ? ev.totalBytes : ev.downloadedBytes > 0 ? ev.downloadedBytes : d.sizeBytes,
+            localPath: ev.localPath || d.localPath,
+            playbackUrl: ev.playbackUrl || d.playbackUrl,
+            folderPath: ev.folderPath || d.folderPath,
+            isCachedInWeb: ev.localPath?.startsWith('https://animix.offline/') ? true : d.isCachedInWeb,
+            errorMessage: ev.status === 'failed' ? ev.error || 'Falha ao baixar arquivo.' : undefined,
+          };
+        }),
+      );
+      if (ev.status === 'completed') {
+        showToast('Download concluído! Disponível em Downloads offline.');
+      }
+    },
+    [showToast],
+  );
+
+  useEffect(() => onNativeDownloadProgress(applyDownloadProgressEvent), [applyDownloadProgressEvent]);
+
   const enqueueDownload = useCallback(
     (meta: MetaPreview, stream: StreamItem, episode?: EpisodeVideo): boolean => {
-      const res = startMediaDownload(meta, stream, episode);
-      if (!res.success) {
-        showToast(res.message);
+      const targetUrl = (stream.url || stream.externalUrl || '').trim();
+      if (!targetUrl && !stream.infoHash) {
+        showToast('Esta fonte não possui link direto disponível para download.');
         return false;
       }
 
@@ -1645,6 +1711,12 @@ export function useNuvioStore() {
           : `T${episode.season} E${episode.episode} · ${episode.title}`
         : undefined;
       const realBytes = parseSizeLabelToBytes(stream.sizeLabel);
+      const isMagnet = targetUrl.startsWith('magnet:') || (!targetUrl && Boolean(stream.infoHash));
+      const magnetUrl = stream.infoHash
+        ? stream.infoHash.startsWith('magnet:')
+          ? stream.infoHash
+          : `magnet:?xt=urn:btih:${stream.infoHash}`
+        : targetUrl;
 
       setDownloads((prev) => {
         const filtered = prev.filter((d) => d.id !== id);
@@ -1655,40 +1727,112 @@ export function useNuvioStore() {
             type: meta.type,
             title: meta.name,
             episodeLabel: epLabel,
+            episodeId: episode?.id,
+            seasonNumber: episode?.season,
+            episodeNumber: episode?.episode,
             poster: meta.poster,
             background: meta.background,
             sizeBytes: realBytes,
-            progress: 100,
-            status: 'completed',
+            downloadedBytes: 0,
+            totalBytes: realBytes,
+            progress: isMagnet ? 100 : 0,
+            status: isMagnet ? 'completed' : 'downloading',
             quality: `${stream.quality} ${stream.codec ?? ''}`.trim(),
             createdAt: Date.now(),
-            videoUrl: res.url,
+            videoUrl: isMagnet ? magnetUrl : targetUrl,
+            sourceStreamId: stream.id,
           },
           ...filtered,
         ];
       });
 
-      showToast(res.message || 'Download iniciado');
+      void startInAppMediaDownload(id, meta, stream, episode, applyDownloadProgressEvent).then((res) => {
+        if (!res.success) {
+          setDownloads((prev) =>
+            prev.map((d) =>
+              d.id === id ? { ...d, status: 'failed', errorMessage: res.message } : d,
+            ),
+          );
+          showToast(res.message);
+        } else {
+          if (res.folderPath) {
+            setDownloads((prev) =>
+              prev.map((d) =>
+                d.id === id ? { ...d, folderPath: res.folderPath, mimeType: res.mimeType } : d,
+              ),
+            );
+          }
+          showToast(res.message);
+        }
+      });
+
       return true;
     },
-    [showToast],
+    [applyDownloadProgressEvent, showToast],
   );
 
-  const toggleDownloadPause = useCallback((id: string) => {
-    setDownloads((prev) =>
-      prev.map((d) => {
-        if (d.id !== id || d.status === 'completed') return d;
-        return { ...d, status: d.status === 'paused' ? 'downloading' : 'paused' };
-      }),
-    );
-  }, []);
+  const toggleDownloadPause = useCallback(
+    (id: string) => {
+      const target = downloads.find((d) => d.id === id);
+      if (!target || target.status === 'completed') return;
+      if (target.status === 'downloading') {
+        pauseInAppDownload(id);
+        setDownloads((prev) => prev.map((d) => (d.id === id ? { ...d, status: 'paused' } : d)));
+        return;
+      }
+      if (!target.videoUrl) return;
+      const metaStub: MetaPreview = {
+        id: target.metaId,
+        type: target.type,
+        name: target.title,
+        year: '',
+        poster: target.poster,
+        background: target.background,
+        description: '',
+        genres: [],
+      };
+      const qualityMatch: StreamItem['quality'] = /4k|2160/i.test(target.quality)
+        ? '4K'
+        : /1080/i.test(target.quality)
+          ? '1080p'
+          : /720/i.test(target.quality)
+            ? '720p'
+            : /sd|480/i.test(target.quality)
+              ? 'SD'
+              : 'HD';
+      const streamStub: StreamItem = {
+        id: target.sourceStreamId || target.id,
+        addonId: 'downloads',
+        addonName: 'Download',
+        title: target.title,
+        subtitle: target.quality,
+        url: target.videoUrl,
+        quality: qualityMatch,
+        isDirectPlayable: true,
+      };
+      setDownloads((prev) =>
+        prev.map((d) => (d.id === id ? { ...d, status: 'downloading', errorMessage: undefined } : d)),
+      );
+      void startInAppMediaDownload(id, metaStub, streamStub, undefined, applyDownloadProgressEvent);
+    },
+    [applyDownloadProgressEvent, downloads],
+  );
+
+  const retryDownload = useCallback(
+    (id: string) => {
+      toggleDownloadPause(id);
+    },
+    [toggleDownloadPause],
+  );
 
   const removeDownload = useCallback(
     (id: string) => {
+      const target = downloads.find((d) => d.id === id);
+      void deleteInAppDownload(id, target?.localPath);
       setDownloads((prev) => prev.filter((d) => d.id !== id));
       showToast('Download excluído');
     },
-    [showToast],
+    [downloads, showToast],
   );
 
   const saveCollection = useCallback(
@@ -2198,6 +2342,7 @@ export function useNuvioStore() {
     refreshXperienceCatalogs: () => refreshXperienceCatalogs(true),
     enqueueDownload,
     toggleDownloadPause,
+    retryDownload,
     removeDownload,
     saveCollection,
     deleteCollection,
