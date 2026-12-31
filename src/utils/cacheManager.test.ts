@@ -34,7 +34,7 @@ test('isCacheStorageKey matches caches and protects user data keys', () => {
   assert.equal(isCacheStorageKey('animix_discover_cache_v1'), true);
   assert.equal(isCacheStorageKey('nuvio_state_v1'), false);
   assert.equal(isCacheStorageKey('animix_offline_downloads_v1'), false);
-  assert.equal(isCacheStorageKey('animix_tracker_trakt_v1'), false);
+  assert.equal(isCacheStorageKey('animix_tracker_mal_v1'), false);
   assert.equal(isCacheStorageKey('firebase:authUser:abc'), false);
 });
 

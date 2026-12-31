@@ -176,9 +176,9 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
   };
 
   const connectedTrackers = [
-    settings.integrations.traktConnected ? 'Trakt' : null,
-    settings.integrations.simklConnected ? 'Simkl' : null,
-    settings.integrations.mdbListConnected ? 'MDBList' : null,
+    settings.integrations.malConnected ? 'MAL' : null,
+    settings.integrations.anilistConnected ? 'AniList' : null,
+    settings.integrations.kitsuConnected ? 'Kitsu' : null,
   ].filter(Boolean) as string[];
 
   const renderHeader = (title: string, subtitle?: string) => (
@@ -251,7 +251,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                 sub:
                   connectedTrackers.length > 0
                     ? `Conectado · ${connectedTrackers.join(', ')}`
-                    : 'Conecte Trakt, Simkl e MDBList',
+                    : 'Conecte MyAnimeList, AniList e Kitsu',
                 icon: RefreshCw,
                 action: () => setPanel('sync'),
               },
@@ -532,7 +532,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
 
       {panel === 'sync' && (
         <div className="space-y-4">
-          {renderHeader('Rastreamento', 'Conecte Trakt, Simkl e MDBList')}
+          {renderHeader('Rastreamento', 'Conecte MyAnimeList, AniList e Kitsu')}
           <TrackingView
             integrations={settings.integrations}
             onUpdateIntegrations={onUpdateIntegrations}

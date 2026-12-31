@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 
-export type TrackerProvider = 'trakt' | 'simkl' | 'mdblist';
-export type OAuthProvider = 'trakt' | 'simkl';
+export type TrackerProvider = 'mal' | 'anilist' | 'kitsu';
+export type OAuthProvider = 'mal' | 'anilist';
 
 const STATE_TTL_MS = 10 * 60 * 1000;
 const MAX_PENDING_STATES = 1000;
@@ -11,6 +11,7 @@ const MAX_SESSIONS = 5000;
 interface PendingStateEntry {
   provider: OAuthProvider;
   nonceHash: string;
+  codeVerifier?: string;
   expiresAt: number;
 }
 
@@ -18,6 +19,7 @@ export interface ProviderTokenEntry {
   accessToken: string;
   refreshToken?: string;
   username?: string;
+  userId?: string;
   connectedAt: number;
 }
 
@@ -63,7 +65,16 @@ function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value, 'utf8').digest('hex');
 }
 
-export function createOAuthState(provider: OAuthProvider): { state: string; nonce: string } {
+function generatePkceVerifier(): string {
+  // 43-128 URL-safe characters as required by MAL OAuth 2.0 plain PKCE
+  return crypto.randomBytes(48).toString('base64url');
+}
+
+export function createOAuthState(provider: OAuthProvider): {
+  state: string;
+  nonce: string;
+  codeVerifier?: string;
+} {
   const now = Date.now();
   for (const [key, entry] of pendingStates.entries()) {
     if (entry.expiresAt <= now) pendingStates.delete(key);
@@ -76,28 +87,34 @@ export function createOAuthState(provider: OAuthProvider): { state: string; nonc
 
   const state = crypto.randomBytes(32).toString('hex');
   const nonce = crypto.randomBytes(32).toString('hex');
+  const codeVerifier = provider === 'mal' ? generatePkceVerifier() : undefined;
   pendingStates.set(state, {
     provider,
     nonceHash: sha256Hex(nonce),
+    codeVerifier,
     expiresAt: now + STATE_TTL_MS,
   });
-  return { state, nonce };
+  return { state, nonce, codeVerifier };
 }
 
 export function consumeOAuthState(
   provider: OAuthProvider,
   incomingState: string | undefined,
   cookieNonce: string | undefined,
-): boolean {
-  if (!incomingState || !cookieNonce) return false;
+): { valid: boolean; codeVerifier?: string } {
+  if (!incomingState || !cookieNonce) return { valid: false };
   const entry = pendingStates.get(incomingState);
-  if (!entry) return false;
+  if (!entry) return { valid: false };
   pendingStates.delete(incomingState);
-  if (entry.provider !== provider || entry.expiresAt <= Date.now()) return false;
+  if (entry.provider !== provider || entry.expiresAt <= Date.now()) {
+    return { valid: false };
+  }
 
   const expectedBuf = Buffer.from(entry.nonceHash, 'utf8');
   const actualBuf = Buffer.from(sha256Hex(cookieNonce), 'utf8');
-  return expectedBuf.length === actualBuf.length && crypto.timingSafeEqual(expectedBuf, actualBuf);
+  const valid =
+    expectedBuf.length === actualBuf.length && crypto.timingSafeEqual(expectedBuf, actualBuf);
+  return valid ? { valid: true, codeVerifier: entry.codeVerifier } : { valid: false };
 }
 
 export function getSession(sessionId: string | undefined): SessionEntry | null {

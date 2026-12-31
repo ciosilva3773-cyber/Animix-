@@ -57,69 +57,125 @@ const STATE_COOKIE_BASE = {
 };
 
 function isOAuthProvider(value: string): value is OAuthProvider {
-  return value === 'trakt' || value === 'simkl';
+  return value === 'mal' || value === 'anilist';
 }
 
 function isTrackerProvider(value: string): value is TrackerProvider {
-  return value === 'trakt' || value === 'simkl' || value === 'mdblist';
+  return value === 'mal' || value === 'anilist' || value === 'kitsu';
 }
 
 function getProviderConfig(provider: OAuthProvider) {
-  if (provider === 'trakt') {
+  if (provider === 'mal') {
     return {
-      clientId: (process.env['TRAKT_CLIENT_ID'] || '').trim(),
-      clientSecret: (process.env['TRAKT_CLIENT_SECRET'] || '').trim(),
-      authorizeUrl: 'https://trakt.tv/oauth/authorize',
-      tokenUrl: 'https://api.trakt.tv/oauth/token',
-      requiredEnv: ['TRAKT_CLIENT_ID', 'TRAKT_CLIENT_SECRET'],
+      clientId: (process.env['MAL_CLIENT_ID'] || '').trim(),
+      clientSecret: (process.env['MAL_CLIENT_SECRET'] || '').trim(),
+      authorizeUrl: 'https://myanimelist.net/v1/oauth2/authorize',
+      tokenUrl: 'https://myanimelist.net/v1/oauth2/token',
+      requiredEnv: ['MAL_CLIENT_ID', 'MAL_CLIENT_SECRET'],
     };
   }
   return {
-    clientId: (process.env['SIMKL_CLIENT_ID'] || '').trim(),
-    clientSecret: (process.env['SIMKL_CLIENT_SECRET'] || '').trim(),
-    authorizeUrl: 'https://simkl.com/oauth/authorize',
-    tokenUrl: 'https://api.simkl.com/oauth/token',
-    requiredEnv: ['SIMKL_CLIENT_ID', 'SIMKL_CLIENT_SECRET'],
+    clientId: (process.env['ANILIST_CLIENT_ID'] || '').trim(),
+    clientSecret: (process.env['ANILIST_CLIENT_SECRET'] || '').trim(),
+    authorizeUrl: 'https://anilist.co/api/v2/oauth/authorize',
+    tokenUrl: 'https://anilist.co/api/v2/oauth/token',
+    requiredEnv: ['ANILIST_CLIENT_ID', 'ANILIST_CLIENT_SECRET'],
   };
 }
 
-// Status real de configuração e conexão para Trakt, Simkl e MDBList
+async function fetchMalProfile(accessToken: string): Promise<{ username?: string; userId?: string }> {
+  const meResp = await fetch('https://api.myanimelist.net/v2/users/@me', {
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      Accept: 'application/json',
+    },
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!meResp.ok) throw new Error('Sessão MyAnimeList expirada.');
+  const data = (await meResp.json()) as { id?: number; name?: string };
+  return {
+    username: data.name,
+    userId: typeof data.id === 'number' ? String(data.id) : undefined,
+  };
+}
+
+async function fetchAniListProfile(accessToken: string): Promise<{ username?: string; userId?: string }> {
+  const meResp = await fetch('https://graphql.anilist.co', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      Authorization: `Bearer ${accessToken}`,
+    },
+    body: JSON.stringify({ query: '{ Viewer { id name } }' }),
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!meResp.ok) throw new Error('Sessão AniList expirada.');
+  const payload = (await meResp.json()) as {
+    data?: { Viewer?: { id?: number; name?: string } };
+  };
+  const viewer = payload.data?.Viewer;
+  return {
+    username: viewer?.name,
+    userId: typeof viewer?.id === 'number' ? String(viewer.id) : undefined,
+  };
+}
+
+async function fetchKitsuProfile(accessToken: string): Promise<{ username?: string; userId?: string }> {
+  const meResp = await fetch('https://kitsu.io/api/edge/users?filter[self]=true', {
+    headers: {
+      Accept: 'application/vnd.api+json',
+      Authorization: `Bearer ${accessToken}`,
+    },
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!meResp.ok) throw new Error('Sessão Kitsu expirada.');
+  const payload = (await meResp.json()) as {
+    data?: Array<{ id?: string; attributes?: { name?: string; slug?: string } }>;
+  };
+  const user = payload.data?.[0];
+  return {
+    username: user?.attributes?.name || user?.attributes?.slug,
+    userId: user?.id,
+  };
+}
+
+// Status real de configuração e conexão para MyAnimeList, AniList e Kitsu
 app.get('/api/trackers/status', (req, res) => {
   const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
   const session = getSession(sid);
 
-  const traktCfg = getProviderConfig('trakt');
-  const simklCfg = getProviderConfig('simkl');
-  const mdblistKey = (process.env['MDBLIST_API_KEY'] || '').trim();
+  const malCfg = getProviderConfig('mal');
+  const anilistCfg = getProviderConfig('anilist');
 
-  const traktToken = session?.providers.trakt;
-  const simklToken = session?.providers.simkl;
-  const mdblistToken = session?.providers.mdblist;
+  const malToken = session?.providers.mal;
+  const anilistToken = session?.providers.anilist;
+  const kitsuToken = session?.providers.kitsu;
 
   res.json({
-    trakt: {
-      configured: Boolean(traktCfg.clientId && traktCfg.clientSecret),
-      connected: Boolean(traktToken),
-      username: traktToken?.username || null,
-      connectedAt: traktToken?.connectedAt || null,
-      redirectUri: getRedirectUri('trakt'),
-      requiredEnv: traktCfg.requiredEnv,
+    mal: {
+      configured: Boolean(malCfg.clientId && malCfg.clientSecret),
+      connected: Boolean(malToken),
+      username: malToken?.username || null,
+      connectedAt: malToken?.connectedAt || null,
+      redirectUri: getRedirectUri('mal'),
+      requiredEnv: malCfg.requiredEnv,
     },
-    simkl: {
-      configured: Boolean(simklCfg.clientId && simklCfg.clientSecret),
-      connected: Boolean(simklToken),
-      username: simklToken?.username || null,
-      connectedAt: simklToken?.connectedAt || null,
-      redirectUri: getRedirectUri('simkl'),
-      requiredEnv: simklCfg.requiredEnv,
+    anilist: {
+      configured: Boolean(anilistCfg.clientId && anilistCfg.clientSecret),
+      connected: Boolean(anilistToken),
+      username: anilistToken?.username || null,
+      connectedAt: anilistToken?.connectedAt || null,
+      redirectUri: getRedirectUri('anilist'),
+      requiredEnv: anilistCfg.requiredEnv,
     },
-    mdblist: {
-      configured: Boolean(mdblistKey),
-      connected: Boolean(mdblistToken),
-      username: mdblistToken?.username || null,
-      connectedAt: mdblistToken?.connectedAt || null,
+    kitsu: {
+      configured: true,
+      connected: Boolean(kitsuToken),
+      username: kitsuToken?.username || null,
+      connectedAt: kitsuToken?.connectedAt || null,
       redirectUri: null,
-      requiredEnv: ['MDBLIST_API_KEY'],
+      requiredEnv: [],
     },
   });
 });
@@ -143,7 +199,7 @@ app.get('/api/auth/url/:provider', (req, res) => {
     return;
   }
 
-  const { state, nonce } = createOAuthState(rawProvider);
+  const { state, nonce, codeVerifier } = createOAuthState(rawProvider);
   res.cookie(STATE_COOKIE_NAME, nonce, {
     ...STATE_COOKIE_BASE,
     maxAge: 10 * 60 * 1000,
@@ -155,6 +211,10 @@ app.get('/api/auth/url/:provider', (req, res) => {
     redirect_uri: getRedirectUri(rawProvider),
     state,
   });
+  if (rawProvider === 'mal' && codeVerifier) {
+    params.set('code_challenge', codeVerifier);
+    params.set('code_challenge_method', 'plain');
+  }
 
   res.json({ url: `${cfg.authorizeUrl}?${params.toString()}` });
 });
@@ -163,7 +223,7 @@ app.get('/api/auth/url/:provider', (req, res) => {
 app.get(['/auth/callback/:provider', '/auth/callback/:provider/'], async (req, res) => {
   const rawProvider = String(req.params['provider'] || '').toLowerCase();
   if (!isOAuthProvider(rawProvider)) {
-    res.status(400).type('html').send(renderOAuthCallbackHtml('trakt', false, 'Provedor inválido.'));
+    res.status(400).type('html').send(renderOAuthCallbackHtml('mal', false, 'Provedor inválido.'));
     return;
   }
 
@@ -174,7 +234,8 @@ app.get(['/auth/callback/:provider', '/auth/callback/:provider/'], async (req, r
 
   res.clearCookie(STATE_COOKIE_NAME, STATE_COOKIE_BASE);
 
-  if (error || !code || !consumeOAuthState(rawProvider, state, stateNonce)) {
+  const consumed = consumeOAuthState(rawProvider, state, stateNonce);
+  if (error || !code || !consumed.valid) {
     res
       .status(400)
       .type('html')
@@ -192,27 +253,53 @@ app.get(['/auth/callback/:provider', '/auth/callback/:provider/'], async (req, r
   }
 
   try {
-    const tokenResp = await fetch(cfg.tokenUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-        ...(rawProvider === 'trakt'
-          ? { 'trakt-api-version': '2', 'trakt-api-key': cfg.clientId }
-          : { 'simkl-api-key': cfg.clientId }),
-      },
-      body: JSON.stringify({
-        code,
+    let tokenResp: Response;
+    if (rawProvider === 'mal') {
+      const formBody = new URLSearchParams({
         client_id: cfg.clientId,
         client_secret: cfg.clientSecret,
-        redirect_uri: getRedirectUri(rawProvider),
         grant_type: 'authorization_code',
-      }),
-      signal: AbortSignal.timeout(10000),
-    });
+        code,
+        redirect_uri: getRedirectUri('mal'),
+      });
+      if (consumed.codeVerifier) {
+        formBody.set('code_verifier', consumed.codeVerifier);
+      }
+      tokenResp = await fetch(cfg.tokenUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          Accept: 'application/json',
+        },
+        body: formBody,
+        signal: AbortSignal.timeout(10000),
+      });
+    } else {
+      tokenResp = await fetch(cfg.tokenUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          grant_type: 'authorization_code',
+          client_id: cfg.clientId,
+          client_secret: cfg.clientSecret,
+          redirect_uri: getRedirectUri('anilist'),
+          code,
+        }),
+        signal: AbortSignal.timeout(10000),
+      });
+    }
 
     const tokenText = await tokenResp.text();
-    let tokenData: { access_token?: string; refresh_token?: string; error?: string; error_description?: string } = {};
+    let tokenData: {
+      access_token?: string;
+      refresh_token?: string;
+      error?: string;
+      error_description?: string;
+      message?: string;
+    } = {};
     try {
       tokenData = JSON.parse(tokenText) as typeof tokenData;
     } catch {
@@ -220,40 +307,20 @@ app.get(['/auth/callback/:provider', '/auth/callback/:provider/'], async (req, r
     }
 
     if (!tokenResp.ok || !tokenData.access_token) {
-      throw new Error(tokenData.error_description || tokenData.error || 'Falha ao trocar o código OAuth.');
+      throw new Error(
+        tokenData.error_description || tokenData.message || tokenData.error || 'Falha ao trocar o código OAuth.',
+      );
     }
 
-    // Busca nome de usuário real da conta conectada
     let username: string | undefined;
+    let userId: string | undefined;
     try {
-      if (rawProvider === 'trakt') {
-        const meResp = await fetch('https://api.trakt.tv/users/settings', {
-          headers: {
-            'Content-Type': 'application/json',
-            'trakt-api-version': '2',
-            'trakt-api-key': cfg.clientId,
-            Authorization: `Bearer ${tokenData.access_token}`,
-          },
-          signal: AbortSignal.timeout(7000),
-        });
-        if (meResp.ok) {
-          const meData = (await meResp.json()) as { user?: { username?: string } };
-          username = meData.user?.username;
-        }
-      } else {
-        const meResp = await fetch('https://api.simkl.com/users/settings', {
-          headers: {
-            'Content-Type': 'application/json',
-            'simkl-api-key': cfg.clientId,
-            Authorization: `Bearer ${tokenData.access_token}`,
-          },
-          signal: AbortSignal.timeout(7000),
-        });
-        if (meResp.ok) {
-          const meData = (await meResp.json()) as { user?: { name?: string } };
-          username = meData.user?.name;
-        }
-      }
+      const profile =
+        rawProvider === 'mal'
+          ? await fetchMalProfile(tokenData.access_token)
+          : await fetchAniListProfile(tokenData.access_token);
+      username = profile.username;
+      userId = profile.userId;
     } catch {
       // mantém conectado mesmo se o perfil opcional falhar
     }
@@ -263,6 +330,7 @@ app.get(['/auth/callback/:provider', '/auth/callback/:provider/'], async (req, r
       accessToken: tokenData.access_token,
       refreshToken: tokenData.refresh_token,
       username,
+      userId,
       connectedAt: Date.now(),
     });
 
@@ -280,46 +348,82 @@ app.get(['/auth/callback/:provider', '/auth/callback/:provider/'], async (req, r
   }
 });
 
-// Conectar MDBList via chave configurada no servidor (MDBLIST_API_KEY)
-app.post('/api/trackers/mdblist/connect', async (req, res) => {
+// Conectar Kitsu via proxy server-side (OAuth2 password grant oficial do Kitsu; senha nunca é armazenada)
+app.post('/api/trackers/kitsu/connect', async (req, res) => {
   if (!isAllowedRequestOrigin(req.headers.origin)) {
     res.status(403).json({ error: 'Origem não autorizada.' });
     return;
   }
 
-  const apiKey = (process.env['MDBLIST_API_KEY'] || '').trim();
-  if (!apiKey) {
-    res.status(400).json({
-      code: 'NOT_CONFIGURED',
-      error: 'Configure MDBLIST_API_KEY nos Secrets do ambiente.',
-      requiredEnv: ['MDBLIST_API_KEY'],
-    });
+  const body = (req.body ?? {}) as { username?: unknown; password?: unknown };
+  const usernameInput = typeof body.username === 'string' ? body.username.trim() : '';
+  const passwordInput = typeof body.password === 'string' ? body.password : '';
+
+  if (!usernameInput || !passwordInput || usernameInput.length > 200 || passwordInput.length > 300) {
+    res.status(400).json({ error: 'Informe seu e-mail ou usuário e senha do Kitsu.' });
     return;
   }
 
   try {
-    const checkResp = await fetch(
-      `https://api.mdblist.com/user?apikey=${encodeURIComponent(apiKey)}`,
-      { signal: AbortSignal.timeout(8000) },
-    );
-    if (!checkResp.ok) {
-      res.status(400).json({ error: 'Chave MDBLIST_API_KEY recusada pela API do MDBList.' });
+    const tokenResp = await fetch('https://kitsu.io/api/oauth/token', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Accept: 'application/json',
+      },
+      body: new URLSearchParams({
+        grant_type: 'password',
+        username: usernameInput,
+        password: passwordInput,
+      }),
+      signal: AbortSignal.timeout(10000),
+    });
+
+    const tokenText = await tokenResp.text();
+    let tokenData: {
+      access_token?: string;
+      refresh_token?: string;
+      error?: string;
+      error_description?: string;
+    } = {};
+    try {
+      tokenData = JSON.parse(tokenText) as typeof tokenData;
+    } catch {
+      throw new Error('Resposta inválida da API do Kitsu.');
+    }
+
+    if (!tokenResp.ok || !tokenData.access_token) {
+      res.status(400).json({
+        error: tokenData.error_description || 'Usuário ou senha do Kitsu inválidos.',
+      });
       return;
     }
-    const userData = (await checkResp.json()) as { username?: string };
+
+    let username = usernameInput;
+    let userId: string | undefined;
+    try {
+      const profile = await fetchKitsuProfile(tokenData.access_token);
+      if (profile.username) username = profile.username;
+      userId = profile.userId;
+    } catch {
+      // fallback para nome informado
+    }
+
     const prevSid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
-    const sessionId = upsertProviderToken(prevSid, 'mdblist', {
-      accessToken: apiKey,
-      username: userData.username || 'MDBList',
+    const sessionId = upsertProviderToken(prevSid, 'kitsu', {
+      accessToken: tokenData.access_token,
+      refreshToken: tokenData.refresh_token,
+      username,
+      userId,
       connectedAt: Date.now(),
     });
     res.cookie(SESSION_COOKIE_NAME, sessionId, {
       ...BASE_COOKIE_OPTIONS,
       maxAge: 7 * 24 * 60 * 60 * 1000,
     });
-    res.json({ connected: true, username: userData.username || 'MDBList' });
+    res.json({ connected: true, username });
   } catch {
-    res.status(500).json({ error: 'Não foi possível validar sua conta MDBList agora.' });
+    res.status(500).json({ error: 'Não foi possível conectar ao Kitsu agora.' });
   }
 });
 
@@ -366,46 +470,20 @@ app.post('/api/trackers/:provider/sync', async (req, res) => {
   }
 
   try {
-    if (rawProvider === 'trakt') {
-      const cfg = getProviderConfig('trakt');
-      const meResp = await fetch('https://api.trakt.tv/users/settings', {
-        headers: {
-          'Content-Type': 'application/json',
-          'trakt-api-version': '2',
-          'trakt-api-key': cfg.clientId,
-          Authorization: `Bearer ${entry.accessToken}`,
-        },
-        signal: AbortSignal.timeout(8000),
-      });
-      if (!meResp.ok) throw new Error('Sessão Trakt expirada.');
-      const data = (await meResp.json()) as { user?: { username?: string } };
-      res.json({ ok: true, username: data.user?.username || entry.username, syncedAt: Date.now() });
-      return;
-    }
+    const profile =
+      rawProvider === 'mal'
+        ? await fetchMalProfile(entry.accessToken)
+        : rawProvider === 'anilist'
+          ? await fetchAniListProfile(entry.accessToken)
+          : await fetchKitsuProfile(entry.accessToken);
 
-    if (rawProvider === 'simkl') {
-      const cfg = getProviderConfig('simkl');
-      const meResp = await fetch('https://api.simkl.com/users/settings', {
-        headers: {
-          'Content-Type': 'application/json',
-          'simkl-api-key': cfg.clientId,
-          Authorization: `Bearer ${entry.accessToken}`,
-        },
-        signal: AbortSignal.timeout(8000),
-      });
-      if (!meResp.ok) throw new Error('Sessão Simkl expirada.');
-      const data = (await meResp.json()) as { user?: { name?: string } };
-      res.json({ ok: true, username: data.user?.name || entry.username, syncedAt: Date.now() });
-      return;
-    }
-
-    const meResp = await fetch(
-      `https://api.mdblist.com/user?apikey=${encodeURIComponent(entry.accessToken)}`,
-      { signal: AbortSignal.timeout(8000) },
-    );
-    if (!meResp.ok) throw new Error('Chave MDBList inválida.');
-    const data = (await meResp.json()) as { username?: string };
-    res.json({ ok: true, username: data.username || entry.username, syncedAt: Date.now() });
+    const username = profile.username || entry.username;
+    upsertProviderToken(sid, rawProvider, {
+      ...entry,
+      username,
+      userId: profile.userId || entry.userId,
+    });
+    res.json({ ok: true, username, syncedAt: Date.now() });
   } catch (err) {
     res.status(400).json({
       error: err instanceof Error ? err.message : 'Falha ao sincronizar com o serviço.',

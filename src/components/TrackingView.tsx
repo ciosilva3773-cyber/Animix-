@@ -6,13 +6,12 @@ import {
   ChevronUp,
   Copy,
   ExternalLink,
-  KeyRound,
   RefreshCw,
 } from 'lucide-react';
 import { IntegrationState, SyncSourceId } from '../types/nuvio';
 import { AnimixLoader } from './AnimixLoader';
 
-type ProviderId = 'trakt' | 'simkl' | 'mdblist';
+type ProviderId = 'mal' | 'anilist' | 'kitsu';
 
 interface ProviderStatus {
   configured: boolean;
@@ -21,7 +20,6 @@ interface ProviderStatus {
   connectedAt: number | null;
   redirectUri: string | null;
   requiredEnv: string[];
-  mode?: 'server' | 'client';
 }
 
 type TrackerStatusMap = Record<ProviderId, ProviderStatus>;
@@ -31,149 +29,63 @@ interface TrackingViewProps {
   onUpdateIntegrations: (patch: Partial<IntegrationState>) => void;
 }
 
-interface StoredClientAuth {
-  token: string;
-  username: string;
-  connectedAt: number;
-  clientId?: string;
-  refreshToken?: string;
-}
-
-interface DeviceFlowState {
-  provider: 'trakt' | 'simkl';
-  userCode: string;
-  verificationUrl: string;
-  expiresAt: number;
-  intervalSec: number;
-  deviceCode?: string;
-  clientId: string;
-}
-
-const STORAGE_KEYS = {
-  mdblistAuth: 'animix_tracker_mdblist_key_v1',
-  traktClientId: 'animix_tracker_trakt_client_id_v1',
-  traktAuth: 'animix_tracker_trakt_auth_v1',
-  simklClientId: 'animix_tracker_simkl_client_id_v1',
-  simklAuth: 'animix_tracker_simkl_auth_v1',
-} as const;
-
 const DEFAULT_STATUS: TrackerStatusMap = {
-  trakt: {
+  mal: {
     configured: false,
     connected: false,
     username: null,
     connectedAt: null,
     redirectUri: null,
-    requiredEnv: ['TRAKT_CLIENT_ID', 'TRAKT_CLIENT_SECRET'],
+    requiredEnv: ['MAL_CLIENT_ID', 'MAL_CLIENT_SECRET'],
   },
-  simkl: {
+  anilist: {
     configured: false,
     connected: false,
     username: null,
     connectedAt: null,
     redirectUri: null,
-    requiredEnv: ['SIMKL_CLIENT_ID', 'SIMKL_CLIENT_SECRET'],
+    requiredEnv: ['ANILIST_CLIENT_ID', 'ANILIST_CLIENT_SECRET'],
   },
-  mdblist: {
-    configured: false,
+  kitsu: {
+    configured: true,
     connected: false,
     username: null,
     connectedAt: null,
     redirectUri: null,
-    requiredEnv: ['MDBLIST_API_KEY'],
+    requiredEnv: [],
   },
 };
 
 const SOURCE_OPTIONS: Array<{ id: SyncSourceId; libLabel: string; progLabel: string }> = [
   { id: 'animix', libLabel: 'Biblioteca do Animix', progLabel: 'Animix Sync' },
-  { id: 'trakt', libLabel: 'Trakt', progLabel: 'Trakt' },
-  { id: 'simkl', libLabel: 'Simkl', progLabel: 'Simkl' },
+  { id: 'mal', libLabel: 'MAL', progLabel: 'MAL' },
+  { id: 'anilist', libLabel: 'AniList', progLabel: 'AniList' },
+  { id: 'kitsu', libLabel: 'Kitsu', progLabel: 'Kitsu' },
 ];
 
-function readJsonStorage<T>(key: string): T | null {
-  try {
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return null;
-    return JSON.parse(raw) as T;
-  } catch {
-    return null;
+const PROVIDER_LABEL: Record<ProviderId, string> = {
+  mal: 'MyAnimeList',
+  anilist: 'AniList',
+  kitsu: 'Kitsu',
+};
+
+function sanitizeSource(value?: string): SyncSourceId {
+  if (value === 'mal' || value === 'anilist' || value === 'kitsu' || value === 'animix') {
+    return value;
   }
-}
-
-function writeJsonStorage(key: string, value: unknown | null): void {
-  try {
-    if (value === null) window.localStorage.removeItem(key);
-    else window.localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    // ignore storage errors
-  }
-}
-
-function readStringStorage(key: string): string {
-  try {
-    return window.localStorage.getItem(key) || '';
-  } catch {
-    return '';
-  }
-}
-
-function writeStringStorage(key: string, value: string): void {
-  try {
-    if (!value.trim()) window.localStorage.removeItem(key);
-    else window.localStorage.setItem(key, value.trim());
-  } catch {
-    // ignore storage errors
-  }
-}
-
-function readClientAuthMap(): Partial<Record<ProviderId, StoredClientAuth>> {
-  const map: Partial<Record<ProviderId, StoredClientAuth>> = {};
-  const mdb = readJsonStorage<StoredClientAuth>(STORAGE_KEYS.mdblistAuth);
-  if (mdb?.token) map.mdblist = mdb;
-  const trakt = readJsonStorage<StoredClientAuth>(STORAGE_KEYS.traktAuth);
-  if (trakt?.token) map.trakt = trakt;
-  const simkl = readJsonStorage<StoredClientAuth>(STORAGE_KEYS.simklAuth);
-  if (simkl?.token) map.simkl = simkl;
-  return map;
-}
-
-function mergeStatuses(
-  serverStatuses: TrackerStatusMap,
-  clientAuth: Partial<Record<ProviderId, StoredClientAuth>>,
-): TrackerStatusMap {
-  const next: TrackerStatusMap = {
-    trakt: { ...serverStatuses.trakt },
-    simkl: { ...serverStatuses.simkl },
-    mdblist: { ...serverStatuses.mdblist },
-  };
-  (['trakt', 'simkl', 'mdblist'] as ProviderId[]).forEach((id) => {
-    if (serverStatuses[id].connected) {
-      next[id].mode = 'server';
-    } else if (clientAuth[id]?.token) {
-      next[id] = {
-        ...next[id],
-        connected: true,
-        username: clientAuth[id]!.username || null,
-        connectedAt: clientAuth[id]!.connectedAt,
-        mode: 'client',
-      };
-    }
-  });
-  return next;
+  return 'animix';
 }
 
 export const TrackingView: React.FC<TrackingViewProps> = ({
   integrations,
   onUpdateIntegrations,
 }) => {
-  const [statuses, setStatuses] = useState<TrackerStatusMap>(() =>
-    mergeStatuses(DEFAULT_STATUS, readClientAuthMap()),
-  );
+  const [statuses, setStatuses] = useState<TrackerStatusMap>(DEFAULT_STATUS);
   const [loadingStatus, setLoadingStatus] = useState(true);
   const [expanded, setExpanded] = useState<Record<ProviderId, boolean>>({
-    trakt: true,
-    simkl: true,
-    mdblist: true,
+    mal: true,
+    anilist: true,
+    kitsu: true,
   });
   const [busyProvider, setBusyProvider] = useState<ProviderId | null>(null);
   const [notice, setNotice] = useState<{
@@ -185,53 +97,45 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [openSourcePicker, setOpenSourcePicker] = useState<'library' | 'progress' | null>(null);
 
-  // Direct client-side connection forms (for standalone APK / preview without server env vars)
-  const [directOpen, setDirectOpen] = useState<Partial<Record<ProviderId, boolean>>>({});
-  const [traktClientIdInput, setTraktClientIdInput] = useState(() =>
-    readStringStorage(STORAGE_KEYS.traktClientId),
-  );
-  const [simklClientIdInput, setSimklClientIdInput] = useState(() =>
-    readStringStorage(STORAGE_KEYS.simklClientId),
-  );
-  const [mdbApiKeyInput, setMdbApiKeyInput] = useState(
-    () => readJsonStorage<StoredClientAuth>(STORAGE_KEYS.mdblistAuth)?.token || '',
-  );
-  const [deviceFlow, setDeviceFlow] = useState<DeviceFlowState | null>(null);
+  // Formulário de login Kitsu (enviado somente ao backend via POST /api/trackers/kitsu/connect)
+  const [kitsuFormOpen, setKitsuFormOpen] = useState(false);
+  const [kitsuUsername, setKitsuUsername] = useState('');
+  const [kitsuPassword, setKitsuPassword] = useState('');
 
   const popupRef = useRef<Window | null>(null);
   const pollRef = useRef<number | null>(null);
-  const devicePollRef = useRef<number | null>(null);
-  const serverAvailableRef = useRef(false);
+
+  const stopPopupPolling = useCallback(() => {
+    if (pollRef.current !== null) {
+      window.clearInterval(pollRef.current);
+      pollRef.current = null;
+    }
+  }, []);
 
   const syncIntoStore = useCallback(
     (data: TrackerStatusMap) => {
       onUpdateIntegrations({
-        traktConnected: data.trakt.connected,
-        traktUsername: data.trakt.username || undefined,
-        simklConnected: data.simkl.connected,
-        simklUsername: data.simkl.username || undefined,
-        mdbListConnected: data.mdblist.connected,
-        mdbListUsername: data.mdblist.username || undefined,
+        malConnected: data.mal.connected,
+        malUsername: data.mal.username || undefined,
+        anilistConnected: data.anilist.connected,
+        anilistUsername: data.anilist.username || undefined,
+        kitsuConnected: data.kitsu.connected,
+        kitsuUsername: data.kitsu.username || undefined,
       });
     },
     [onUpdateIntegrations],
   );
 
   const fetchStatuses = useCallback(async () => {
-    const clientAuth = readClientAuthMap();
     try {
       const resp = await fetch('/api/trackers/status', { credentials: 'include' });
       if (!resp.ok) throw new Error('status_failed');
-      serverAvailableRef.current = true;
       const serverData = (await resp.json()) as TrackerStatusMap;
-      const merged = mergeStatuses(serverData, clientAuth);
-      setStatuses(merged);
-      syncIntoStore(merged);
+      setStatuses(serverData);
+      syncIntoStore(serverData);
     } catch {
-      serverAvailableRef.current = false;
-      const merged = mergeStatuses(DEFAULT_STATUS, clientAuth);
-      setStatuses(merged);
-      syncIntoStore(merged);
+      setStatuses(DEFAULT_STATUS);
+      syncIntoStore(DEFAULT_STATUS);
     } finally {
       setLoadingStatus(false);
     }
@@ -240,47 +144,33 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
   useEffect(() => {
     void fetchStatuses();
     return () => {
-      if (pollRef.current) window.clearInterval(pollRef.current);
-      if (devicePollRef.current) window.clearInterval(devicePollRef.current);
+      stopPopupPolling();
     };
-  }, [fetchStatuses]);
+  }, [fetchStatuses, stopPopupPolling]);
 
-  const stopDevicePolling = useCallback(() => {
-    if (devicePollRef.current) {
-      window.clearInterval(devicePollRef.current);
-      devicePollRef.current = null;
-    }
-  }, []);
-
-  // Escuta mensagem same-origin do popup OAuth
+  // Escuta mensagem same-origin estrita do popup OAuth (MAL / AniList)
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       if (event.origin !== window.location.origin) return;
-      if (popupRef.current && event.source && event.source !== popupRef.current) return;
+      if (!popupRef.current || event.source !== popupRef.current) return;
 
       const data = event.data as { type?: string; provider?: ProviderId; error?: string } | null;
-      if (!data?.type) return;
+      if (!data?.type || !data.provider) return;
 
-      if (data.type === 'OAUTH_AUTH_SUCCESS' && data.provider) {
-        setBusyProvider(null);
-        if (pollRef.current) {
-          window.clearInterval(pollRef.current);
-          pollRef.current = null;
-        }
+      if (data.type === 'OAUTH_AUTH_SUCCESS') {
+        stopPopupPolling();
         popupRef.current = null;
+        setBusyProvider(null);
         setNotice({
           provider: data.provider,
           kind: 'success',
-          text: 'Conta conectada com sucesso!',
+          text: `${PROVIDER_LABEL[data.provider]} conectado com sucesso!`,
         });
         void fetchStatuses();
-      } else if (data.type === 'OAUTH_AUTH_ERROR' && data.provider) {
-        setBusyProvider(null);
-        if (pollRef.current) {
-          window.clearInterval(pollRef.current);
-          pollRef.current = null;
-        }
+      } else if (data.type === 'OAUTH_AUTH_ERROR') {
+        stopPopupPolling();
         popupRef.current = null;
+        setBusyProvider(null);
         setNotice({
           provider: data.provider,
           kind: 'error',
@@ -292,277 +182,11 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
     window.addEventListener('message', onMessage);
     return () => {
       window.removeEventListener('message', onMessage);
-      if (pollRef.current) window.clearInterval(pollRef.current);
+      stopPopupPolling();
     };
-  }, [fetchStatuses]);
+  }, [fetchStatuses, stopPopupPolling]);
 
-  const startTraktDeviceFlow = async (rawClientId: string) => {
-    const clientId = rawClientId.trim();
-    if (!clientId) {
-      setNotice({
-        provider: 'trakt',
-        kind: 'info',
-        text: 'Cole o Client ID do seu aplicativo Trakt (criado gratuitamente em trakt.tv/oauth/applications).',
-      });
-      return;
-    }
-    stopDevicePolling();
-    setBusyProvider('trakt');
-    setNotice(null);
-    writeStringStorage(STORAGE_KEYS.traktClientId, clientId);
-
-    try {
-      const resp = await fetch('https://api.trakt.tv/oauth/device/code', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'trakt-api-version': '2',
-          'trakt-api-key': clientId,
-        },
-        body: JSON.stringify({ client_id: clientId }),
-      });
-
-      if (!resp.ok) {
-        setNotice({
-          provider: 'trakt',
-          kind: 'error',
-          text: 'Client ID do Trakt inválido ou recusado. Confira a chave nas configurações do seu app no Trakt.',
-        });
-        return;
-      }
-
-      const data = (await resp.json()) as {
-        device_code: string;
-        user_code: string;
-        verification_url: string;
-        expires_in: number;
-        interval: number;
-      };
-
-      const flow: DeviceFlowState = {
-        provider: 'trakt',
-        deviceCode: data.device_code,
-        userCode: data.user_code,
-        verificationUrl: data.verification_url || 'https://trakt.tv/activate',
-        expiresAt: Date.now() + (data.expires_in || 600) * 1000,
-        intervalSec: Math.max(4, data.interval || 5),
-        clientId,
-      };
-      setDeviceFlow(flow);
-      setDirectOpen((prev) => ({ ...prev, trakt: true }));
-
-      devicePollRef.current = window.setInterval(async () => {
-        if (Date.now() > flow.expiresAt) {
-          stopDevicePolling();
-          setDeviceFlow(null);
-          setNotice({
-            provider: 'trakt',
-            kind: 'info',
-            text: 'O código expirou. Gere um novo código para conectar ao Trakt.',
-          });
-          return;
-        }
-        try {
-          const pollResp = await fetch('https://api.trakt.tv/oauth/device/token', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'trakt-api-version': '2',
-              'trakt-api-key': clientId,
-            },
-            body: JSON.stringify({ code: flow.deviceCode, client_id: clientId }),
-          });
-          if (pollResp.status === 200) {
-            const tokenData = (await pollResp.json()) as {
-              access_token?: string;
-              refresh_token?: string;
-            };
-            if (tokenData.access_token) {
-              stopDevicePolling();
-              let username = 'Trakt';
-              try {
-                const profileResp = await fetch('https://api.trakt.tv/users/settings', {
-                  headers: {
-                    Authorization: `Bearer ${tokenData.access_token}`,
-                    'trakt-api-version': '2',
-                    'trakt-api-key': clientId,
-                  },
-                });
-                if (profileResp.ok) {
-                  const profile = (await profileResp.json()) as {
-                    user?: { username?: string; name?: string };
-                  };
-                  username = profile.user?.username || profile.user?.name || 'Trakt';
-                }
-              } catch {
-                // mantém nome padrão
-              }
-              const auth: StoredClientAuth = {
-                token: tokenData.access_token,
-                refreshToken: tokenData.refresh_token,
-                username,
-                connectedAt: Date.now(),
-                clientId,
-              };
-              writeJsonStorage(STORAGE_KEYS.traktAuth, auth);
-              setDeviceFlow(null);
-              setDirectOpen((prev) => ({ ...prev, trakt: false }));
-              setNotice({
-                provider: 'trakt',
-                kind: 'success',
-                text: `Trakt conectado (${username})!`,
-              });
-              await fetchStatuses();
-            }
-          } else if (pollResp.status === 404 || pollResp.status === 409 || pollResp.status === 410 || pollResp.status === 418) {
-            stopDevicePolling();
-            setDeviceFlow(null);
-            setNotice({
-              provider: 'trakt',
-              kind: 'info',
-              text: 'Autorização cancelada ou expirada no Trakt. Tente gerar outro código.',
-            });
-          }
-        } catch {
-          // aguarda próximo ciclo de verificação
-        }
-      }, flow.intervalSec * 1000);
-    } catch {
-      setNotice({
-        provider: 'trakt',
-        kind: 'error',
-        text: 'Não foi possível contactar a API do Trakt agora. Verifique sua conexão.',
-      });
-    } finally {
-      setBusyProvider(null);
-    }
-  };
-
-  const startSimklPinFlow = async (rawClientId: string) => {
-    const clientId = rawClientId.trim();
-    if (!clientId) {
-      setNotice({
-        provider: 'simkl',
-        kind: 'info',
-        text: 'Cole o Client ID do seu aplicativo Simkl (simkl.com/settings/developer).',
-      });
-      return;
-    }
-    stopDevicePolling();
-    setBusyProvider('simkl');
-    setNotice(null);
-    writeStringStorage(STORAGE_KEYS.simklClientId, clientId);
-
-    try {
-      const resp = await fetch(
-        `https://api.simkl.com/oauth/pin?client_id=${encodeURIComponent(clientId)}`,
-      );
-      if (!resp.ok) {
-        setNotice({
-          provider: 'simkl',
-          kind: 'error',
-          text: 'Client ID do Simkl inválido ou recusado. Confira sua chave em simkl.com/settings/developer.',
-        });
-        return;
-      }
-      const data = (await resp.json()) as {
-        result?: string;
-        user_code: string;
-        verification_url: string;
-        expires_in: number;
-        interval: number;
-      };
-      if (!data.user_code) {
-        setNotice({
-          provider: 'simkl',
-          kind: 'error',
-          text: 'O Simkl não retornou um código PIN válido.',
-        });
-        return;
-      }
-
-      const flow: DeviceFlowState = {
-        provider: 'simkl',
-        userCode: data.user_code,
-        verificationUrl: data.verification_url || 'https://simkl.com/pin',
-        expiresAt: Date.now() + (data.expires_in || 600) * 1000,
-        intervalSec: Math.max(4, data.interval || 5),
-        clientId,
-      };
-      setDeviceFlow(flow);
-      setDirectOpen((prev) => ({ ...prev, simkl: true }));
-
-      devicePollRef.current = window.setInterval(async () => {
-        if (Date.now() > flow.expiresAt) {
-          stopDevicePolling();
-          setDeviceFlow(null);
-          setNotice({
-            provider: 'simkl',
-            kind: 'info',
-            text: 'O código PIN expirou. Gere um novo código para conectar ao Simkl.',
-          });
-          return;
-        }
-        try {
-          const pollResp = await fetch(
-            `https://api.simkl.com/oauth/pin/${encodeURIComponent(flow.userCode)}?client_id=${encodeURIComponent(clientId)}`,
-          );
-          if (!pollResp.ok) return;
-          const pollData = (await pollResp.json()) as {
-            result?: string;
-            access_token?: string;
-          };
-          if (pollData.result === 'OK' && pollData.access_token) {
-            stopDevicePolling();
-            let username = 'Simkl';
-            try {
-              const profileResp = await fetch('https://api.simkl.com/users/settings', {
-                headers: {
-                  Authorization: `Bearer ${pollData.access_token}`,
-                  'simkl-api-key': clientId,
-                },
-              });
-              if (profileResp.ok) {
-                const profile = (await profileResp.json()) as {
-                  user?: { name?: string };
-                };
-                username = profile.user?.name || 'Simkl';
-              }
-            } catch {
-              // mantém nome padrão
-            }
-            const auth: StoredClientAuth = {
-              token: pollData.access_token,
-              username,
-              connectedAt: Date.now(),
-              clientId,
-            };
-            writeJsonStorage(STORAGE_KEYS.simklAuth, auth);
-            setDeviceFlow(null);
-            setDirectOpen((prev) => ({ ...prev, simkl: false }));
-            setNotice({
-              provider: 'simkl',
-              kind: 'success',
-              text: `Simkl conectado (${username})!`,
-            });
-            await fetchStatuses();
-          }
-        } catch {
-          // aguarda próximo ciclo
-        }
-      }, flow.intervalSec * 1000);
-    } catch {
-      setNotice({
-        provider: 'simkl',
-        kind: 'error',
-        text: 'Não foi possível contactar a API do Simkl agora. Verifique sua conexão.',
-      });
-    } finally {
-      setBusyProvider(null);
-    }
-  };
-
-  const handleConnectOAuth = async (provider: 'trakt' | 'simkl') => {
+  const handleConnectOAuth = async (provider: 'mal' | 'anilist') => {
     setBusyProvider(provider);
     setNotice(null);
 
@@ -573,26 +197,19 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
         code?: string;
         error?: string;
         redirectUri?: string;
+        requiredEnv?: string[];
       };
 
       if (!resp.ok || !data.url) {
         setBusyProvider(null);
-        // Fallback automático e limpo para conexão direta estilo Nuvio (Código / PIN)
-        setDirectOpen((prev) => ({ ...prev, [provider]: true }));
-        const savedClientId =
-          provider === 'trakt' ? traktClientIdInput.trim() : simklClientIdInput.trim();
-        if (savedClientId) {
-          if (provider === 'trakt') void startTraktDeviceFlow(savedClientId);
-          else void startSimklPinFlow(savedClientId);
-          return;
-        }
+        const fallbackUri = `${window.location.origin}/auth/callback/${provider}`;
         setNotice({
           provider,
           kind: 'info',
           text:
-            provider === 'trakt'
-              ? 'Conecte diretamente no aparelho usando seu Client ID do Trakt (sem depender de servidor externo).'
-              : 'Conecte diretamente no aparelho usando seu Client ID do Simkl (fluxo PIN igual ao Nuvio).',
+            data.error ||
+            `Configure as credenciais de ${PROVIDER_LABEL[provider]} nos Secrets do ambiente para ativar o login OAuth.`,
+          redirectUri: data.redirectUri || fallbackUri,
         });
         return;
       }
@@ -600,156 +217,84 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
       const authWin = window.open(
         data.url,
         `animix_oauth_${provider}`,
-        'width=560,height=700,noopener=no',
+        'width=600,height=700',
       );
       if (!authWin) {
         setBusyProvider(null);
-        setDirectOpen((prev) => ({ ...prev, [provider]: true }));
         setNotice({
           provider,
-          kind: 'info',
-          text: 'Popups estão bloqueados neste ambiente. Use a conexão direta por código abaixo.',
+          kind: 'error',
+          text: 'Popups estão bloqueados neste navegador. Permita popups para conectar sua conta.',
         });
         return;
       }
 
       popupRef.current = authWin;
-      if (pollRef.current) window.clearInterval(pollRef.current);
+      stopPopupPolling();
       pollRef.current = window.setInterval(() => {
-        if (authWin.closed) {
-          if (pollRef.current) {
-            window.clearInterval(pollRef.current);
-            pollRef.current = null;
-          }
-          popupRef.current = null;
-          setBusyProvider(null);
-          void fetchStatuses();
-        }
-      }, 600);
+        if (!authWin.closed) return;
+        stopPopupPolling();
+        popupRef.current = null;
+        setBusyProvider(null);
+        void fetchStatuses();
+      }, 500);
     } catch {
       setBusyProvider(null);
-      setDirectOpen((prev) => ({ ...prev, [provider]: true }));
-      const savedClientId =
-        provider === 'trakt' ? traktClientIdInput.trim() : simklClientIdInput.trim();
-      if (savedClientId) {
-        if (provider === 'trakt') void startTraktDeviceFlow(savedClientId);
-        else void startSimklPinFlow(savedClientId);
-        return;
-      }
       setNotice({
         provider,
-        kind: 'info',
-        text:
-          provider === 'trakt'
-            ? 'Conexão direta disponível! Cole seu Client ID do Trakt abaixo para gerar o código de ativação.'
-            : 'Conexão direta disponível! Cole seu Client ID do Simkl abaixo para gerar o código PIN.',
-      });
-    }
-  };
-
-  const handleConnectMdbListDirect = async (rawKey?: string) => {
-    const apiKey = (rawKey ?? mdbApiKeyInput).trim();
-    if (!apiKey) {
-      setDirectOpen((prev) => ({ ...prev, mdblist: true }));
-      setNotice({
-        provider: 'mdblist',
-        kind: 'info',
-        text: 'Cole sua API Key do MDBList (mdblist.com/preferences) para validar e conectar agora.',
-      });
-      return;
-    }
-
-    setBusyProvider('mdblist');
-    setNotice(null);
-    try {
-      const resp = await fetch(
-        `https://api.mdblist.com/user?apikey=${encodeURIComponent(apiKey)}`,
-      );
-      if (!resp.ok) {
-        setNotice({
-          provider: 'mdblist',
-          kind: 'error',
-          text: 'Chave do MDBList inválida ou expirada. Gere uma nova em mdblist.com/preferences.',
-        });
-        return;
-      }
-      const userData = (await resp.json()) as {
-        username?: string;
-        name?: string;
-        error?: string;
-      };
-      if (userData.error) {
-        setNotice({
-          provider: 'mdblist',
-          kind: 'error',
-          text: userData.error,
-        });
-        return;
-      }
-      const username = userData.username || userData.name || 'MDBList';
-      writeJsonStorage(STORAGE_KEYS.mdblistAuth, {
-        token: apiKey,
-        username,
-        connectedAt: Date.now(),
-      } satisfies StoredClientAuth);
-      setDirectOpen((prev) => ({ ...prev, mdblist: false }));
-      setNotice({
-        provider: 'mdblist',
-        kind: 'success',
-        text: `MDBList conectado (${username})!`,
-      });
-      await fetchStatuses();
-    } catch {
-      setNotice({
-        provider: 'mdblist',
         kind: 'error',
-        text: 'Não foi possível validar com o MDBList agora. Verifique sua conexão.',
+        text: `Não foi possível iniciar a conexão com ${PROVIDER_LABEL[provider]} agora.`,
       });
-    } finally {
-      setBusyProvider(null);
     }
   };
 
-  const handleConnectMdbList = async () => {
-    // Se usuário já abriu ou preencheu a chave local, valida direto no aparelho
-    if (directOpen.mdblist || mdbApiKeyInput.trim()) {
-      await handleConnectMdbListDirect();
+  const handleConnectKitsu = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const user = kitsuUsername.trim();
+    if (!user || !kitsuPassword) {
+      setNotice({
+        provider: 'kitsu',
+        kind: 'info',
+        text: 'Informe seu e-mail ou usuário e a senha da sua conta Kitsu.',
+      });
       return;
     }
 
-    setBusyProvider('mdblist');
+    setBusyProvider('kitsu');
     setNotice(null);
     try {
-      const resp = await fetch('/api/trackers/mdblist/connect', {
+      const resp = await fetch('/api/trackers/kitsu/connect', {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: user, password: kitsuPassword }),
       });
       const data = (await resp.json()) as {
         connected?: boolean;
         username?: string;
+        error?: string;
       };
-      if (resp.ok && data.connected) {
+      if (!resp.ok || !data.connected) {
         setNotice({
-          provider: 'mdblist',
-          kind: 'success',
-          text: `MDBList conectado${data.username ? ` (${data.username})` : ''}!`,
+          provider: 'kitsu',
+          kind: 'error',
+          text: data.error || 'Usuário ou senha do Kitsu inválidos.',
         });
-        await fetchStatuses();
         return;
       }
-      setDirectOpen((prev) => ({ ...prev, mdblist: true }));
+      setKitsuPassword('');
+      setKitsuFormOpen(false);
       setNotice({
-        provider: 'mdblist',
-        kind: 'info',
-        text: 'Cole sua API Key pessoal do MDBList abaixo para conectar direto no aplicativo.',
+        provider: 'kitsu',
+        kind: 'success',
+        text: `Kitsu conectado (${data.username || user})!`,
       });
+      await fetchStatuses();
     } catch {
-      setDirectOpen((prev) => ({ ...prev, mdblist: true }));
       setNotice({
-        provider: 'mdblist',
-        kind: 'info',
-        text: 'Cole sua API Key pessoal do MDBList abaixo para conectar direto no aplicativo.',
+        provider: 'kitsu',
+        kind: 'error',
+        text: 'Não foi possível contactar o servidor para conectar ao Kitsu.',
       });
     } finally {
       setBusyProvider(null);
@@ -759,24 +304,18 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
   const handleDisconnect = async (provider: ProviderId) => {
     setBusyProvider(provider);
     setNotice(null);
-    stopDevicePolling();
-    if (deviceFlow?.provider === provider) setDeviceFlow(null);
-
     try {
-      if (provider === 'trakt') writeJsonStorage(STORAGE_KEYS.traktAuth, null);
-      if (provider === 'simkl') writeJsonStorage(STORAGE_KEYS.simklAuth, null);
-      if (provider === 'mdblist') {
-        writeJsonStorage(STORAGE_KEYS.mdblistAuth, null);
-        setMdbApiKeyInput('');
-      }
-      if (serverAvailableRef.current) {
-        await fetch(`/api/trackers/${provider}/disconnect`, {
-          method: 'POST',
-          credentials: 'include',
-        }).catch(() => {});
+      await fetch(`/api/trackers/${provider}/disconnect`, {
+        method: 'POST',
+        credentials: 'include',
+      });
+      if (provider === 'kitsu') {
+        setKitsuPassword('');
       }
       await fetchStatuses();
       setNotice({ provider, kind: 'info', text: 'Conta desconectada.' });
+    } catch {
+      setNotice({ provider, kind: 'error', text: 'Não foi possível desconectar agora.' });
     } finally {
       setBusyProvider(null);
     }
@@ -785,37 +324,7 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
   const handleSyncNow = async (provider: ProviderId) => {
     setBusyProvider(provider);
     setNotice(null);
-    const st = statuses[provider];
     try {
-      if (st.mode === 'client') {
-        const clientAuth = readClientAuthMap()[provider];
-        if (provider === 'mdblist' && clientAuth?.token) {
-          const r = await fetch(
-            `https://api.mdblist.com/user?apikey=${encodeURIComponent(clientAuth.token)}`,
-          );
-          if (!r.ok) throw new Error('invalid_token');
-        } else if (provider === 'trakt' && clientAuth?.token && clientAuth.clientId) {
-          const r = await fetch('https://api.trakt.tv/users/settings', {
-            headers: {
-              Authorization: `Bearer ${clientAuth.token}`,
-              'trakt-api-version': '2',
-              'trakt-api-key': clientAuth.clientId,
-            },
-          });
-          if (!r.ok) throw new Error('invalid_token');
-        } else if (provider === 'simkl' && clientAuth?.token && clientAuth.clientId) {
-          const r = await fetch('https://api.simkl.com/users/settings', {
-            headers: {
-              Authorization: `Bearer ${clientAuth.token}`,
-              'simkl-api-key': clientAuth.clientId,
-            },
-          });
-          if (!r.ok) throw new Error('invalid_token');
-        }
-        setNotice({ provider, kind: 'success', text: 'Conta verificada e sincronizada!' });
-        return;
-      }
-
       const resp = await fetch(`/api/trackers/${provider}/sync`, {
         method: 'POST',
         credentials: 'include',
@@ -848,8 +357,8 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
     window.setTimeout(() => setCopiedKey(null), 1600);
   };
 
-  const librarySource: SyncSourceId = integrations.librarySource ?? 'animix';
-  const progressSource: SyncSourceId = integrations.progressSource ?? 'animix';
+  const librarySource: SyncSourceId = sanitizeSource(integrations.librarySource);
+  const progressSource: SyncSourceId = sanitizeSource(integrations.progressSource);
 
   const isSourceAvailable = (id: SyncSourceId) => {
     if (id === 'animix') return true;
@@ -877,7 +386,7 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
       >
         <p>{notice.text}</p>
         {notice.redirectUri && (
-          <div className="mt-2 flex items-center gap-2 bg-black/40 rounded-lg px-2.5 py-1.5 border border-white/10">
+          <div className="mt-2 flex items-center gap-2 bg-black/45 rounded-lg px-2.5 py-1.5 border border-white/10">
             <span className="text-[10.5px] font-mono-num text-white/85 truncate flex-1">
               {notice.redirectUri}
             </span>
@@ -885,7 +394,7 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
               type="button"
               onClick={() => handleCopyText(`uri-${provider}`, notice.redirectUri!)}
               className="text-white/80 hover:text-white shrink-0 cursor-pointer"
-              title="Copiar URL"
+              title="Copiar URL de callback"
             >
               {copiedKey === `uri-${provider}` ? (
                 <Check className="w-3.5 h-3.5 text-[#22c55e]" />
@@ -899,210 +408,48 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
     );
   };
 
-  const renderDeviceCodePanel = (provider: 'trakt' | 'simkl') => {
-    if (!deviceFlow || deviceFlow.provider !== provider) return null;
-    return (
-      <div className="mt-3 rounded-2xl bg-black/45 border border-white/20 p-4 space-y-3 animate-nuvio-fade">
-        <div className="text-[12px] text-white/85 leading-relaxed">
-          Abra o link abaixo e digite o código para autorizar sua conta:
-        </div>
-        <div className="flex items-center justify-between gap-2 bg-black/55 rounded-xl px-3.5 py-2.5 border border-white/12">
-          <span className="font-mono-num text-[20px] font-bold tracking-[0.2em] text-white">
-            {deviceFlow.userCode}
-          </span>
-          <button
-            type="button"
-            onClick={() => handleCopyText(`code-${provider}`, deviceFlow.userCode)}
-            className="h-8 px-2.5 rounded-lg bg-white/12 hover:bg-white/20 text-[11.5px] font-medium text-white inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            {copiedKey === `code-${provider}` ? (
-              <>
-                <Check className="w-3.5 h-3.5 text-[#22c55e]" /> Copiado
-              </>
-            ) : (
-              <>
-                <Copy className="w-3.5 h-3.5" /> Copiar
-              </>
-            )}
-          </button>
-        </div>
-        <div className="flex items-center gap-2">
-          <a
-            href={deviceFlow.verificationUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="flex-1 h-10 rounded-xl bg-white text-[#090909] text-[12.5px] font-semibold inline-flex items-center justify-center gap-1.5"
-          >
-            Autorizar no {provider === 'trakt' ? 'Trakt' : 'Simkl'}
-            <ExternalLink className="w-3.5 h-3.5" />
-          </a>
-          <button
-            type="button"
-            onClick={() => {
-              stopDevicePolling();
-              setDeviceFlow(null);
-            }}
-            className="h-10 px-3.5 rounded-xl bg-white/10 hover:bg-white/18 text-[12px] text-white cursor-pointer"
-          >
-            Cancelar
-          </button>
-        </div>
-        <div className="flex items-center gap-2 text-[11px] text-white/65">
-          <AnimixLoader variant="inline" />
-          <span>Aguardando confirmação automática...</span>
-        </div>
-      </div>
-    );
-  };
-
-  const renderDirectSetup = (provider: ProviderId) => {
-    if (statuses[provider].connected || !directOpen[provider]) return null;
+  const renderConnectedActions = (provider: ProviderId) => {
     const busy = busyProvider === provider;
-
-    if (provider === 'mdblist') {
-      return (
-        <div className="mt-3 rounded-2xl bg-black/35 border border-white/15 p-3.5 space-y-2.5 animate-nuvio-fade">
-          <label className="text-[11.5px] text-white/85 flex items-center gap-1.5 font-medium">
-            <KeyRound className="w-3.5 h-3.5" />
-            Sua API Key do MDBList
-          </label>
-          <input
-            type="password"
-            value={mdbApiKeyInput}
-            onChange={(e) => setMdbApiKeyInput(e.target.value)}
-            placeholder="Cole sua chave de mdblist.com/preferences"
-            className="w-full h-10 px-3 rounded-xl bg-black/55 border border-white/15 text-[12.5px] text-white placeholder-white/40 outline-none focus:border-white/50"
-          />
-          <div className="flex gap-2">
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void handleConnectMdbListDirect()}
-              className="flex-1 h-10 rounded-xl bg-white text-[#090909] text-[12.5px] font-semibold cursor-pointer disabled:opacity-60 inline-flex items-center justify-center gap-1.5"
-            >
-              {busy && <AnimixLoader variant="inline" />}
-              Validar e conectar
-            </button>
-            <a
-              href="https://mdblist.com/preferences/"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="h-10 px-3 rounded-xl bg-white/12 hover:bg-white/18 text-[12px] text-white inline-flex items-center gap-1 shrink-0"
-            >
-              Pegar chave
-              <ExternalLink className="w-3 h-3" />
-            </a>
-          </div>
-        </div>
-      );
-    }
-
-    const isTrakt = provider === 'trakt';
-    const clientVal = isTrakt ? traktClientIdInput : simklClientIdInput;
-    const setClientVal = isTrakt ? setTraktClientIdInput : setSimklClientIdInput;
-
     return (
-      <div className="mt-3 rounded-2xl bg-black/35 border border-white/15 p-3.5 space-y-2.5 animate-nuvio-fade">
-        <label className="text-[11.5px] text-white/85 flex items-center gap-1.5 font-medium">
-          <KeyRound className="w-3.5 h-3.5" />
-          Client ID do {isTrakt ? 'Trakt' : 'Simkl'} (conexão por código)
-        </label>
-        <input
-          type="text"
-          value={clientVal}
-          onChange={(e) => setClientVal(e.target.value)}
-          placeholder={
-            isTrakt
-              ? 'Client ID de trakt.tv/oauth/applications'
-              : 'Client ID de simkl.com/settings/developer'
-          }
-          className="w-full h-10 px-3 rounded-xl bg-black/55 border border-white/15 text-[12.5px] text-white placeholder-white/40 outline-none focus:border-white/50 font-mono-num"
-        />
-        <div className="flex gap-2">
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => {
-              if (isTrakt) void startTraktDeviceFlow(clientVal);
-              else void startSimklPinFlow(clientVal);
-            }}
-            className="flex-1 h-10 rounded-xl bg-white text-[#090909] text-[12.5px] font-semibold cursor-pointer disabled:opacity-60 inline-flex items-center justify-center gap-1.5"
-          >
-            {busy && <AnimixLoader variant="inline" />}
-            Gerar código de ativação
-          </button>
-          <a
-            href={
-              isTrakt
-                ? 'https://trakt.tv/oauth/applications'
-                : 'https://simkl.com/settings/developer/'
-            }
-            target="_blank"
-            rel="noopener noreferrer"
-            className="h-10 px-3 rounded-xl bg-white/12 hover:bg-white/18 text-[12px] text-white inline-flex items-center gap-1 shrink-0"
-          >
-            Criar app
-            <ExternalLink className="w-3 h-3" />
-          </a>
-        </div>
-        {renderDeviceCodePanel(provider)}
+      <div className="flex items-center gap-2 mt-4">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void handleSyncNow(provider)}
+          className="flex-1 h-11 rounded-2xl bg-white text-[#090909] text-[13.5px] font-semibold inline-flex items-center justify-center gap-2 cursor-pointer transition hover:opacity-92 disabled:opacity-60"
+        >
+          {busy ? <AnimixLoader variant="inline" /> : <RefreshCw className="w-4 h-4" />}
+          Sincronizar agora
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void handleDisconnect(provider)}
+          className="h-11 px-4 rounded-2xl bg-black/35 hover:bg-black/50 border border-white/20 text-[12.5px] font-medium text-white cursor-pointer transition disabled:opacity-60"
+        >
+          Desconectar
+        </button>
       </div>
     );
   };
 
-  const renderProviderActions = (provider: ProviderId, connectLabel: string) => {
+  const renderOAuthActions = (provider: 'mal' | 'anilist', connectLabel: string) => {
     const st = statuses[provider];
     const busy = busyProvider === provider;
 
-    if (st.connected) {
-      return (
-        <div className="flex items-center gap-2 mt-4">
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void handleSyncNow(provider)}
-            className="flex-1 h-11 rounded-2xl bg-white text-[#090909] text-[13.5px] font-semibold inline-flex items-center justify-center gap-2 cursor-pointer transition hover:opacity-92 disabled:opacity-60"
-          >
-            {busy ? <AnimixLoader variant="inline" /> : <RefreshCw className="w-4 h-4" />}
-            Sincronizar agora
-          </button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void handleDisconnect(provider)}
-            className="h-11 px-4 rounded-2xl bg-black/35 hover:bg-black/50 border border-white/20 text-[12.5px] font-medium text-white cursor-pointer transition disabled:opacity-60"
-          >
-            Desconectar
-          </button>
-        </div>
-      );
-    }
+    if (st.connected) return renderConnectedActions(provider);
 
     return (
-      <div className="mt-4 space-y-2">
+      <div className="mt-4">
         <button
           type="button"
           disabled={busy || loadingStatus}
-          onClick={() => {
-            if (provider === 'mdblist') void handleConnectMdbList();
-            else void handleConnectOAuth(provider);
-          }}
+          onClick={() => void handleConnectOAuth(provider)}
           className="w-full h-12 rounded-2xl bg-white text-[#090909] text-[14px] font-semibold inline-flex items-center justify-center gap-2 cursor-pointer transition hover:opacity-92 disabled:opacity-65"
         >
           {busy && <AnimixLoader variant="inline" />}
           {connectLabel}
         </button>
-        {!directOpen[provider] && (
-          <button
-            type="button"
-            onClick={() => setDirectOpen((prev) => ({ ...prev, [provider]: true }))}
-            className="w-full h-9 rounded-xl bg-black/25 hover:bg-black/40 border border-white/15 text-[12px] font-medium text-white/90 cursor-pointer transition"
-          >
-            {provider === 'mdblist'
-              ? 'Usar minha API Key diretamente'
-              : 'Conectar com Client ID (código / PIN)'}
-          </button>
-        )}
       </div>
     );
   };
@@ -1111,164 +458,240 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
     if (loadingStatus) return 'Verificando status...';
     const st = statuses[provider];
     if (st.connected) {
-      const modeTag = st.mode === 'client' ? ' · Direto' : '';
-      return st.username ? `Conectado · ${st.username}${modeTag}` : `Conectado${modeTag}`;
+      return st.username ? `Conectado · ${st.username}` : 'Conectado';
     }
     return 'Não conectado';
   };
 
   return (
     <div className="space-y-4">
-      {/* Card Trakt */}
+      {/* Card MyAnimeList (MAL) */}
       <div
         className="rounded-3xl p-5 border border-white/12 overflow-hidden relative"
         style={{
-          background: 'linear-gradient(145deg, #D91B5C 0%, #9E123B 55%, #5C0B22 100%)',
+          background: 'linear-gradient(145deg, #2E51A2 0%, #1E3A7A 55%, #11224D 100%)',
         }}
       >
         <button
           type="button"
-          onClick={() => setExpanded((prev) => ({ ...prev, trakt: !prev.trakt }))}
-          className="w-full flex items-center justify-between gap-3 text-left cursor-pointer"
-        >
-          <div>
-            <div className="font-display text-[28px] font-black tracking-tighter text-white leading-none lowercase">
-              trakt
-            </div>
-            <div className="text-[12px] text-white/85 mt-1.5 inline-flex items-center gap-1.5">
-              {statuses.trakt.connected && <CheckCircle2 className="w-3.5 h-3.5 text-[#86efac]" />}
-              {renderStatusText('trakt')}
-            </div>
-          </div>
-          {expanded.trakt ? (
-            <ChevronUp className="w-5 h-5 text-white/80 shrink-0" />
-          ) : (
-            <ChevronDown className="w-5 h-5 text-white/80 shrink-0" />
-          )}
-        </button>
-
-        {expanded.trakt && (
-          <div className="mt-4">
-            <p className="text-[13.5px] text-white/90 leading-relaxed">
-              Sincronize sua lista, progresso de reprodução, continuar assistindo, scrobbles e listas pessoais com o Trakt.
-            </p>
-            {renderProviderActions('trakt', 'Conectar ao Trakt')}
-            {renderDirectSetup('trakt')}
-            {renderNotice('trakt')}
-            <a
-              href="https://trakt.tv"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="mt-3.5 inline-flex items-center gap-1.5 text-[12.5px] font-medium text-white/90 hover:text-white"
-            >
-              Acessar o Trakt
-              <ExternalLink className="w-3.5 h-3.5 opacity-80" />
-            </a>
-          </div>
-        )}
-      </div>
-
-      {/* Card Simkl */}
-      <div className="rounded-3xl p-5 bg-[#121214] border border-white/10 overflow-hidden relative">
-        <button
-          type="button"
-          onClick={() => setExpanded((prev) => ({ ...prev, simkl: !prev.simkl }))}
-          className="w-full flex items-center justify-between gap-3 text-left cursor-pointer"
-        >
-          <div>
-            <div className="font-display text-[26px] font-black tracking-wide text-white leading-none uppercase">
-              SIMKL<sup className="text-[10px] font-semibold ml-0.5 text-white/65">TM</sup>
-            </div>
-            <div className="text-[12px] text-[#A3A3A8] mt-1.5 inline-flex items-center gap-1.5">
-              {statuses.simkl.connected && <CheckCircle2 className="w-3.5 h-3.5 text-[#22c55e]" />}
-              {renderStatusText('simkl')}
-            </div>
-          </div>
-          {expanded.simkl ? (
-            <ChevronUp className="w-5 h-5 text-[#A3A3A8] shrink-0" />
-          ) : (
-            <ChevronDown className="w-5 h-5 text-[#A3A3A8] shrink-0" />
-          )}
-        </button>
-
-        {expanded.simkl && (
-          <div className="mt-4">
-            <p className="text-[13.5px] text-[#D1D1D6] leading-relaxed">
-              Conecte o Simkl para sincronizar listas de animes, histórico de visualização, progresso de episódios e scrobbles.
-            </p>
-            {renderProviderActions('simkl', 'Conectar ao Simkl')}
-            {renderDirectSetup('simkl')}
-            {renderNotice('simkl')}
-            <a
-              href="https://simkl.com"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="mt-3.5 inline-flex items-center gap-1.5 text-[12.5px] font-medium text-white/90 hover:text-white"
-            >
-              Acessar o Simkl
-              <ExternalLink className="w-3.5 h-3.5 opacity-80" />
-            </a>
-          </div>
-        )}
-      </div>
-
-      {/* Card MDBList */}
-      <div
-        className="rounded-3xl p-5 border border-white/12 overflow-hidden relative"
-        style={{
-          background: 'linear-gradient(145deg, #1E63AD 0%, #134179 55%, #0A2548 100%)',
-        }}
-      >
-        <button
-          type="button"
-          onClick={() => setExpanded((prev) => ({ ...prev, mdblist: !prev.mdblist }))}
+          onClick={() => setExpanded((prev) => ({ ...prev, mal: !prev.mal }))}
           className="w-full flex items-center justify-between gap-3 text-left cursor-pointer"
         >
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-[#4FA3FF]/30 border border-white/25 flex items-center justify-center font-black text-[18px] text-white shrink-0">
-              M
+            <div className="px-2.5 h-9 rounded-xl bg-white/18 border border-white/25 flex items-center justify-center font-display font-black text-[15px] tracking-tight text-white shrink-0">
+              MAL
             </div>
             <div>
               <div className="font-display text-[20px] font-bold text-white leading-tight">
-                MDBList
+                MyAnimeList
               </div>
-              <div className="text-[12px] text-white/80 inline-flex items-center gap-1.5">
-                {statuses.mdblist.connected && (
-                  <CheckCircle2 className="w-3.5 h-3.5 text-[#86efac]" />
-                )}
-                {renderStatusText('mdblist')}
+              <div className="text-[12px] text-white/85 inline-flex items-center gap-1.5">
+                {statuses.mal.connected && <CheckCircle2 className="w-3.5 h-3.5 text-[#86efac]" />}
+                {renderStatusText('mal')}
               </div>
             </div>
           </div>
-          {expanded.mdblist ? (
+          {expanded.mal ? (
             <ChevronUp className="w-5 h-5 text-white/80 shrink-0" />
           ) : (
             <ChevronDown className="w-5 h-5 text-white/80 shrink-0" />
           )}
         </button>
 
-        {expanded.mdblist && (
+        {expanded.mal && (
           <div className="mt-4">
             <p className="text-[13.5px] text-white/90 leading-relaxed">
-              Sincronize o histórico de visualização e traga listas e notas consolidadas entre dispositivos.
+              Sincronize sua lista de animes, episódios assistidos, notas pessoais e histórico direto com o MyAnimeList.
             </p>
-            {renderProviderActions('mdblist', 'Conectar MDBList')}
-            {renderDirectSetup('mdblist')}
-            {renderNotice('mdblist')}
+            {renderOAuthActions('mal', 'Conectar ao MyAnimeList')}
+            {renderNotice('mal')}
             <a
-              href="https://mdblist.com"
+              href="https://myanimelist.net/apiconfig"
               target="_blank"
               rel="noopener noreferrer"
               className="mt-3.5 inline-flex items-center gap-1.5 text-[12.5px] font-medium text-white/90 hover:text-white"
             >
-              Acessar MDBList
+              Acessar o MyAnimeList
               <ExternalLink className="w-3.5 h-3.5 opacity-80" />
             </a>
           </div>
         )}
       </div>
 
-      {/* Seção Fontes (fiel ao Nuvio) */}
+      {/* Card AniList */}
+      <div
+        className="rounded-3xl p-5 border border-[#02A9FF]/25 overflow-hidden relative"
+        style={{
+          background: 'linear-gradient(145deg, #12263A 0%, #0C1A29 55%, #07101A 100%)',
+        }}
+      >
+        <button
+          type="button"
+          onClick={() => setExpanded((prev) => ({ ...prev, anilist: !prev.anilist }))}
+          className="w-full flex items-center justify-between gap-3 text-left cursor-pointer"
+        >
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-[#02A9FF]/20 border border-[#02A9FF]/40 flex items-center justify-center font-display font-black text-[15px] text-[#4FC3FF] shrink-0">
+              AL
+            </div>
+            <div>
+              <div className="font-display text-[20px] font-bold text-white leading-tight">
+                AniList
+              </div>
+              <div className="text-[12px] text-white/80 inline-flex items-center gap-1.5">
+                {statuses.anilist.connected && (
+                  <CheckCircle2 className="w-3.5 h-3.5 text-[#86efac]" />
+                )}
+                {renderStatusText('anilist')}
+              </div>
+            </div>
+          </div>
+          {expanded.anilist ? (
+            <ChevronUp className="w-5 h-5 text-white/80 shrink-0" />
+          ) : (
+            <ChevronDown className="w-5 h-5 text-white/80 shrink-0" />
+          )}
+        </button>
+
+        {expanded.anilist && (
+          <div className="mt-4">
+            <p className="text-[13.5px] text-[#D1D5DB] leading-relaxed">
+              Conecte sua conta AniList para manter sua biblioteca, progresso por temporada e favoritos sincronizados.
+            </p>
+            {renderOAuthActions('anilist', 'Conectar ao AniList')}
+            {renderNotice('anilist')}
+            <a
+              href="https://anilist.co/settings/developer"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="mt-3.5 inline-flex items-center gap-1.5 text-[12.5px] font-medium text-[#7DD3FC] hover:text-white"
+            >
+              Acessar o AniList
+              <ExternalLink className="w-3.5 h-3.5 opacity-80" />
+            </a>
+          </div>
+        )}
+      </div>
+
+      {/* Card Kitsu */}
+      <div
+        className="rounded-3xl p-5 border border-white/12 overflow-hidden relative"
+        style={{
+          background: 'linear-gradient(145deg, #D95738 0%, #A93822 55%, #5C1C12 100%)',
+        }}
+      >
+        <button
+          type="button"
+          onClick={() => setExpanded((prev) => ({ ...prev, kitsu: !prev.kitsu }))}
+          className="w-full flex items-center justify-between gap-3 text-left cursor-pointer"
+        >
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-white/18 border border-white/25 flex items-center justify-center font-display font-black text-[18px] text-white shrink-0">
+              K
+            </div>
+            <div>
+              <div className="font-display text-[20px] font-bold text-white leading-tight">
+                Kitsu
+              </div>
+              <div className="text-[12px] text-white/85 inline-flex items-center gap-1.5">
+                {statuses.kitsu.connected && (
+                  <CheckCircle2 className="w-3.5 h-3.5 text-[#86efac]" />
+                )}
+                {renderStatusText('kitsu')}
+              </div>
+            </div>
+          </div>
+          {expanded.kitsu ? (
+            <ChevronUp className="w-5 h-5 text-white/80 shrink-0" />
+          ) : (
+            <ChevronDown className="w-5 h-5 text-white/80 shrink-0" />
+          )}
+        </button>
+
+        {expanded.kitsu && (
+          <div className="mt-4">
+            <p className="text-[13.5px] text-white/90 leading-relaxed">
+              Sincronize sua biblioteca e o progresso dos episódios com o Kitsu usando sua conta oficial.
+            </p>
+
+            {statuses.kitsu.connected ? (
+              renderConnectedActions('kitsu')
+            ) : !kitsuFormOpen ? (
+              <div className="mt-4">
+                <button
+                  type="button"
+                  disabled={loadingStatus}
+                  onClick={() => {
+                    setNotice(null);
+                    setKitsuFormOpen(true);
+                  }}
+                  className="w-full h-12 rounded-2xl bg-white text-[#090909] text-[14px] font-semibold inline-flex items-center justify-center gap-2 cursor-pointer transition hover:opacity-92 disabled:opacity-65"
+                >
+                  Conectar ao Kitsu
+                </button>
+              </div>
+            ) : (
+              <form
+                onSubmit={(e) => void handleConnectKitsu(e)}
+                className="mt-4 rounded-2xl bg-black/35 border border-white/15 p-3.5 space-y-2.5 animate-nuvio-fade"
+              >
+                <input
+                  type="text"
+                  autoComplete="username"
+                  value={kitsuUsername}
+                  onChange={(e) => setKitsuUsername(e.target.value)}
+                  placeholder="E-mail ou usuário do Kitsu"
+                  className="w-full h-10 px-3 rounded-xl bg-black/55 border border-white/15 text-[13px] text-white placeholder-white/45 outline-none focus:border-white/50"
+                />
+                <input
+                  type="password"
+                  autoComplete="current-password"
+                  value={kitsuPassword}
+                  onChange={(e) => setKitsuPassword(e.target.value)}
+                  placeholder="Senha do Kitsu"
+                  className="w-full h-10 px-3 rounded-xl bg-black/55 border border-white/15 text-[13px] text-white placeholder-white/45 outline-none focus:border-white/50"
+                />
+                <p className="text-[11px] text-white/75 leading-snug">
+                  Sua senha é usada apenas para autenticar no servidor oficial do Kitsu e nunca é salva.
+                </p>
+                <div className="flex gap-2">
+                  <button
+                    type="submit"
+                    disabled={busyProvider === 'kitsu'}
+                    className="flex-1 h-10 rounded-xl bg-white text-[#090909] text-[12.5px] font-semibold cursor-pointer disabled:opacity-60 inline-flex items-center justify-center gap-1.5"
+                  >
+                    {busyProvider === 'kitsu' && <AnimixLoader variant="inline" />}
+                    Entrar e conectar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setKitsuFormOpen(false);
+                      setKitsuPassword('');
+                    }}
+                    className="h-10 px-3.5 rounded-xl bg-white/12 hover:bg-white/20 text-[12px] text-white cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {renderNotice('kitsu')}
+            <a
+              href="https://kitsu.app"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="mt-3.5 inline-flex items-center gap-1.5 text-[12.5px] font-medium text-white/90 hover:text-white"
+            >
+              Acessar o Kitsu
+              <ExternalLink className="w-3.5 h-3.5 opacity-80" />
+            </a>
+          </div>
+        )}
+      </div>
+
+      {/* Seção Fontes */}
       <div className="pt-2 space-y-2.5">
         <h2 className="text-[13px] font-semibold text-[#A3A3A8] px-1">Fontes</h2>
 
@@ -1289,8 +712,7 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
                 </p>
                 {librarySource !== 'animix' && !isSourceAvailable(librarySource) && (
                   <p className="text-[11.5px] text-[#D1D1D6]/80 mt-1">
-                    {librarySource === 'trakt' ? 'Trakt' : 'Simkl'} está indisponível. Usando
-                    Biblioteca do Animix até que reconecte.
+                    {PROVIDER_LABEL[librarySource]} está indisponível. Usando Biblioteca do Animix até que reconecte.
                   </p>
                 )}
               </div>
@@ -1300,7 +722,7 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
             </button>
 
             {openSourcePicker === 'library' && (
-              <div className="mt-3 grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-black/40 border border-white/8">
+              <div className="mt-3 grid grid-cols-4 gap-1.5 p-1 rounded-xl bg-black/40 border border-white/8">
                 {SOURCE_OPTIONS.map((opt) => {
                   const selected = librarySource === opt.id;
                   return (
@@ -1341,8 +763,7 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
                 </p>
                 {progressSource !== 'animix' && !isSourceAvailable(progressSource) && (
                   <p className="text-[11.5px] text-[#D1D1D6]/80 mt-1">
-                    {progressSource === 'trakt' ? 'Trakt' : 'Simkl'} está indisponível. Usando
-                    Animix Sync até que reconecte.
+                    {PROVIDER_LABEL[progressSource]} está indisponível. Usando Animix Sync até que reconecte.
                   </p>
                 )}
               </div>
@@ -1352,7 +773,7 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
             </button>
 
             {openSourcePicker === 'progress' && (
-              <div className="mt-3 grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-black/40 border border-white/8">
+              <div className="mt-3 grid grid-cols-4 gap-1.5 p-1 rounded-xl bg-black/40 border border-white/8">
                 {SOURCE_OPTIONS.map((opt) => {
                   const selected = progressSource === opt.id;
                   return (
@@ -1369,7 +790,7 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
                           : 'text-[#A3A3A8] hover:text-white'
                       }`}
                     >
-                      {opt.id === 'animix' ? 'Animix Sync' : opt.progLabel}
+                      {opt.id === 'animix' ? 'Animix' : opt.progLabel}
                     </button>
                   );
                 })}
@@ -1379,7 +800,7 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
         </div>
       </div>
 
-      {/* Preferência real local: desfocar miniaturas não vistas */}
+      {/* Preferência local: desfocar miniaturas não vistas */}
       <div className="rounded-2xl bg-[#171717] border border-white/10 p-4 flex items-center justify-between gap-4">
         <div className="min-w-0">
           <div className="text-[13.5px] font-medium text-white">

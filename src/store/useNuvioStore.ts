@@ -176,9 +176,9 @@ const DEFAULT_SETTINGS: NuvioSettingsState = {
     },
   },
   integrations: {
-    traktConnected: false,
-    simklConnected: false,
-    mdbListConnected: false,
+    malConnected: false,
+    anilistConnected: false,
+    kitsuConnected: false,
     librarySource: 'animix',
     progressSource: 'animix',
     tmdbEnrichmentEnabled: false,

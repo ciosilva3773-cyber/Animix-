@@ -38,8 +38,8 @@ const METADATA_SOURCES: Array<{ name: string; role: string }> = [
     role: 'Mapeamento oficial de identificadores de anime para evitar misturas com live-action.',
   },
   {
-    name: 'Trakt, Simkl & MDBList',
-    role: 'Integrações opcionais para rastreamento de progresso e notas externas.',
+    name: 'MyAnimeList, AniList & Kitsu',
+    role: 'Integrações opcionais para rastreamento de progresso, listas e notas externas.',
   },
   {
     name: 'Addons Stremio v3',
@@ -223,9 +223,9 @@ export const AboutView: React.FC = () => {
             sua conta privada na nuvem.
           </p>
           <p>
-            As conexões opcionais de rastreamento (<strong className="text-white">Trakt</strong>,{' '}
-            <strong className="text-white">Simkl</strong> e{' '}
-            <strong className="text-white">MDBList</strong>) são processadas por autenticação
+            As conexões opcionais de rastreamento (<strong className="text-white">MyAnimeList</strong>,{' '}
+            <strong className="text-white">AniList</strong> e{' '}
+            <strong className="text-white">Kitsu</strong>) são processadas por autenticação
             segura no servidor, sem expor chaves privadas ou credenciais no navegador.
           </p>
         </div>
@@ -274,7 +274,7 @@ export const AboutView: React.FC = () => {
         </div>
         <p className="text-[11.5px] text-[#7A7A82] pt-1 leading-relaxed">
           O Animix é um projeto independente e não é afiliado, patrocinado ou endossado por
-          AniList, Kitsu, AniZip, Trakt, Simkl, MDBList ou Stremio.
+          MyAnimeList, AniList, Kitsu, AniZip ou Stremio.
         </p>
       </section>
 

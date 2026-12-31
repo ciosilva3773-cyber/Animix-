@@ -335,15 +335,15 @@ export interface PlayerSettings {
   subtitles: SubtitleAppearance;
 }
 
-export type SyncSourceId = 'animix' | 'trakt' | 'simkl';
+export type SyncSourceId = 'animix' | 'mal' | 'anilist' | 'kitsu';
 
 export interface IntegrationState {
-  traktConnected: boolean;
-  traktUsername?: string;
-  simklConnected: boolean;
-  simklUsername?: string;
-  mdbListConnected: boolean;
-  mdbListUsername?: string;
+  malConnected: boolean;
+  malUsername?: string;
+  anilistConnected: boolean;
+  anilistUsername?: string;
+  kitsuConnected: boolean;
+  kitsuUsername?: string;
   librarySource?: SyncSourceId;
   progressSource?: SyncSourceId;
   tmdbEnrichmentEnabled: boolean;
