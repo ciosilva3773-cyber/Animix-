@@ -1,12 +1,31 @@
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
+import fs from 'node:fs';
+import path from 'node:path';
+
+function stripAistudioAssetsPlugin(): Plugin {
+  let outDir = 'dist';
+  return {
+    name: 'strip-aistudio-assets',
+    configResolved(config) {
+      outDir = path.resolve(config.root, config.build.outDir);
+    },
+    closeBundle() {
+      const target = path.join(outDir, 'assets', 'aistudio');
+      if (fs.existsSync(target)) {
+        fs.rmSync(target, { recursive: true, force: true });
+      }
+    },
+  };
+}
 
 export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
+    stripAistudioAssetsPlugin(),
     VitePWA({
       registerType: 'prompt',
       includeAssets: [
@@ -51,6 +70,7 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,jpg,svg,woff,woff2,json}'],
+        globIgnores: ['assets/aistudio/**', '**/assets/aistudio/**'],
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
         navigateFallbackDenylist: [/^\/api\//, /^\/auth\//],
         runtimeCaching: [

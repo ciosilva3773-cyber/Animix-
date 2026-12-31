@@ -82,7 +82,7 @@ define(['./workbox-7b16fee0'], (function (workbox) { 'use strict';
    */
   workbox.precacheAndRoute([{
     "url": "version.json",
-    "revision": "ace9a370a4e086c912de0ba0d88c5eac"
+    "revision": "68d1527c4dbac7086c9fcfda68960672"
   }, {
     "url": "pwa-maskable-512x512.png",
     "revision": "3a1cb95614683438eabab7ef710cc9c5"
@@ -94,12 +94,12 @@ define(['./workbox-7b16fee0'], (function (workbox) { 'use strict';
     "revision": "4983ea1d9914771503d1e94288af2969"
   }, {
     "url": "index.html",
-    "revision": "d199b697bb3db5d0650a920e9c02a5d1"
+    "revision": "d15db981f50880b3f3abe4affd76c34d"
   }, {
     "url": "apple-touch-icon.png",
     "revision": "dd77463cb28ee2b0a66edac6eccfa72f"
   }, {
-    "url": "assets/web-4OfPYzwi.js",
+    "url": "assets/web-Cst8bwAC.js",
     "revision": null
   }, {
     "url": "assets/sticker_anime_shock_1798452910039-BowYGfE7.jpg",
@@ -120,10 +120,10 @@ define(['./workbox-7b16fee0'], (function (workbox) { 'use strict';
     "url": "assets/sticker_anime_cinema_1798452910848-DeWw36Sw.jpg",
     "revision": null
   }, {
-    "url": "assets/index-DAatyJx0.css",
+    "url": "assets/index-DvgFjYy8.css",
     "revision": null
   }, {
-    "url": "assets/index-BJp3mSlB.js",
+    "url": "assets/index-C4IOhZJY.js",
     "revision": null
   }, {
     "url": "assets/ratings/rating_trakt.png",
@@ -279,222 +279,6 @@ define(['./workbox-7b16fee0'], (function (workbox) { 'use strict';
     "url": "assets/brand/animix-logo.png",
     "revision": null
   }, {
-    "url": "assets/aistudio/xperience-layout-profile_d15332e5.json",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/nuvio_redesign_prototype_85eeb59d.html",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/file_00000000f9d4920ebf0b1ba1de5dec3f_ced96e4f.png",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/file_0000000098b4920e81a3879a2456664b_0c8eb628.png",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261231-071340_512f6b7f.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261230-184248_5ad5d6db.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261230-173204_3ca0cc99.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261230-135154_c8ed23c8.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261230-135148_5d50f42f.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261230-135144_b7d6401e.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261230-104005_4d29dd6c.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261230-092520_67c08a04.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261230-090543_fb1ce061.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261230-090348_d4c243f7.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261230-084934_7b472960.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261230-083519_234d7e73.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261230-083512_b781cfaf.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261230-083456_0798e155.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261230-083448_8c7c8a3b.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261230-082004_ea5a60d4.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261230-081957_7b53abfa.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261230-072928_7718c4f1.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261229-233006_d4215c5e.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261229-210535_71f423ba.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261229-210519_d69a36df.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261229-181753_52c2349b.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261229-181609_d5d43184.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261229-163411_0ee0ee68.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261229-163336_dfeaab6f.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261229-152828_447e4c88.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261229-131853_222be0d1.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261229-110047_af6c1b5b.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261229-105933_816b7115.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261229-105814_2380b720.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261229-104047_2aa8e1bc.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261229-091439_e737c88c.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261229-091429_b5e98448.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261229-091125_72dcdaff.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261229-091104_9413a3b5.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261229-085941_59944f9a.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261229-083933_8020cd4f.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261229-083649_d875929d.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261229-083137_dcef7928.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261229-073918_2008615e.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261228-231916_4af8d814.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261228-231913_aa69c3eb.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261228-231910_1a0877a6.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261228-230643_8b9e79da.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261228-224349_53a0ee3f.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261228-221500_346576b2.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261228-210914_65099acf.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261228-200655_d2692c6c.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261228-193334_764ff68b.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261228-193222_fd0a7369.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261228-193200_55a6dcde.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261228-185657_e885105a.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261228-185654_9dc9b256.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261228-094632_4b3aa554.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261228-094628_4b90b41d.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261228-094246_83be0268.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261228-080603_bc1e1c1f.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261228-080557_04dcea20.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261228-080515_5e9299d2.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261228-075236_afff9466.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261228-072957_0adeb80e.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261228-065017_2b2fef6a.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261228-064959_b5dde52e.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261228-064304_256367fe.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261228-064259_2ee442fd.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261228-064253_00240b34.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/1798636923485_15378090.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/1798597032097_73865f15.jpg",
-    "revision": null
-  }, {
     "url": "apple-touch-icon.png",
     "revision": "dd77463cb28ee2b0a66edac6eccfa72f"
   }, {
@@ -508,7 +292,7 @@ define(['./workbox-7b16fee0'], (function (workbox) { 'use strict';
     "revision": "3a1cb95614683438eabab7ef710cc9c5"
   }, {
     "url": "version.json",
-    "revision": "ace9a370a4e086c912de0ba0d88c5eac"
+    "revision": "68d1527c4dbac7086c9fcfda68960672"
   }, {
     "url": "manifest.webmanifest",
     "revision": "d3e2abf65afa67d0983d266bb91d9a8f"

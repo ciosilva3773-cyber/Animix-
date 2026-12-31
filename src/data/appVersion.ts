@@ -14,19 +14,18 @@ export interface AppReleaseInfo {
 export const APP_RELEASE: AppReleaseInfo = {
   appId: 'app.animix.mobile',
   appName: 'Animix',
-  version: '1.0.5',
-  versionCode: 6,
+  version: '1.0.6',
+  versionCode: 7,
   channel: 'stable',
-  releaseDate: '2026-12-30',
-  releaseTitle: 'Animix v1.0.5 · Novo Player Personalizado, Reprodução Unificada e Sinopses Organizadas',
+  releaseDate: '2026-12-31',
+  releaseTitle: 'Animix v1.0.6 · Perfis com Avatares de Anime, Sessão em Grupo e APK Otimizado',
   minAndroidSdk: 24,
   targetAndroidSdk: 35,
   changelog: [
-    'Novo layout do player com controles centralizados, previsão de término e dock de 5 ações',
-    'Menu Reprodução unificado com seletor de velocidade (0.75x a 2.0x), qualidade e fontes',
-    'Botão Pular abertura posicionado exclusivamente no canto inferior direito',
-    'Sinopses divididas em parágrafos com botão Ver mais / Ver menos na página de detalhes',
-    'Otimização de GIFs em WebP no chat e toque instantâneo para exibir/ocultar controles do player',
+    'Repositório de avatares de personagens de anime nos perfis e exibição na Sessão em Grupo',
+    'Limpeza automática dos perfis e dados da conta ao desconectar',
+    'APK otimizado e assinado (v1/v2/v3) para compatibilidade com Android 16',
+    'Download real de episódios e botão Baixar exclusivo para filmes',
   ],
 };
 

@@ -1,15 +1,14 @@
 {
   "appId": "app.animix.mobile",
   "appName": "Animix",
-  "version": "1.0.5",
-  "versionCode": 6,
+  "version": "1.0.6",
+  "versionCode": 7,
   "channel": "stable",
-  "releaseDate": "2026-12-30",
+  "releaseDate": "2026-12-31",
   "apkUrl": null,
   "notes": [
-    "Novo layout do player com controles centralizados e dock de 5 ações",
-    "Menu Reprodução unificado com seletor de velocidade, qualidade e fontes",
-    "Botão Pular abertura posicionado no canto inferior direito",
-    "Sinopses em parágrafos com Ver mais / Ver menos e GIFs otimizados em WebP"
+    "Repositório de avatares de personagens de anime nos perfis e na Sessão em Grupo",
+    "Limpeza automática de perfis e dados ao sair da conta",
+    "APK otimizado e assinado (v1/v2/v3) com suporte total ao Android 16"
   ]
 }
