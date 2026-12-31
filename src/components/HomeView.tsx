@@ -32,7 +32,12 @@ import {
   XperienceFolder,
 } from '../types/nuvio';
 import { getCachedPt, isLikelyPortuguese, translateToPtBr } from '../services/translatePt';
-import { peekCachedArtwork } from '../services/artworkEnrichment';
+import {
+  ArtworkEnrichmentResult,
+  peekCachedArtwork,
+  resolveOfficialArtwork,
+} from '../services/artworkEnrichment';
+import { resolveHeroFullHdSources } from '../utils/heroArtwork';
 import {
   fetchDiscoverAniListCatalog,
   fetchDiscoverKitsuBrowsePage,
@@ -73,6 +78,7 @@ interface HomeViewProps {
   onOpenDiscover: () => void;
   onOpenLibrary: (tab?: LibraryStatus) => void;
   onSearchGenre: (genre: string) => void;
+  revealAnimating?: boolean;
 }
 
 const FOLDER_ICON_MAP: Record<string, React.ComponentType<{ className?: string; style?: React.CSSProperties; strokeWidth?: number }>> = {
@@ -280,6 +286,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
   onOpenDiscover,
   onOpenLibrary,
   onSearchGenre,
+  revealAnimating = false,
 }) => {
   const [heroIndex, setHeroIndex] = useState(0);
   const [heroPausedByUser, setHeroPausedByUser] = useState(false);
@@ -288,6 +295,34 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
 
   const heroSlides = useMemo(() => heroItems.slice(0, 6), [heroItems]);
   const slideCount = heroSlides.length;
+  const [heroArtworkMap, setHeroArtworkMap] = useState<Record<string, ArtworkEnrichmentResult>>({});
+
+  useEffect(() => {
+    if (heroSlides.length === 0) return;
+    let cancelled = false;
+
+    const orderedSlides = [
+      heroSlides[heroIndex],
+      ...heroSlides.filter((_, idx) => idx !== heroIndex),
+    ].filter((s): s is MetaPreview => Boolean(s));
+
+    for (const slide of orderedSlides) {
+      const cached = peekCachedArtwork(slide);
+      if (cached && (cached.tvdbBackground || cached.metahubBackground || cached.kitsuCover)) {
+        setHeroArtworkMap((prev) => (prev[slide.id] ? prev : { ...prev, [slide.id]: cached }));
+        continue;
+      }
+      resolveOfficialArtwork(slide).then((art) => {
+        if (!cancelled && art) {
+          setHeroArtworkMap((prev) => ({ ...prev, [slide.id]: art }));
+        }
+      });
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [heroSlides, heroIndex]);
 
   useEffect(() => {
     if (heroIndex >= slideCount && slideCount > 0) {
@@ -1036,31 +1071,28 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
         onTouchStart={handleHeroTouchStart}
         onTouchEnd={handleHeroTouchEnd}
       >
-        {/* Slides de fundo com transição suave e carregamento prioritário */}
+        {/* Slides de fundo em Full HD (1920x1080) com transição suave e carregamento prioritário */}
         {heroSlides.map((slide, idx) => {
           const active = idx === heroIndex;
           const isNext = slideCount > 1 && idx === (heroIndex + 1) % slideCount;
-          const cachedArt = peekCachedArtwork(slide);
-          const hdBg = resolveHighResCoverUrl(cachedArt?.metahubBackground || slide.background);
-          const hdPoster =
-            cachedArt?.metahubPoster ||
-            cachedArt?.kitsuPoster ||
-            resolveHighResCoverUrl(slide.posterHd || slide.poster);
-          const hdCover = hdPoster || hdBg;
+          const cachedArt = heroArtworkMap[slide.id] ?? peekCachedArtwork(slide);
+          const heroMedia = resolveHeroFullHdSources(slide, cachedArt);
           return (
             <div
               key={slide.id}
               aria-hidden={!active}
-              className={`absolute inset-0 nuvio-grain transition-opacity duration-700 ease-out ${
+              className={`absolute inset-0 transition-opacity duration-700 ease-out ${
                 active ? 'opacity-100' : 'opacity-0 pointer-events-none'
               }`}
             >
               <MediaImage
-                src={hdCover}
-                fallbackSrc={resolveHighResCoverUrl(slide.posterHd || slide.poster) || hdBg}
+                src={heroMedia.src}
+                previewSrc={heroMedia.previewSrc}
+                fallbackSrcs={heroMedia.fallbackSrcs}
                 alt={slide.name}
+                aspect="wide"
                 priority={active || isNext}
-                className="w-full h-full object-cover object-[50%_22%]"
+                className="w-full h-full object-cover object-[50%_20%]"
                 fallbackLabel={slide.name}
               />
             </div>
@@ -1083,7 +1115,11 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
         />
 
         {/* Conteúdo principal do Hero */}
-        <div className="relative z-10 max-w-[1440px] w-full mx-auto px-4 sm:px-14 lg:px-20 pb-2.5 sm:pb-3.5 pt-[calc(5.25rem+var(--safe-top))] sm:pt-[calc(8.5rem+var(--safe-top))]">
+        <div
+          className={`relative z-10 max-w-[1440px] w-full mx-auto px-4 sm:px-14 lg:px-20 pb-2.5 sm:pb-3.5 pt-[calc(5.25rem+var(--safe-top))] sm:pt-[calc(8.5rem+var(--safe-top))] ${
+            revealAnimating ? 'animix-hero-reveal' : ''
+          }`}
+        >
           <div className="max-w-xl">
             <div className="flex flex-wrap items-center gap-2 mb-2.5">
               <span

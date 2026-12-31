@@ -56,6 +56,7 @@ import { clearAllAppCaches, isAutoClearCacheDue } from '../utils/cacheManager';
 import { isLikelyPortuguese, translateToPtBr } from '../services/translatePt';
 import {
   fetchAiringCalendarForLibrary,
+  fetchQuickEpisodesFromAniZip,
   fetchRealAnimeDetails,
   fetchXperienceAnimeHomeCatalogs,
   GENRE_PT_MAP,
@@ -1092,10 +1093,12 @@ export function useNuvioStore() {
   );
 
   const selectProfile = useCallback(
-    (profile: NuvioProfile) => {
+    (profile: NuvioProfile, options?: { silent?: boolean }) => {
       setActiveProfileId(profile.id);
       scheduleRootSync({ activeProfileId: profile.id });
-      showToast(`Bem-vindo, ${profile.name}`);
+      if (!options?.silent) {
+        showToast(`Bem-vindo, ${profile.name}`);
+      }
     },
     [scheduleRootSync, showToast],
   );
@@ -2011,7 +2014,11 @@ export function useNuvioStore() {
       if (id.startsWith('anilist:')) {
         const numericId = Number(id.replace('anilist:', ''));
         const detailed = await tryResolveAniListId(numericId);
-        return (await ensurePtMeta(detailed ?? local ?? null));
+        if (detailed) return detailed;
+        if (local) {
+          return fetchQuickEpisodesFromAniZip(numericId, local);
+        }
+        return null;
       }
 
       if (local?.anilistId) {

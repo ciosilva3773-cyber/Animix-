@@ -5,6 +5,7 @@ interface MediaImageProps {
   src?: string;
   previewSrc?: string;
   fallbackSrc?: string;
+  fallbackSrcs?: string[];
   alt: string;
   className?: string;
   fallbackTitle?: string;
@@ -18,6 +19,7 @@ export const MediaImage: React.FC<MediaImageProps> = React.memo(({
   src,
   previewSrc,
   fallbackSrc,
+  fallbackSrcs,
   alt,
   className = '',
   fallbackTitle,
@@ -27,14 +29,20 @@ export const MediaImage: React.FC<MediaImageProps> = React.memo(({
   priority = false,
 }) => {
   const imgRef = useRef<HTMLImageElement | null>(null);
+  const fallbackKey = fallbackSrcs?.join('|') ?? '';
   const candidates = useMemo(() => {
     const list: string[] = [];
-    if (src && src.trim()) list.push(src.trim());
-    if (fallbackSrc && fallbackSrc.trim() && fallbackSrc.trim() !== src?.trim()) {
-      list.push(fallbackSrc.trim());
+    const push = (val?: string) => {
+      const trimmed = val?.trim();
+      if (trimmed && !list.includes(trimmed)) list.push(trimmed);
+    };
+    push(src);
+    push(fallbackSrc);
+    if (fallbackSrcs) {
+      for (const item of fallbackSrcs) push(item);
     }
     return list;
-  }, [src, fallbackSrc]);
+  }, [src, fallbackSrc, fallbackKey]);
 
   const cleanPreviewSrc = useMemo(() => {
     const trimmed = previewSrc?.trim();
@@ -56,7 +64,7 @@ export const MediaImage: React.FC<MediaImageProps> = React.memo(({
     setFailed(false);
     setLoaded(false);
     setPreviewFailed(false);
-  }, [src, fallbackSrc, previewSrc]);
+  }, [src, fallbackSrc, fallbackKey, previewSrc]);
 
   useEffect(() => {
     if (!activeSrc) return;
@@ -66,14 +74,15 @@ export const MediaImage: React.FC<MediaImageProps> = React.memo(({
     }
     setLoaded(false);
 
-    // Se existir URL alternativa (ex.: fallback rápido quando uma fonte trava), troca após 3.8s
+    // Se existir URL alternativa (ex.: fallback rápido quando uma fonte trava), troca após timeout
     if (candidateIdx + 1 < candidates.length) {
+      const waitMs = priority ? 6500 : 3800;
       const timer = window.setTimeout(() => {
         setCandidateIdx((prev) => (prev + 1 < candidates.length ? prev + 1 : prev));
-      }, 3800);
+      }, waitMs);
       return () => window.clearTimeout(timer);
     }
-  }, [activeSrc, candidateIdx, candidates.length]);
+  }, [activeSrc, candidateIdx, candidates.length, priority]);
 
   if ((!activeSrc || failed) && !hasUsablePreview) {
     return (

@@ -6,11 +6,14 @@ export interface ArtworkEnrichmentResult {
   metahubPoster?: string;
   metahubPosterFallback?: string;
   metahubBackground?: string;
+  tvdbBackground?: string;
+  tvdbPoster?: string;
+  kitsuCover?: string;
   kitsuPoster?: string;
   fetchedAt: number;
 }
 
-const ARTWORK_CACHE_PREFIX = 'animix_artwork_v3:';
+const ARTWORK_CACHE_PREFIX = 'animix_artwork_v4:';
 const ARTWORK_CACHE_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 const ARTWORK_NEGATIVE_TTL_MS = 6 * 60 * 60 * 1000;
 const MAX_CONCURRENT_LOOKUPS = 6;
@@ -59,6 +62,7 @@ export function isMetahubPosterUrl(url?: string): boolean {
 }
 
 function getCacheKey(item: Pick<MetaPreview, 'id' | 'kitsuId' | 'name'>): string {
+  if (item.id.startsWith('anilist:')) return item.id;
   if (item.kitsuId) return `kitsu:${item.kitsuId}`;
   if (item.id.startsWith('kitsu:')) return item.id;
   if (item.id.startsWith('tt')) return item.id;
@@ -79,7 +83,10 @@ function readStored(key: string): ArtworkEnrichmentResult | null {
   if (memoryCache.has(key)) {
     const mem = memoryCache.get(key);
     if (!mem) return null;
-    const ttl = mem.logo || mem.metahubPoster ? ARTWORK_CACHE_TTL_MS : ARTWORK_NEGATIVE_TTL_MS;
+    const ttl =
+      mem.logo || mem.metahubPoster || mem.tvdbBackground || mem.kitsuCover
+        ? ARTWORK_CACHE_TTL_MS
+        : ARTWORK_NEGATIVE_TTL_MS;
     if (Date.now() - mem.fetchedAt < ttl) return mem;
   }
   try {
@@ -94,7 +101,9 @@ function readStored(key: string): ArtworkEnrichmentResult | null {
       return null;
     }
     const ttl =
-      parsed.logo || parsed.metahubPoster ? ARTWORK_CACHE_TTL_MS : ARTWORK_NEGATIVE_TTL_MS;
+      parsed.logo || parsed.metahubPoster || parsed.tvdbBackground || parsed.kitsuCover
+        ? ARTWORK_CACHE_TTL_MS
+        : ARTWORK_NEGATIVE_TTL_MS;
     if (Date.now() - parsed.fetchedAt >= ttl) {
       memoryCache.set(key, null);
       return null;
@@ -211,37 +220,116 @@ export function resolveOfficialArtwork(item: MetaPreview): Promise<ArtworkEnrich
     let foundImdb = existingImdb;
     let foundLogo = item.logo;
     let foundKitsuPoster: string | undefined;
+    let foundKitsuCover: string | undefined;
+    let foundTvdbBackground: string | undefined;
+    let foundTvdbPoster: string | undefined;
 
-    const kitsuId = item.kitsuId || (item.id.startsWith('kitsu:') ? item.id.slice(6) : undefined);
+    let kitsuId = item.kitsuId || (item.id.startsWith('kitsu:') ? item.id.slice(6) : undefined);
+    const anilistMatch = item.id.match(/^anilist:(\d+)$/);
+    const anilistId = anilistMatch ? anilistMatch[1] : undefined;
 
     try {
-      if (kitsuId) {
-        const res = await fetch(
-          `https://anime-kitsu.strem.fun/meta/anime/kitsu:${encodeURIComponent(kitsuId)}.json`,
-          { signal: createTimeoutSignal(6000) },
-        );
-        if (res.ok) {
-          const data = (await res.json()) as {
-            meta?: { imdb_id?: string; logo?: string; poster?: string; background?: string };
-          };
-          const meta = data.meta;
-          if (meta) {
-            if (!foundImdb && typeof meta.imdb_id === 'string' && IMDB_REGEX.test(meta.imdb_id)) {
-              foundImdb = meta.imdb_id;
+      // 1. AniZip mappings return verified 1920x1080 TheTVDB Fanart + IMDb/Kitsu IDs in one call
+      if (anilistId) {
+        try {
+          const azRes = await fetch(
+            `https://api.ani.zip/mappings?anilist_id=${encodeURIComponent(anilistId)}`,
+            { signal: createTimeoutSignal(4500) },
+          );
+          if (azRes.ok) {
+            const azData = (await azRes.json()) as {
+              images?: Array<{ coverType?: string; url?: string }>;
+              mappings?: { imdb_id?: string | null; kitsu_id?: number | string | null };
+            };
+            for (const img of azData.images ?? []) {
+              const url = img.url?.trim();
+              if (!url) continue;
+              if (img.coverType === 'Fanart' && !foundTvdbBackground) foundTvdbBackground = url;
+              else if (img.coverType === 'Poster' && !foundTvdbPoster) foundTvdbPoster = url;
+              else if (img.coverType === 'Clearlogo' && !foundLogo) foundLogo = url;
             }
-            if (!foundImdb && typeof meta.logo === 'string') {
-              const m = meta.logo.match(/metahub\.space\/[^/]+\/[^/]+\/(tt\d{6,10})/i);
-              if (m) foundImdb = m[1];
+            if (!foundImdb && azData.mappings?.imdb_id && IMDB_REGEX.test(azData.mappings.imdb_id)) {
+              foundImdb = azData.mappings.imdb_id;
             }
-            if (!foundLogo && typeof meta.logo === 'string' && meta.logo.trim()) {
-              foundLogo = meta.logo.trim();
-            }
-            if (typeof meta.poster === 'string' && meta.poster.trim()) {
-              foundKitsuPoster = upgradeKitsuToOriginal(meta.poster);
+            if (!kitsuId && azData.mappings?.kitsu_id) {
+              kitsuId = String(azData.mappings.kitsu_id);
             }
           }
+        } catch {
+          // Fallback to Kitsu/Cinemeta below
         }
-      } else {
+      }
+
+      if (kitsuId && (!foundImdb || !foundTvdbBackground)) {
+        const requests: Promise<unknown>[] = [];
+        const needKitsuMeta = !foundImdb || !foundLogo || !foundKitsuPoster;
+        const needKitsuCover = !foundTvdbBackground && !foundImdb;
+
+        if (needKitsuMeta) {
+          requests.push(
+            fetch(
+              `https://anime-kitsu.strem.fun/meta/anime/kitsu:${encodeURIComponent(kitsuId)}.json`,
+              { signal: createTimeoutSignal(5000) },
+            )
+              .then((r) => (r.ok ? r.json() : null))
+              .then((data) => {
+                const meta = (
+                  data as {
+                    meta?: { imdb_id?: string; logo?: string; poster?: string; background?: string };
+                  } | null
+                )?.meta;
+                if (!meta) return;
+                if (!foundImdb && typeof meta.imdb_id === 'string' && IMDB_REGEX.test(meta.imdb_id)) {
+                  foundImdb = meta.imdb_id;
+                }
+                if (!foundImdb && typeof meta.logo === 'string') {
+                  const m = meta.logo.match(/metahub\.space\/[^/]+\/[^/]+\/(tt\d{6,10})/i);
+                  if (m) foundImdb = m[1];
+                }
+                if (!foundLogo && typeof meta.logo === 'string' && meta.logo.trim()) {
+                  foundLogo = meta.logo.trim();
+                }
+                if (typeof meta.poster === 'string' && meta.poster.trim()) {
+                  foundKitsuPoster = upgradeKitsuToOriginal(meta.poster);
+                }
+              })
+              .catch(() => undefined),
+          );
+        }
+
+        if (needKitsuCover) {
+          requests.push(
+            fetch(
+              `https://kitsu.io/api/edge/anime/${encodeURIComponent(kitsuId)}?fields[anime]=coverImage,posterImage`,
+              { signal: createTimeoutSignal(4500) },
+            )
+              .then((r) => (r.ok ? r.json() : null))
+              .then((data) => {
+                const attr = (
+                  data as {
+                    data?: {
+                      attributes?: {
+                        coverImage?: { original?: string; large?: string };
+                        posterImage?: { original?: string };
+                      };
+                    };
+                  } | null
+                )?.data?.attributes;
+                if (!attr) return;
+                const cover = attr.coverImage?.original || attr.coverImage?.large;
+                if (cover && !foundKitsuCover) foundKitsuCover = cover.trim();
+                if (!foundKitsuPoster && attr.posterImage?.original) {
+                  foundKitsuPoster = attr.posterImage.original.trim();
+                }
+              })
+              .catch(() => undefined),
+          );
+        }
+
+        if (requests.length > 0) {
+          await Promise.allSettled(requests);
+        }
+      } else if (!kitsuId && !foundImdb && !foundTvdbBackground) {
         const queryTitle = (item.altTitles?.[0] || item.name || '').trim();
         if (queryTitle.length >= 2) {
           const catType = item.type === 'movie' ? 'movie' : 'series';
@@ -302,6 +390,9 @@ export function resolveOfficialArtwork(item: MetaPreview): Promise<ArtworkEnrich
       metahubPoster: foundImdb ? buildMetahubPosterUrl(foundImdb) : undefined,
       metahubPosterFallback: foundImdb ? buildMetahubPosterFallbackUrl(foundImdb) : undefined,
       metahubBackground: foundImdb ? buildMetahubBackgroundUrl(foundImdb) : undefined,
+      tvdbBackground: foundTvdbBackground,
+      tvdbPoster: foundTvdbPoster,
+      kitsuCover: foundKitsuCover,
       logo: foundLogo || (foundImdb ? buildMetahubLogoUrl(foundImdb) : undefined),
       kitsuPoster: foundKitsuPoster,
       fetchedAt: Date.now(),

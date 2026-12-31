@@ -11,6 +11,7 @@ interface FloatingNavProps {
   themeId: ThemeId;
   activeProfile: NuvioProfile;
   showBrandLogo?: boolean;
+  revealAnimating?: boolean;
 }
 
 const NAV_ITEMS: Array<{ id: AppScreenTab; label: string }> = [
@@ -445,6 +446,7 @@ export const FloatingNav: React.FC<FloatingNavProps> = React.memo(
     glowEnabled,
     activeProfile,
     showBrandLogo = selectedTab === 'home',
+    revealAnimating = false,
   }) => {
     const isCompact = navBarStyle === 'compact';
     const isClassic = navBarStyle === 'classic';
@@ -453,7 +455,11 @@ export const FloatingNav: React.FC<FloatingNavProps> = React.memo(
     return (
       <>
         {/* Top Bar minimalista com logo Crimson e acesso único a Perfil e Configurações */}
-        <header className="fixed top-0 inset-x-0 z-40 pointer-events-none pt-[var(--safe-top)] bg-gradient-to-b from-[#090909]/88 via-[#090909]/40 to-transparent">
+        <header
+          className={`fixed top-0 inset-x-0 z-40 pointer-events-none pt-[var(--safe-top)] bg-gradient-to-b from-[#090909]/88 via-[#090909]/40 to-transparent ${
+            revealAnimating ? 'animix-nav-top-reveal' : ''
+          }`}
+        >
           <div className="mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-10 h-14 sm:h-16 flex items-center justify-between gap-4">
             {showBrandLogo ? (
               <button
@@ -543,7 +549,9 @@ export const FloatingNav: React.FC<FloatingNavProps> = React.memo(
         {/* Dock flutuante no mobile com pílula deslizante e arrastável */}
         <nav
           aria-label="Navegação mobile"
-          className="md:hidden fixed bottom-[calc(0.75rem+var(--safe-bottom))] inset-x-0 z-40 px-3 flex justify-center pointer-events-none"
+          className={`md:hidden fixed bottom-[calc(0.75rem+var(--safe-bottom))] inset-x-0 z-40 px-3 flex justify-center pointer-events-none ${
+            revealAnimating ? 'animix-nav-bottom-reveal' : ''
+          }`}
         >
           <SlidingNavTrack
             selectedTab={selectedTab}

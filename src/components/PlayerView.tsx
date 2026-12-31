@@ -963,7 +963,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
         } else if (isPlaceholderStream(currentStreamRef.current)) {
           setBuffering(false);
           setStreamError(
-            'Nenhuma transmissão direta foi retornada pelos addons para este título/episódio. Tente outro episódio ou verifique seus addons.',
+            'Nenhuma fonte compatível foi encontrada para este episódio/temporada nos addons. Abra "Fontes" para conferir ou tente outro episódio.',
           );
         }
       } catch {

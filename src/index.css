@@ -901,6 +901,233 @@
   animation: pinShake 400ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
 }
 
+/* Seleção de perfil: entrada escalonada sem deixar a Home vazar por baixo */
+@keyframes animixGateGlowIn {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes animixGateTopIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -10px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes animixGateHeadingIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes animixGateCardIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0) scale(0.9);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes animixGateActionsIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes animixGateSwitchIn {
+  0% {
+    opacity: 0;
+    transform: scale(1.03);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes animixProfileSpotlightIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 20px, 0) scale(0.8);
+  }
+  58% {
+    opacity: 1;
+    transform: translate3d(0, -3px, 0) scale(1.045);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes animixProfileRingPulse {
+  0%,
+  100% {
+    opacity: 0.28;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 0.85;
+    transform: scale(1.12);
+  }
+}
+
+@keyframes animixProfileProgressFill {
+  0% {
+    transform: scaleX(0.06);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes animixGateCurtainExit {
+  0% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.045);
+  }
+}
+
+@keyframes animixAppReveal {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.972);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes animixNavTopReveal {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -14px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes animixNavBottomReveal {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 24px, 0) scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes animixHeroContentReveal {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 16px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.animix-gate-glow {
+  animation: animixGateGlowIn 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animix-gate-top {
+  animation: animixGateTopIn 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.animix-gate-heading {
+  animation: animixGateHeadingIn 380ms cubic-bezier(0.22, 1, 0.36, 1) 60ms both;
+  will-change: transform, opacity;
+}
+
+.animix-gate-card {
+  animation: animixGateCardIn 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.animix-gate-actions {
+  animation: animixGateActionsIn 360ms cubic-bezier(0.22, 1, 0.36, 1) 180ms both;
+  will-change: transform, opacity;
+}
+
+.animix-gate-switch-in {
+  animation: animixGateSwitchIn 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.animix-profile-spotlight {
+  animation: animixProfileSpotlightIn 560ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.animix-profile-ring {
+  animation: animixProfileRingPulse 1300ms ease-in-out 2 both;
+  will-change: transform, opacity;
+}
+
+.animix-profile-progress {
+  transform-origin: left center;
+  animation: animixProfileProgressFill 2550ms cubic-bezier(0.25, 0.1, 0.25, 1) both;
+  will-change: transform;
+}
+
+.animix-gate-curtain-exit {
+  animation: animixGateCurtainExit 400ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
+  pointer-events: none !important;
+}
+
+.animix-app-reveal {
+  animation: animixAppReveal 480ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.animix-nav-top-reveal {
+  animation: animixNavTopReveal 420ms cubic-bezier(0.22, 1, 0.36, 1) 50ms both;
+  will-change: transform, opacity;
+}
+
+.animix-nav-bottom-reveal {
+  animation: animixNavBottomReveal 460ms cubic-bezier(0.22, 1, 0.36, 1) 80ms both;
+  will-change: transform, opacity;
+}
+
+.animix-hero-reveal {
+  animation: animixHeroContentReveal 480ms cubic-bezier(0.22, 1, 0.36, 1) 70ms both;
+  will-change: transform, opacity;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-nuvio-fade,
   .animate-nuvio-sheet,
@@ -924,7 +1151,21 @@
   .animix-detail-swap,
   .animate-animix-backdrop,
   .animate-animix-hero,
-  .animate-pin-shake {
+  .animate-pin-shake,
+  .animix-gate-glow,
+  .animix-gate-top,
+  .animix-gate-heading,
+  .animix-gate-card,
+  .animix-gate-actions,
+  .animix-gate-switch-in,
+  .animix-profile-spotlight,
+  .animix-profile-ring,
+  .animix-profile-progress,
+  .animix-gate-curtain-exit,
+  .animix-app-reveal,
+  .animix-nav-top-reveal,
+  .animix-nav-bottom-reveal,
+  .animix-hero-reveal {
     animation: none;
   }
 

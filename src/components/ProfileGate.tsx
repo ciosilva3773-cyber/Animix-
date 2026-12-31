@@ -21,6 +21,8 @@ interface ProfileSwitcherModalProps {
   onSignOutCloud: () => void;
   onClose: () => void;
   onSelect: (profile: NuvioProfile) => void;
+  onPrepareProfile?: (profile: NuvioProfile) => void;
+  onStartReveal?: () => void;
   mode?: 'switch' | 'launch';
   onSaveProfile: (input: {
     id?: number;
@@ -46,6 +48,8 @@ export const ProfileSwitcherModal: React.FC<ProfileSwitcherModalProps> = ({
   onSignOutCloud,
   onClose,
   onSelect,
+  onPrepareProfile,
+  onStartReveal,
   mode = 'switch',
   onSaveProfile,
   onDeleteProfile,
@@ -55,6 +59,9 @@ export const ProfileSwitcherModal: React.FC<ProfileSwitcherModalProps> = ({
     profile: NuvioProfile;
     reason: 'enter' | 'edit' | 'delete';
   } | null>(null);
+  const [enteringProfile, setEnteringProfile] = useState<NuvioProfile | null>(null);
+  const [launchPhase, setLaunchPhase] = useState<'idle' | 'spotlight' | 'exiting'>('idle');
+  const [closingSwitch, setClosingSwitch] = useState(false);
 
   const [editing, setEditing] = useState<NuvioProfile | 'new' | null>(null);
   const [formName, setFormName] = useState('');
@@ -70,6 +77,16 @@ export const ProfileSwitcherModal: React.FC<ProfileSwitcherModalProps> = ({
   const [charSearching, setCharSearching] = useState(false);
   const [charSearchError, setCharSearchError] = useState('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const timersRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    return () => {
+      for (const id of timersRef.current) {
+        window.clearTimeout(id);
+      }
+      timersRef.current = [];
+    };
+  }, []);
 
   // Busca personagens no repositório AniList com debounce ao digitar
   useEffect(() => {
@@ -175,7 +192,58 @@ export const ProfileSwitcherModal: React.FC<ProfileSwitcherModalProps> = ({
     }
   };
 
+  const beginProfileEntry = (profile: NuvioProfile) => {
+    if (launchPhase !== 'idle' || closingSwitch) return;
+
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    if (prefersReduced) {
+      onPrepareProfile?.(profile);
+      onStartReveal?.();
+      onSelect(profile);
+      onClose();
+      return;
+    }
+
+    setEnteringProfile(profile);
+    setLaunchPhase('spotlight');
+    onPrepareProfile?.(profile);
+
+    const revealTimer = window.setTimeout(() => {
+      setLaunchPhase('exiting');
+      onStartReveal?.();
+    }, 2600);
+
+    const finishTimer = window.setTimeout(() => {
+      onSelect(profile);
+      onClose();
+    }, 3000);
+
+    timersRef.current.push(revealTimer, finishTimer);
+  };
+
+  const handleCloseSwitch = () => {
+    if (launchPhase !== 'idle' || closingSwitch) return;
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReduced || mode !== 'switch') {
+      onClose();
+      return;
+    }
+    setClosingSwitch(true);
+    const t = window.setTimeout(() => {
+      onClose();
+    }, 240);
+    timersRef.current.push(t);
+  };
+
   const handleTileClick = (profile: NuvioProfile) => {
+    if (launchPhase !== 'idle' || closingSwitch) return;
     const hasValidPin = Boolean(profile.pin && /^\d{4}$/.test(profile.pin));
     if (manageMode) {
       if (hasValidPin) {
@@ -189,8 +257,7 @@ export const ProfileSwitcherModal: React.FC<ProfileSwitcherModalProps> = ({
       setPinRequest({ profile, reason: 'enter' });
       return;
     }
-    onSelect(profile);
-    onClose();
+    beginProfileEntry(profile);
   };
 
   const handlePinSuccess = () => {
@@ -205,8 +272,7 @@ export const ProfileSwitcherModal: React.FC<ProfileSwitcherModalProps> = ({
       onDeleteProfile(profile.id);
       return;
     }
-    onSelect(profile);
-    onClose();
+    beginProfileEntry(profile);
   };
 
   const handleUploadAvatarFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -246,16 +312,35 @@ export const ProfileSwitcherModal: React.FC<ProfileSwitcherModalProps> = ({
     setEditing(null);
   };
 
+  const containerAnimClass =
+    launchPhase === 'exiting' || closingSwitch
+      ? 'animix-gate-curtain-exit'
+      : mode === 'switch'
+        ? 'animix-gate-switch-in'
+        : '';
+
   return (
     <div
-      className="fixed inset-0 z-[70] bg-[#090909] flex flex-col justify-between px-5 sm:px-6 pt-[calc(1rem+var(--safe-top))] pb-[calc(1.5rem+var(--safe-bottom))] sm:py-8 overflow-y-auto animate-nuvio-fade"
-      style={{
-        background:
-          'radial-gradient(80% 50% at 50% 0%, rgba(229,35,56,0.22) 0%, rgba(9,9,9,0) 70%), #090909',
-      }}
+      data-testid="profile-gate"
+      className={`fixed inset-0 z-[70] bg-[#090909] flex flex-col justify-between px-5 sm:px-6 pt-[calc(1rem+var(--safe-top))] pb-[calc(1.5rem+var(--safe-bottom))] sm:py-8 overflow-y-auto ${containerAnimClass}`}
     >
+      {/* Brilho radial animado dentro do fundo opaco #090909 para nunca vazar a tela inicial */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 animix-gate-glow"
+        style={{
+          background: enteringProfile
+            ? 'radial-gradient(70% 45% at 50% 45%, rgba(229,35,56,0.24) 0%, rgba(9,9,9,0) 72%)'
+            : 'radial-gradient(80% 50% at 50% 0%, rgba(229,35,56,0.22) 0%, rgba(9,9,9,0) 70%)',
+        }}
+      />
+
       {/* Topo */}
-      <div className="max-w-3xl w-full mx-auto flex items-center justify-between">
+      <div
+        className={`relative z-10 max-w-3xl w-full mx-auto flex items-center justify-between ${
+          mode === 'launch' && !enteringProfile ? 'animix-gate-top' : ''
+        }`}
+      >
         <div className="flex items-center">
           <img
             src="/assets/brand/animix-logo.png"
@@ -263,147 +348,222 @@ export const ProfileSwitcherModal: React.FC<ProfileSwitcherModalProps> = ({
             className="h-8 sm:h-9 w-auto object-contain drop-shadow-[0_2px_12px_rgba(0,0,0,0.75)]"
           />
         </div>
-        <button
-          type="button"
-          onClick={() => setManageMode((v) => !v)}
-          className="text-[13px] font-medium text-[#A3A3A8] hover:text-white transition cursor-pointer"
-        >
-          {manageMode ? 'Concluir' : 'Gerenciar'}
-        </button>
+        {!enteringProfile ? (
+          <button
+            type="button"
+            onClick={() => setManageMode((v) => !v)}
+            className="text-[13px] font-medium text-[#A3A3A8] hover:text-white transition cursor-pointer"
+          >
+            {manageMode ? 'Concluir' : 'Gerenciar'}
+          </button>
+        ) : (
+          <div className="w-16" aria-hidden="true" />
+        )}
       </div>
 
-      {/* Centro: Quem está assistindo? */}
-      <div className="my-auto py-10 max-w-2xl w-full mx-auto">
-        <h1 className="font-display text-[28px] sm:text-[36px] font-bold text-white text-center tracking-tight">
-          Quem está assistindo?
-        </h1>
-        <p className="text-[13px] sm:text-[14px] text-[#A3A3A8] text-center mt-2 mb-10">
-          {mode === 'launch'
-            ? 'Escolha seu perfil para entrar no Animix.'
-            : 'Listas, progresso e recomendações separados por perfil.'}
-        </p>
-
+      {enteringProfile ? (
+        /* Animação cinematográfica de entrada no perfil */
         <div
-          className={`grid gap-6 justify-items-center mx-auto ${
-            profiles.length === 1
-              ? 'grid-cols-1 max-w-[160px]'
-              : profiles.length === 2
-                ? 'grid-cols-2 max-w-[300px]'
-                : profiles.length === 3
-                  ? 'grid-cols-2 sm:grid-cols-3 max-w-[320px] sm:max-w-[460px]'
-                  : 'grid-cols-2 sm:grid-cols-4 max-w-[320px] sm:max-w-none'
-          }`}
+          data-testid="profile-launch-spotlight"
+          className="relative z-10 my-auto py-10 max-w-md w-full mx-auto flex flex-col items-center text-center"
         >
-          {profiles.map((pr) => {
-            const isActive = pr.id === activeProfile.id;
-            return (
-              <div key={pr.id} className="relative flex flex-col items-center">
-                {manageMode && profiles.length > 1 && (
+          <div className="relative flex items-center justify-center">
+            <div
+              aria-hidden="true"
+              className="absolute -inset-4 rounded-[32px] border border-[var(--nuvio-accent)]/60 animix-profile-ring"
+              style={{
+                boxShadow: '0 0 42px rgba(229,35,56,0.45)',
+              }}
+            />
+            <div className="animix-profile-spotlight">
+              <ProfileAvatar
+                profile={enteringProfile}
+                gradientBackground
+                className="w-[124px] h-[124px] sm:w-[140px] sm:h-[140px] rounded-3xl shadow-2xl"
+                textClassName="text-5xl font-bold"
+                style={{
+                  boxShadow:
+                    '0 0 0 3px rgba(255,255,255,0.92), 0 22px 54px rgba(0,0,0,0.72), 0 0 36px rgba(229,35,56,0.32)',
+                }}
+              />
+            </div>
+          </div>
+
+          <div className="mt-6 animix-gate-heading">
+            <h2 className="font-display text-[24px] sm:text-[28px] font-bold text-white tracking-tight">
+              Bem-vindo, {enteringProfile.name}
+            </h2>
+            <p className="text-[13px] text-[#A3A3A8] mt-1">
+              {enteringProfile.tag || 'Preparando seu catálogo...'}
+            </p>
+          </div>
+
+          <div
+            aria-hidden="true"
+            className="mt-5 w-36 h-[3.5px] rounded-full bg-white/10 overflow-hidden animix-gate-actions"
+          >
+            <div
+              className="h-full w-full rounded-full animix-profile-progress"
+              style={{
+                background:
+                  'linear-gradient(90deg, rgba(229,35,56,0.85) 0%, #e52338 55%, #ff707b 100%)',
+                boxShadow: '0 0 12px rgba(229,35,56,0.55)',
+              }}
+            />
+          </div>
+        </div>
+      ) : (
+        /* Centro: Quem está assistindo? */
+        <div className="relative z-10 my-auto py-10 max-w-2xl w-full mx-auto">
+          <div className={mode === 'launch' ? 'animix-gate-heading' : ''}>
+            <h1 className="font-display text-[28px] sm:text-[36px] font-bold text-white text-center tracking-tight">
+              Quem está assistindo?
+            </h1>
+            <p className="text-[13px] sm:text-[14px] text-[#A3A3A8] text-center mt-2 mb-10">
+              {mode === 'launch'
+                ? 'Escolha seu perfil para entrar no Animix.'
+                : 'Listas, progresso e recomendações separados por perfil.'}
+            </p>
+          </div>
+
+          <div
+            className={`grid gap-6 justify-items-center mx-auto ${
+              profiles.length === 1
+                ? 'grid-cols-1 max-w-[160px]'
+                : profiles.length === 2
+                  ? 'grid-cols-2 max-w-[300px]'
+                  : profiles.length === 3
+                    ? 'grid-cols-2 sm:grid-cols-3 max-w-[320px] sm:max-w-[460px]'
+                    : 'grid-cols-2 sm:grid-cols-4 max-w-[320px] sm:max-w-none'
+            }`}
+          >
+            {profiles.map((pr, idx) => {
+              const isActive = pr.id === activeProfile.id;
+              return (
+                <div
+                  key={pr.id}
+                  className={`relative flex flex-col items-center ${
+                    mode === 'launch' ? 'animix-gate-card' : ''
+                  }`}
+                  style={mode === 'launch' ? { animationDelay: `${95 + idx * 55}ms` } : undefined}
+                >
+                  {manageMode && profiles.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (pr.pin && /^\d{4}$/.test(pr.pin)) {
+                          setPinRequest({ profile: pr, reason: 'delete' });
+                          return;
+                        }
+                        onDeleteProfile(pr.id);
+                      }}
+                      className="absolute -top-2 -right-2 z-20 w-7 h-7 rounded-full bg-[#242428] border border-white/20 text-[#FF4D5A] hover:bg-[#FF4D5A] hover:text-white flex items-center justify-center shadow-lg transition cursor-pointer"
+                      title={`Excluir ${pr.name}`}
+                      aria-label={`Excluir ${pr.name}`}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (pr.pin && /^\d{4}$/.test(pr.pin)) {
-                        setPinRequest({ profile: pr, reason: 'delete' });
-                        return;
-                      }
-                      onDeleteProfile(pr.id);
-                    }}
-                    className="absolute -top-2 -right-2 z-20 w-7 h-7 rounded-full bg-[#242428] border border-white/20 text-[#FF4D5A] hover:bg-[#FF4D5A] hover:text-white flex items-center justify-center shadow-lg transition cursor-pointer"
-                    title={`Excluir ${pr.name}`}
-                    aria-label={`Excluir ${pr.name}`}
+                    onClick={() => handleTileClick(pr)}
+                    className="flex flex-col items-center gap-3 cursor-pointer group focus:outline-none active:scale-95 transition-transform duration-150"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => handleTileClick(pr)}
-                  className="flex flex-col items-center gap-3 cursor-pointer group focus:outline-none"
-                >
-                  <ProfileAvatar
-                    profile={pr}
-                    gradientBackground
-                    className="w-[112px] h-[112px] sm:w-[128px] sm:h-[128px] rounded-2xl transition duration-200 group-hover:scale-105 shadow-2xl"
-                    textClassName="text-4xl sm:text-5xl font-bold"
-                    style={{
-                      boxShadow: isActive
-                        ? '0 0 0 2.5px #FFFFFF, 0 18px 40px rgba(0,0,0,0.6)'
-                        : 'inset 0 0 0 1px rgba(255,255,255,0.14), 0 14px 32px rgba(0,0,0,0.5)',
-                    }}
-                  >
-                    {pr.pin && (
-                      <span className="absolute top-2.5 right-2.5 w-6 h-6 rounded-full bg-black/70 border border-white/15 flex items-center justify-center text-white/95">
-                        <Lock className="w-3 h-3" />
-                      </span>
-                    )}
-                    {manageMode && (
-                      <span className="absolute inset-0 rounded-2xl bg-black/60 backdrop-blur-[2px] flex items-center justify-center text-[13px] font-semibold text-white">
-                        Editar
-                      </span>
-                    )}
-                  </ProfileAvatar>
-                  <div className="text-center">
-                    <div
-                      className={`text-[14px] font-medium transition ${
-                        isActive ? 'text-white' : 'text-[#A3A3A8] group-hover:text-white'
-                      }`}
+                    <ProfileAvatar
+                      profile={pr}
+                      gradientBackground
+                      className="w-[112px] h-[112px] sm:w-[128px] sm:h-[128px] rounded-2xl transition duration-200 group-hover:scale-105 shadow-2xl"
+                      textClassName="text-4xl sm:text-5xl font-bold"
+                      style={{
+                        boxShadow: isActive
+                          ? '0 0 0 2.5px #FFFFFF, 0 18px 40px rgba(0,0,0,0.6)'
+                          : 'inset 0 0 0 1px rgba(255,255,255,0.14), 0 14px 32px rgba(0,0,0,0.5)',
+                      }}
                     >
-                      {pr.name}
-                    </div>
-                    {pr.tag && (
-                      <div className="text-[11px] text-[#6E6E73] mt-0.5 max-w-[130px] truncate">
-                        {pr.tag}
+                      {pr.pin && (
+                        <span className="absolute top-2.5 right-2.5 w-6 h-6 rounded-full bg-black/70 border border-white/15 flex items-center justify-center text-white/95">
+                          <Lock className="w-3 h-3" />
+                        </span>
+                      )}
+                      {manageMode && (
+                        <span className="absolute inset-0 rounded-2xl bg-black/65 flex items-center justify-center text-[13px] font-semibold text-white">
+                          Editar
+                        </span>
+                      )}
+                    </ProfileAvatar>
+                    <div className="text-center">
+                      <div
+                        className={`text-[14px] font-medium transition ${
+                          isActive ? 'text-white' : 'text-[#A3A3A8] group-hover:text-white'
+                        }`}
+                      >
+                        {pr.name}
                       </div>
-                    )}
-                  </div>
-                </button>
-              </div>
-            );
-          })}
-        </div>
+                      {pr.tag && (
+                        <div className="text-[11px] text-[#6E6E73] mt-0.5 max-w-[130px] truncate">
+                          {pr.tag}
+                        </div>
+                      )}
+                    </div>
+                  </button>
+                </div>
+              );
+            })}
+          </div>
 
-        <div className="flex flex-wrap items-center justify-center gap-3 mt-10">
-          <button
-            type="button"
-            onClick={() => openEditor('new')}
-            className="px-5 py-2.5 rounded-full bg-[#171717] border border-white/12 text-[13px] font-medium text-white/90 hover:border-white/25 transition inline-flex items-center gap-2 cursor-pointer"
+          <div
+            className={`flex flex-wrap items-center justify-center gap-3 mt-10 ${
+              mode === 'launch' ? 'animix-gate-actions' : ''
+            }`}
           >
-            <Plus className="w-4 h-4" />
-            Adicionar perfil
-          </button>
+            <button
+              type="button"
+              onClick={() => openEditor('new')}
+              className="px-5 py-2.5 rounded-full bg-[#171717] border border-white/12 text-[13px] font-medium text-white/90 hover:border-white/25 transition inline-flex items-center gap-2 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              Adicionar perfil
+            </button>
 
-          {cloudUser ? (
-            <button
-              type="button"
-              onClick={onSignOutCloud}
-              className="px-4 py-2.5 rounded-full bg-[#171717] border border-white/12 text-[12.5px] font-medium text-white/90 hover:border-white/25 transition inline-flex items-center gap-2 cursor-pointer"
-            >
-              <Cloud className="w-4 h-4 text-[#22c55e]" />
-              <span className="max-w-[160px] truncate">{cloudUser.email}</span>
-              <LogOut className="w-3.5 h-3.5 text-[#A3A3A8]" />
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled={cloudSyncing}
-              onClick={onSignInCloud}
-              className="px-5 py-2.5 rounded-full text-[13px] font-semibold text-white transition inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
-              style={{ backgroundColor: 'var(--nuvio-accent)' }}
-            >
-              <LogIn className="w-4 h-4" />
-              Entrar com Google
-            </button>
-          )}
+            {cloudUser ? (
+              <button
+                type="button"
+                onClick={onSignOutCloud}
+                className="px-4 py-2.5 rounded-full bg-[#171717] border border-white/12 text-[12.5px] font-medium text-white/90 hover:border-white/25 transition inline-flex items-center gap-2 cursor-pointer"
+              >
+                <Cloud className="w-4 h-4 text-[#22c55e]" />
+                <span className="max-w-[160px] truncate">{cloudUser.email}</span>
+                <LogOut className="w-3.5 h-3.5 text-[#A3A3A8]" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={cloudSyncing}
+                onClick={onSignInCloud}
+                className="px-5 py-2.5 rounded-full text-[13px] font-semibold text-white transition inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
+                style={{ backgroundColor: 'var(--nuvio-accent)' }}
+              >
+                <LogIn className="w-4 h-4" />
+                Entrar com Google
+              </button>
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Rodapé */}
-      <div className="max-w-xs w-full mx-auto min-h-[44px] flex items-center justify-center">
-        {mode === 'switch' ? (
+      <div
+        className={`relative z-10 max-w-xs w-full mx-auto min-h-[44px] flex items-center justify-center ${
+          mode === 'launch' && !enteringProfile ? 'animix-gate-actions' : ''
+        }`}
+      >
+        {enteringProfile ? (
+          <span className="text-[11.5px] text-[#6E6E73]" aria-hidden="true" />
+        ) : mode === 'switch' ? (
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleCloseSwitch}
             className="w-full h-11 rounded-xl bg-[#171717] border border-white/10 text-[13px] font-medium text-white hover:border-white/25 transition cursor-pointer"
           >
             Voltar ao app

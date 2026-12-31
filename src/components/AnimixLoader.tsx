@@ -232,18 +232,20 @@ export const PosterGridSkeleton: React.FC<{ count?: number }> = ({ count = 12 })
 );
 
 export const EpisodesSkeleton: React.FC<{ count?: number }> = ({ count = 4 }) => (
-  <div className="space-y-2.5">
+  <div className="space-y-3">
     {Array.from({ length: count }).map((_, idx) => (
       <div
         key={idx}
-        className="rounded-2xl bg-[#171717]/80 border border-white/8 p-3 flex items-center gap-3.5 animate-nuvio-fade"
+        className="rounded-[22px] bg-[#141416] border border-white/[0.08] p-2.5 sm:p-3 flex items-stretch gap-3.5 sm:gap-4 animate-nuvio-fade"
         style={{ animationDelay: `${idx * 65}ms` }}
       >
-        <div className="w-28 sm:w-32 aspect-video rounded-xl shrink-0 animix-shimmer" />
-        <div className="flex-1 min-w-0 space-y-2">
-          <div className="h-3.5 w-2/3 rounded animix-shimmer" />
-          <div className="h-3 w-full rounded animix-shimmer" />
-          <div className="h-2.5 w-1/3 rounded animix-shimmer" />
+        <div className="w-[144px] sm:w-[196px] aspect-video rounded-[14px] shrink-0 animix-shimmer" />
+        <div className="flex-1 min-w-0 flex flex-col justify-between py-1">
+          <div className="space-y-2">
+            <div className="h-4 w-3/4 rounded animix-shimmer" />
+            <div className="h-3 w-full rounded animix-shimmer" />
+          </div>
+          <div className="h-3 w-28 rounded animix-shimmer self-end" />
         </div>
       </div>
     ))}

@@ -1,4 +1,4 @@
-import { EpisodeVideo, StreamItem } from '../types/nuvio';
+import { EpisodeVideo, InstalledAddon, MediaType, StreamItem } from '../types/nuvio';
 
 export interface ParsedEpisodeTag {
   seasons: number[];
@@ -328,3 +328,167 @@ export function filterAndRankStreamsForEpisode(
     hasStrictMatches: false,
   };
 }
+
+export interface AnimeIdSet {
+  anilistId?: number;
+  malId?: number;
+  kitsuId?: number | string;
+}
+
+export interface BuildStreamTargetIdsInput {
+  type: MediaType;
+  metaId: string;
+  imdbId?: string | null;
+  rootIds?: AnimeIdSet;
+  seasonIds?: AnimeIdSet;
+  episode?: Pick<EpisodeVideo, 'id' | 'season' | 'episode' | 'absoluteEpisode'>;
+}
+
+/**
+ * Monta a lista de IDs candidatos para consulta em addons sem vazar IDs da Temporada 1
+ * (ex.: kitsu:<T1>:<epRelativo> ou metaId genérico) quando o usuário pediu temporada >= 2.
+ */
+export function buildEpisodeStreamTargetIds(input: BuildStreamTargetIdsInput): string[] {
+  const { type, metaId, imdbId, rootIds, seasonIds, episode } = input;
+  const isSeries = type === 'series';
+  const season = Math.max(1, episode?.season ?? 1);
+  const episodeNum = Math.max(1, episode?.episode ?? 1);
+  const absNum =
+    typeof episode?.absoluteEpisode === 'number' && episode.absoluteEpisode > 0
+      ? episode.absoluteEpisode
+      : undefined;
+  const hasGenuineAbsolute = absNum !== undefined && (season === 1 || absNum > episodeNum);
+
+  const targetIds: string[] = [];
+
+  if (!isSeries) {
+    if (imdbId) targetIds.push(imdbId);
+    if (episode?.id && (!imdbId || !episode.id.startsWith('tt') || episode.id.startsWith(imdbId))) {
+      targetIds.push(episode.id);
+    }
+    if (!imdbId || !metaId.startsWith('tt') || metaId === imdbId) {
+      targetIds.push(metaId);
+    }
+    if (rootIds?.anilistId) targetIds.push(`anilist:${rootIds.anilistId}`);
+    if (rootIds?.malId) targetIds.push(`mal:${rootIds.malId}`);
+    if (rootIds?.kitsuId) targetIds.push(`kitsu:${rootIds.kitsuId}`);
+    return Array.from(new Set(targetIds.filter(Boolean)));
+  }
+
+  // 1. IMDb unificado com temporada/episódio exatos
+  if (imdbId) {
+    targetIds.push(`${imdbId}:${season}:${episodeNum}`);
+  }
+
+  // 2. ID nativo do episódio (ex.: anilist:97940:2:2 ou tt...:2:2 compatível)
+  if (episode?.id && (!imdbId || !episode.id.startsWith('tt') || episode.id.startsWith(imdbId))) {
+    targetIds.push(episode.id);
+  }
+
+  // 3. IDs próprios da temporada solicitada (ex.: Black Clover T2 tem anilist:195604 / kitsu:50024 / mal:61967)
+  if (season > 1 && seasonIds) {
+    if (seasonIds.kitsuId) {
+      targetIds.push(`kitsu:${seasonIds.kitsuId}:${episodeNum}`);
+    }
+    if (seasonIds.anilistId) {
+      targetIds.push(`anilist:${seasonIds.anilistId}:1:${episodeNum}`);
+      targetIds.push(`anilist:${seasonIds.anilistId}:${season}:${episodeNum}`);
+    }
+    if (seasonIds.malId) {
+      targetIds.push(`mal:${seasonIds.malId}:1:${episodeNum}`);
+      targetIds.push(`mal:${seasonIds.malId}:${season}:${episodeNum}`);
+    }
+  }
+
+  // 4. IDs da série raiz — protegidos para nunca consultar T1 com número relativo quando season > 1
+  const rootAnilist = rootIds?.anilistId;
+  const rootMal = rootIds?.malId;
+  const rootKitsu = rootIds?.kitsuId;
+
+  if (season === 1) {
+    if (!imdbId || !metaId.startsWith('tt') || metaId === imdbId) {
+      targetIds.push(metaId);
+    }
+    if (rootAnilist) {
+      targetIds.push(`anilist:${rootAnilist}:1:${episodeNum}`);
+      if (absNum && absNum !== episodeNum) {
+        targetIds.push(`anilist:${rootAnilist}:1:${absNum}`);
+      }
+    }
+    if (rootMal) {
+      targetIds.push(`mal:${rootMal}:1:${episodeNum}`);
+    }
+    if (rootKitsu) {
+      targetIds.push(`kitsu:${rootKitsu}:${absNum ?? episodeNum}`);
+    }
+  } else {
+    if (rootAnilist) {
+      targetIds.push(`anilist:${rootAnilist}:${season}:${episodeNum}`);
+      if (hasGenuineAbsolute && absNum) {
+        targetIds.push(`anilist:${rootAnilist}:1:${absNum}`);
+      }
+    }
+    if (rootMal) {
+      targetIds.push(`mal:${rootMal}:${season}:${episodeNum}`);
+    }
+    // Só consulta kitsu da série raiz em temporadas >= 2 usando número absoluto real (ex.: Ep 172),
+    // ou se o Kitsu ID da temporada for o mesmo da raiz. Nunca envia kitsu:<T1>:<epRelativo>.
+    if (rootKitsu) {
+      const sameAsSeasonKitsu =
+        seasonIds?.kitsuId !== undefined && String(seasonIds.kitsuId) === String(rootKitsu);
+      if (hasGenuineAbsolute && absNum) {
+        targetIds.push(`kitsu:${rootKitsu}:${absNum}`);
+      } else if (sameAsSeasonKitsu) {
+        targetIds.push(`kitsu:${rootKitsu}:${episodeNum}`);
+      }
+    }
+  }
+
+  return Array.from(new Set(targetIds.filter(Boolean)));
+}
+
+/**
+ * Verifica se um addon de stream declara suporte ao tipo e prefixo de ID consultado.
+ */
+export function addonSupportsVideoId(
+  addon: Pick<InstalledAddon, 'manifest'>,
+  type: MediaType,
+  videoId: string,
+): boolean {
+  const streamRes = addon.manifest.resources.find((r) =>
+    typeof r === 'string' ? r === 'stream' : r.name === 'stream',
+  );
+  if (!streamRes) return false;
+
+  if (typeof streamRes !== 'string') {
+    if (Array.isArray(streamRes.types) && streamRes.types.length > 0) {
+      const acceptsType =
+        streamRes.types.includes(type) || (type === 'series' && streamRes.types.includes('anime'));
+      if (!acceptsType) return false;
+    }
+    if (Array.isArray(streamRes.idPrefixes) && streamRes.idPrefixes.length > 0) {
+      return streamRes.idPrefixes.some((p) => videoId.startsWith(p));
+    }
+  }
+
+  const prefixes = addon.manifest.idPrefixes;
+  if (Array.isArray(prefixes) && prefixes.length > 0) {
+    return prefixes.some((p) => videoId.startsWith(p));
+  }
+  return true;
+}
+
+/**
+ * Garante que a reprodução automática de um episódio de série nunca escolha
+ * streams explicitamente marcados como de outra temporada/episódio.
+ */
+export function selectStreamsForAutoPlay(
+  detailed: FilteredStreamsResult,
+  type: MediaType,
+  hasEpisode: boolean,
+): StreamItem[] {
+  if (detailed.matched.length > 0) return detailed.matched;
+  if (type === 'series' && hasEpisode) return [];
+  return detailed.mismatched;
+}
+

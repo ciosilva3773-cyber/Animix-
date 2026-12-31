@@ -25,7 +25,10 @@ import { classifyAnimeAgeRating } from '../utils/ageRating';
 import { formatSubtitleLang, isPortugueseSubLang } from '../utils/subtitles';
 import {
   FilteredStreamsResult,
+  addonSupportsVideoId,
+  buildEpisodeStreamTargetIds,
   filterAndRankStreamsForEpisode,
+  selectStreamsForAutoPlay,
 } from '../utils/streamMatcher';
 
 export function normalizeManifestUrl(rawUrl: string): string {
@@ -312,13 +315,9 @@ export async function fetchAddonStreams(
   type: MediaType,
   videoId: string,
 ): Promise<StreamItem[]> {
-  const streamAddons = addons.filter((a) => {
-    if (!a.enabled) return false;
-    const hasStreamResource = a.manifest.resources.some((r) =>
-      typeof r === 'string' ? r === 'stream' : r.name === 'stream',
-    );
-    return hasStreamResource;
-  });
+  const streamAddons = addons.filter(
+    (a) => a.enabled && addonSupportsVideoId(a, type, videoId),
+  );
 
   const results = await Promise.allSettled(
     streamAddons.map(async (addon) => {
@@ -404,24 +403,46 @@ export async function resolveSubtitlesForAnime(
   const episodeNum = episode?.episode ?? 1;
   const isSeries = meta.type === 'series';
 
+  const seasonInfo =
+    isSeries && season > 1 ? meta.seasonsInfo?.find((s) => s.season === season) : undefined;
   const targetIds: string[] = [];
-  const imdbId = await resolveImdbIdForAnime(meta.name, meta.type, meta.altTitles, {
-    anilistId: meta.anilistId,
-    idMal: meta.idMal,
-    kitsuId: meta.kitsuId,
-    year: meta.year,
-    metaId: meta.id,
-  });
+  const [imdbId, rootMappings, seasonMappings] = await Promise.all([
+    resolveImdbIdForAnime(meta.name, meta.type, meta.altTitles, {
+      anilistId: meta.anilistId,
+      idMal: meta.idMal,
+      kitsuId: meta.kitsuId,
+      year: meta.year,
+      metaId: meta.id,
+    }),
+    resolveAnimeMappings({
+      anilistId: meta.anilistId,
+      idMal: meta.idMal,
+      kitsuId: meta.kitsuId,
+      year: meta.year,
+      metaId: meta.id,
+    }),
+    seasonInfo?.anilistId && seasonInfo.anilistId !== meta.anilistId
+      ? resolveAnimeMappings({
+          anilistId: seasonInfo.anilistId,
+          year: seasonInfo.year,
+          metaId: `anilist:${seasonInfo.anilistId}`,
+        })
+      : Promise.resolve(null),
+  ]);
   if (imdbId) {
     targetIds.push(isSeries ? `${imdbId}:${season}:${episodeNum}` : imdbId);
   }
   if (episode?.id && (!imdbId || !episode.id.startsWith('tt') || episode.id.startsWith(imdbId))) {
     targetIds.push(episode.id);
   }
-  if (meta.kitsuId) {
+  if (isSeries && season > 1 && seasonMappings?.kitsuId) {
+    targetIds.push(`kitsu:${seasonMappings.kitsuId}:${episodeNum}`);
+  } else if (meta.kitsuId && (!isSeries || season <= 1)) {
     targetIds.push(isSeries ? `kitsu:${meta.kitsuId}:${episodeNum}` : `kitsu:${meta.kitsuId}`);
+  } else if (isSeries && season > 1 && rootMappings?.kitsuId && episode?.absoluteEpisode && episode.absoluteEpisode > episodeNum) {
+    targetIds.push(`kitsu:${rootMappings.kitsuId}:${episode.absoluteEpisode}`);
   }
-  if (!imdbId || !meta.id.startsWith('tt') || meta.id === imdbId) {
+  if ((!isSeries || season <= 1) && (!imdbId || !meta.id.startsWith('tt') || meta.id === imdbId)) {
     targetIds.push(meta.id);
   }
 
@@ -797,8 +818,7 @@ export async function resolveStreamsForAnime(
   forceRefresh = false,
 ): Promise<StreamItem[]> {
   const detailed = await resolveStreamsDetailedForAnime(addons, meta, episode, forceRefresh);
-  if (detailed.matched.length > 0) return detailed.matched;
-  return detailed.mismatched;
+  return selectStreamsForAutoPlay(detailed, meta.type, Boolean(episode));
 }
 
 async function resolveRawStreamsForAnime(
@@ -826,20 +846,35 @@ async function resolveRawStreamsForAnime(
     }
   }
 
-  // Coleta formatos de ID verificados para consultar addons
-  const targetIds: string[] = [];
+  const seasonInfo =
+    isSeries && season > 1 ? meta.seasonsInfo?.find((s) => s.season === season) : undefined;
+  const seasonAnilistCandidate =
+    seasonInfo?.anilistId && seasonInfo.anilistId !== meta.anilistId
+      ? seasonInfo.anilistId
+      : undefined;
 
-  const mappings = await resolveAnimeMappings({
-    anilistId: meta.anilistId,
-    idMal: meta.idMal,
-    kitsuId: meta.kitsuId,
-    year: meta.year,
-    metaId: meta.id,
-  });
+  // Resolve em paralelo o mapeamento da série raiz e o mapeamento específico da temporada >= 2
+  const [mappings, seasonMappings] = await Promise.all([
+    resolveAnimeMappings({
+      anilistId: meta.anilistId,
+      idMal: meta.idMal,
+      kitsuId: meta.kitsuId,
+      year: meta.year,
+      metaId: meta.id,
+    }),
+    seasonAnilistCandidate
+      ? resolveAnimeMappings({
+          anilistId: seasonAnilistCandidate,
+          year: seasonInfo?.year,
+          metaId: `anilist:${seasonAnilistCandidate}`,
+        })
+      : Promise.resolve(null),
+  ]);
 
   // 1. IMDb ID exclusivamente do anime (AniZip primeiro; Cinemeta só se confirmado Animation)
   const imdbId =
     mappings?.imdbId ??
+    seasonMappings?.imdbId ??
     (await resolveImdbIdForAnime(meta.name, meta.type, meta.altTitles, {
       anilistId: meta.anilistId,
       idMal: meta.idMal,
@@ -847,51 +882,30 @@ async function resolveRawStreamsForAnime(
       year: meta.year,
       metaId: meta.id,
     }));
-  if (imdbId) {
-    targetIds.push(isSeries ? `${imdbId}:${season}:${episodeNum}` : imdbId);
-  }
 
-  // 2. ID nativo do episódio ou meta (ignora tt... divergente do imdbId validado)
-  const hasEpisodeScopedId = Boolean(isSeries && (episode?.id || imdbId || meta.anilistId || mappings?.anilistId || meta.idMal || mappings?.malId));
-  if (episode?.id && (!imdbId || !episode.id.startsWith('tt') || episode.id.startsWith(imdbId))) {
-    targetIds.push(episode.id);
-  }
-  // Evita consultar meta.id sem temporada/episódio quando já temos IDs específicos em temporadas >= 2
-  // (muitos addons retornam T01 EP01 ao receber o ID genérico da série!)
-  if (
-    (!isSeries || season <= 1 || !hasEpisodeScopedId) &&
-    (!imdbId || !meta.id.startsWith('tt') || meta.id === imdbId)
-  ) {
-    targetIds.push(meta.id);
-  }
+  const uniqueIds = buildEpisodeStreamTargetIds({
+    type: meta.type,
+    metaId: meta.id,
+    imdbId,
+    rootIds: {
+      anilistId: meta.anilistId ?? mappings?.anilistId,
+      malId: meta.idMal ?? mappings?.malId,
+      kitsuId: meta.kitsuId ?? mappings?.kitsuId,
+    },
+    seasonIds: seasonAnilistCandidate
+      ? {
+          anilistId: seasonMappings?.anilistId ?? seasonAnilistCandidate,
+          malId: seasonMappings?.malId,
+          kitsuId: seasonMappings?.kitsuId,
+        }
+      : undefined,
+    episode,
+  });
 
-  // 3. IDs nativos de anime (AniList, MAL e Kitsu — incluindo os enriquecidos pelo AniZip)
-  const anilistId = meta.anilistId ?? mappings?.anilistId;
-  const malId = meta.idMal ?? mappings?.malId;
-  const kitsuId = meta.kitsuId ?? mappings?.kitsuId;
-  const absEpisodeNum =
-    typeof episode?.absoluteEpisode === 'number' && episode.absoluteEpisode > 0
-      ? episode.absoluteEpisode
-      : episodeNum;
-
-  if (anilistId) {
-    targetIds.push(isSeries ? `anilist:${anilistId}:${season}:${episodeNum}` : `anilist:${anilistId}`);
-    if (isSeries && absEpisodeNum !== episodeNum) {
-      targetIds.push(`anilist:${anilistId}:1:${absEpisodeNum}`);
-    }
-  }
-  if (malId) {
-    targetIds.push(isSeries ? `mal:${malId}:${season}:${episodeNum}` : `mal:${malId}`);
-  }
-  if (kitsuId) {
-    targetIds.push(isSeries ? `kitsu:${kitsuId}:${absEpisodeNum}` : `kitsu:${kitsuId}`);
-  }
-
-  const uniqueIds = Array.from(new Set(targetIds.filter(Boolean)));
   const allFoundStreams: StreamItem[] = [];
   const seenUrls = new Set<string>();
 
-  // Consulta todos os IDs candidatos em paralelo para reduzir drasticamente o tempo de abertura
+  // Consulta todos os IDs candidatos em paralelo respeitando idPrefixes de cada addon
   const settledBatches = await Promise.allSettled(
     uniqueIds.map((tid) => fetchAddonStreams(streamAddons, meta.type, tid)),
   );
@@ -904,23 +918,6 @@ async function resolveRawStreamsForAnime(
       allFoundStreams.push(st);
     }
   });
-
-  // Fallback raro: se temporada >= 2 não retornou nada com IDs de episódio, consulta meta.id uma única vez
-  if (
-    allFoundStreams.length === 0 &&
-    isSeries &&
-    season > 1 &&
-    !uniqueIds.includes(meta.id) &&
-    (!imdbId || !meta.id.startsWith('tt') || meta.id === imdbId)
-  ) {
-    const fallbackStreams = await fetchAddonStreams(streamAddons, meta.type, meta.id).catch(() => []);
-    for (const st of fallbackStreams) {
-      if (!st.url || seenUrls.has(st.url)) continue;
-      if (isNonAnimeStream(st, meta)) continue;
-      seenUrls.add(st.url);
-      allFoundStreams.push(st);
-    }
-  }
 
   // Ordena streams priorizando Dual Áudio / Dublado PT-BR e resolução 1080p
   allFoundStreams.sort((a, b) => {

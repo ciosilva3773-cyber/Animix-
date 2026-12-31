@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  addonSupportsVideoId,
   assessStreamEpisodeMatch,
+  buildEpisodeStreamTargetIds,
   filterAndRankStreamsForEpisode,
   parseStreamEpisodeTags,
+  selectStreamsForAutoPlay,
 } from './streamMatcher';
-import type { EpisodeVideo, StreamItem } from '../types/nuvio';
+import type { EpisodeVideo, InstalledAddon, StreamItem } from '../types/nuvio';
 
 const makeStream = (id: string, title: string, subtitle = '', url?: string): StreamItem => ({
   id,
@@ -97,4 +100,68 @@ test('filterAndRankStreamsForEpisode keeps season 1 untagged streams when no str
   const res = filterAndRankStreamsForEpisode(streams, ep1);
   assert.deepEqual(res.matched.map((s) => s.id), ['a']);
   assert.deepEqual(res.mismatched.map((s) => s.id), ['b']);
+});
+
+test('buildEpisodeStreamTargetIds uses season-specific IDs for Season 2+ and never leaks Season 1 kitsu/metaId', () => {
+  const idsWithAbs = buildEpisodeStreamTargetIds({
+    type: 'series',
+    metaId: 'anilist:97940',
+    imdbId: 'tt7441658',
+    rootIds: { anilistId: 97940, malId: 34572, kitsuId: 13209 },
+    seasonIds: { anilistId: 195604, malId: 61967, kitsuId: 50024 },
+    episode: { id: 'anilist:97940:2:2', season: 2, episode: 2, absoluteEpisode: 172 },
+  });
+
+  assert.ok(idsWithAbs.includes('tt7441658:2:2'));
+  assert.ok(idsWithAbs.includes('kitsu:50024:2'));
+  assert.ok(idsWithAbs.includes('anilist:195604:1:2'));
+  assert.ok(idsWithAbs.includes('mal:61967:1:2'));
+  assert.ok(idsWithAbs.includes('kitsu:13209:172'));
+  assert.equal(idsWithAbs.includes('kitsu:13209:2'), false);
+  assert.equal(idsWithAbs.includes('anilist:97940'), false);
+
+  const idsWithoutAbs = buildEpisodeStreamTargetIds({
+    type: 'series',
+    metaId: 'anilist:97940',
+    imdbId: 'tt7441658',
+    rootIds: { anilistId: 97940, malId: 34572, kitsuId: 13209 },
+    episode: { id: 'anilist:97940:3:2', season: 3, episode: 2, absoluteEpisode: 2 },
+  });
+
+  assert.equal(idsWithoutAbs.includes('kitsu:13209:2'), false);
+  assert.equal(idsWithoutAbs.includes('anilist:97940'), false);
+  assert.ok(idsWithoutAbs.includes('tt7441658:3:2'));
+});
+
+test('selectStreamsForAutoPlay never falls back to mismatched Season 1 streams on series episodes', () => {
+  const s1Stream = makeStream('s1', 'Black Clover T01 EP02 DUB 1080p', 'FenixFlix');
+  const s2Ep2: EpisodeVideo = {
+    id: 'anilist:97940:2:2',
+    season: 2,
+    episode: 2,
+    absoluteEpisode: 172,
+    title: 'Ep 2',
+    overview: '',
+    released: '',
+  };
+  const detailed = filterAndRankStreamsForEpisode([s1Stream], s2Ep2);
+  assert.equal(detailed.matched.length, 0);
+  assert.equal(detailed.mismatched.length, 1);
+  assert.deepEqual(selectStreamsForAutoPlay(detailed, 'series', true), []);
+});
+
+test('addonSupportsVideoId enforces manifest idPrefixes', () => {
+  const m3uAddon: Pick<InstalledAddon, 'manifest'> = {
+    manifest: {
+      id: 'org.m3umux',
+      name: 'M3U Mux',
+      version: '1.0.0',
+      resources: ['stream'],
+      types: ['movie', 'series'],
+      idPrefixes: ['tt', 'm3u'],
+    },
+  };
+  assert.equal(addonSupportsVideoId(m3uAddon, 'series', 'tt7441658:2:2'), true);
+  assert.equal(addonSupportsVideoId(m3uAddon, 'series', 'kitsu:50024:2'), false);
+  assert.equal(addonSupportsVideoId(m3uAddon, 'series', 'anilist:195604:1:2'), false);
 });

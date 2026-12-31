@@ -20,6 +20,7 @@ import {
   NuvioProfile,
 } from '../types/nuvio';
 import { calcEndsAt } from '../utils/endsAt';
+import { MediaImage } from './MediaImage';
 import { PosterCover } from './PosterCover';
 
 interface LibraryViewProps {
@@ -187,7 +188,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
         </select>
       </div>
 
-      {/* Grade de cards verticais (pôster 2:3 igual à tela inicial) */}
+      {/* Assistindo em cards horizontais; Salvos e Assistidos em cards verticais (2:3) */}
       {items.length === 0 ? (
         <div className="rounded-2xl bg-[#171717] border border-white/10 p-10 text-center">
           <p className="text-[15px] font-medium text-white">Nenhum anime nesta aba ainda</p>
@@ -195,8 +196,8 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
             Toque em &quot;+ Lista&quot; em qualquer anime ou filme para escolher entre Planejo ver, Assistindo ou Assistido.
           </p>
         </div>
-      ) : (
-        <div key={tab} className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-2.5 sm:gap-3.5 animix-tab-panel">
+      ) : tab === 'watching' ? (
+        <div key="watching" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 animix-tab-panel">
           {items.map((item) => {
             const cw = cwByMetaId.get(item.metaId);
             const pct =
@@ -210,9 +211,168 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
             const epText =
               cw?.seasonNumber && cw?.episodeNumber
                 ? cw.absoluteEpisodeNumber && cw.absoluteEpisodeNumber !== cw.episodeNumber
-                  ? `Ep. ${cw.absoluteEpisodeNumber}`
+                  ? `Ep. ${cw.absoluteEpisodeNumber} (T${cw.seasonNumber} E${cw.episodeNumber})`
                   : `T${cw.seasonNumber} E${cw.episodeNumber}`
                 : null;
+            const posterMeta = buildMetaFromLibraryItem(item);
+            const menuOpen = menuItemId === item.metaId;
+            const backdropSrc = cw?.background || item.background || posterMeta.background || item.poster;
+
+            return (
+              <div key={item.metaId} className="relative group min-w-0">
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => (cw && onResumeItem ? onResumeItem(cw) : onOpenMetaById(item.type, item.metaId))}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      if (cw && onResumeItem) {
+                        onResumeItem(cw);
+                      } else {
+                        onOpenMetaById(item.type, item.metaId);
+                      }
+                    }
+                  }}
+                  className="nv-card relative rounded-2xl overflow-hidden cursor-pointer animix-card-press"
+                >
+                  <div className="relative h-[168px] sm:h-[164px] nuvio-grain overflow-hidden">
+                    <MediaImage
+                      src={backdropSrc}
+                      fallbackSrc={item.poster}
+                      alt={item.name}
+                      aspect="wide"
+                      fallbackLabel={item.name}
+                      className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/92 via-black/30 to-transparent" />
+
+                    {/* Ações no topo direito: menu de status + retomar reprodução */}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setMenuItemId((prev) => (prev === item.metaId ? null : item.metaId));
+                      }}
+                      className="absolute top-2.5 right-12 z-10 w-8 h-8 rounded-full bg-black/60 backdrop-blur border border-white/15 text-white flex items-center justify-center hover:bg-black/85 transition cursor-pointer"
+                      aria-label={`Opções de ${item.name}`}
+                    >
+                      <MoreVertical className="w-3.5 h-3.5" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (cw && onResumeItem) {
+                          onResumeItem(cw);
+                        } else {
+                          onOpenMetaById(item.type, item.metaId);
+                        }
+                      }}
+                      className="absolute top-2.5 right-2.5 z-10 w-8 h-8 rounded-full bg-black/60 backdrop-blur border border-white/15 text-white flex items-center justify-center hover:bg-[var(--nuvio-accent)] hover:border-transparent active:scale-95 transition cursor-pointer"
+                      aria-label={cw ? `Continuar ${item.name}` : `Abrir ${item.name}`}
+                      title={cw ? 'Continuar assistindo' : 'Abrir detalhes'}
+                    >
+                      <Play className="w-3.5 h-3.5 fill-white ml-0.5" />
+                    </button>
+
+                    {/* Título e progresso na base do card horizontal */}
+                    <div className="absolute left-3.5 right-3.5 bottom-3">
+                      <div className="text-[15px] font-semibold text-white leading-tight truncate">
+                        {item.name}
+                      </div>
+                      <div className="text-[12px] text-white/75 mt-0.5 flex items-center gap-2 truncate tabular-nums">
+                        <span className="truncate">
+                          {cw
+                            ? `${epText ? `${epText} · ` : ''}${pct > 0 ? `${pct}%` : 'Retomar'}${cwEnds ? ` · ${cwEnds.remainingMin} min` : ''}`
+                            : item.year || (item.type === 'series' ? 'Anime' : 'Filme')}
+                        </span>
+                        {showRatingsOnPosters && item.imdbRating && (
+                          <span className="text-white/90 font-medium shrink-0">
+                            ★ {item.imdbRating.toFixed(1)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Barra de progresso na base do card horizontal */}
+                  <div className="h-[3.5px] w-full bg-white/10">
+                    <div
+                      className="h-full transition-all"
+                      style={{ width: `${pct}%`, backgroundColor: 'var(--nuvio-accent)' }}
+                    />
+                  </div>
+                </div>
+
+                {/* Popover compacto de mudança de status */}
+                {menuOpen && (
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="absolute top-12 right-2 z-30 w-44 rounded-2xl bg-[#1A1A1E] border border-white/15 shadow-2xl p-1.5 space-y-0.5 animate-nuvio-fade"
+                  >
+                    {onSetLibraryStatus &&
+                      (
+                        [
+                          { id: 'plan_to_watch' as LibraryStatus, label: 'Planejo ver', icon: Bookmark },
+                          { id: 'watching' as LibraryStatus, label: 'Assistindo', icon: Eye },
+                          { id: 'completed' as LibraryStatus, label: 'Assistido', icon: CheckCircle2 },
+                        ]
+                      ).map((opt) => {
+                        const Icon = opt.icon;
+                        const active = item.status === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => {
+                              onSetLibraryStatus(posterMeta, opt.id);
+                              setMenuItemId(null);
+                            }}
+                            className={`w-full px-2.5 py-2 rounded-xl text-[12px] flex items-center justify-between gap-2 text-left transition cursor-pointer ${
+                              active ? 'bg-white/12 text-white font-semibold' : 'text-[#D1D1D6] hover:bg-white/8 hover:text-white'
+                            }`}
+                          >
+                            <span className="inline-flex items-center gap-2 truncate">
+                              <Icon className="w-3.5 h-3.5 shrink-0" />
+                              <span className="truncate">{opt.label}</span>
+                            </span>
+                            {active && <Check className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--nuvio-accent)' }} />}
+                          </button>
+                        );
+                      })}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onOpenMetaById(item.type, item.metaId);
+                        setMenuItemId(null);
+                      }}
+                      className="w-full px-2.5 py-2 rounded-xl text-[12px] text-[#D1D1D6] hover:bg-white/8 hover:text-white flex items-center gap-2 text-left transition cursor-pointer"
+                    >
+                      <Play className="w-3.5 h-3.5 shrink-0" />
+                      <span>Ver detalhes</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onRemoveFromLibrary(item.metaId);
+                        setMenuItemId(null);
+                      }}
+                      className="w-full px-2.5 py-2 rounded-xl text-[12px] text-[#ff6b76] hover:bg-red-500/12 flex items-center gap-2 text-left transition cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>Remover da lista</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <div key={tab} className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-2.5 sm:gap-3.5 animix-tab-panel">
+          {items.map((item) => {
             const posterMeta = buildMetaFromLibraryItem(item);
             const menuOpen = menuItemId === item.metaId;
 
@@ -248,32 +408,6 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                   >
                     <MoreVertical className="w-3.5 h-3.5" />
                   </button>
-
-                  {/* Botão de retomar reprodução para itens em andamento */}
-                  {cw && onResumeItem && item.status === 'watching' && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onResumeItem(cw);
-                      }}
-                      className="absolute bottom-2.5 right-1.5 z-10 w-8 h-8 rounded-full bg-[var(--nuvio-accent)] text-white flex items-center justify-center shadow-lg hover:brightness-110 active:scale-95 transition cursor-pointer"
-                      aria-label={`Continuar ${item.name}`}
-                      title="Continuar assistindo"
-                    >
-                      <Play className="w-3.5 h-3.5 fill-white ml-0.5" />
-                    </button>
-                  )}
-
-                  {/* Barra de progresso na base do pôster */}
-                  {item.status === 'watching' && pct > 0 && (
-                    <div className="absolute inset-x-0 bottom-0 h-[3.5px] bg-black/60 rounded-b-xl overflow-hidden pointer-events-none">
-                      <div
-                        className="h-full transition-all"
-                        style={{ width: `${pct}%`, backgroundColor: 'var(--nuvio-accent)' }}
-                      />
-                    </div>
-                  )}
                 </div>
 
                 {/* Título e metadados abaixo do pôster vertical */}
@@ -287,9 +421,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                   </div>
                   <div className="text-[10.5px] text-[#A3A3A8] mt-0.5 truncate tabular-nums flex items-center justify-between gap-1">
                     <span className="truncate">
-                      {item.status === 'watching' && cw
-                        ? `${epText ? `${epText} · ` : ''}${pct > 0 ? `${pct}%` : 'Retomar'}${cwEnds ? ` · ${cwEnds.remainingMin}m` : ''}`
-                        : item.year || (item.type === 'series' ? 'Anime' : 'Filme')}
+                      {item.year || (item.type === 'series' ? 'Anime' : 'Filme')}
                     </span>
                     {showRatingsOnPosters && item.imdbRating && (
                       <span className="text-white/85 font-medium shrink-0">

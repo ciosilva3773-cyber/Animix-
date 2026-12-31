@@ -17,7 +17,7 @@ import { useWatchParty } from './hooks/useWatchParty';
 import { buildDemoStreamsForMeta, HERO_IDS } from './data/seedCatalog';
 import { resolveStreamsForAnime } from './services/stremio';
 import { openMagnetLink, resolveOfflinePlaybackUrl } from './services/downloadService';
-import { normalizeSeriesKey } from './services/xperienceAnime';
+import { fetchQuickEpisodesFromAniZip, normalizeSeriesKey } from './services/xperienceAnime';
 import { FloatingNav } from './components/FloatingNav';
 import { HomeView } from './components/HomeView';
 import { SearchView } from './components/SearchView';
@@ -80,6 +80,8 @@ export default function App() {
       return false;
     }
   });
+  const [stageMasked, setStageMasked] = useState(profileGateOpen);
+  const [appRevealing, setAppRevealing] = useState(false);
   const [showCalendar, setShowCalendar] = useState(false);
   const [showDownloads, setShowDownloads] = useState(false);
   const [activeFolder, setActiveFolder] = useState<XperienceFolder | null>(null);
@@ -98,6 +100,7 @@ export default function App() {
   });
   const detailsCloseTimerRef = useRef<number | null>(null);
   const detailsOpenRafRef = useRef<number | null>(null);
+  const appRevealTimerRef = useRef<number | null>(null);
   const routeStageRef = useRef<HTMLDivElement | null>(null);
   const navStageRef = useRef<HTMLDivElement | null>(null);
   const routeScrimRef = useRef<HTMLDivElement | null>(null);
@@ -133,7 +136,20 @@ export default function App() {
     return () => {
       if (detailsCloseTimerRef.current !== null) window.clearTimeout(detailsCloseTimerRef.current);
       if (detailsOpenRafRef.current !== null) window.cancelAnimationFrame(detailsOpenRafRef.current);
+      if (appRevealTimerRef.current !== null) window.clearTimeout(appRevealTimerRef.current);
     };
+  }, []);
+
+  const triggerAppReveal = useCallback(() => {
+    setStageMasked(false);
+    setAppRevealing(true);
+    if (appRevealTimerRef.current !== null) {
+      window.clearTimeout(appRevealTimerRef.current);
+    }
+    appRevealTimerRef.current = window.setTimeout(() => {
+      setAppRevealing(false);
+      appRevealTimerRef.current = null;
+    }, 600);
   }, []);
 
   // Trava a rolagem do fundo enquanto a tela de detalhes está aberta (evita pulos no Android)
@@ -457,7 +473,33 @@ export default function App() {
 
       // Enriquece em segundo plano com episódios, seiyuu reais (com fotos) e recomendações
       if (meta.id.startsWith('anilist:') || !meta.videos || !meta.recommendations) {
+        let fullResolved = false;
+        const anilistNum = meta.id.startsWith('anilist:')
+          ? Number(meta.id.replace('anilist:', ''))
+          : 0;
+
+        if (
+          meta.type === 'series' &&
+          (!meta.videos || meta.videos.length === 0) &&
+          Number.isFinite(anilistNum) &&
+          anilistNum > 0
+        ) {
+          fetchQuickEpisodesFromAniZip(anilistNum, meta)
+            .then((quickMeta) => {
+              if (fullResolved || !quickMeta.videos || quickMeta.videos.length === 0) return;
+              setSelectedMeta((curr) =>
+                curr && curr.id === meta.id && (!curr.videos || curr.videos.length === 0)
+                  ? { ...curr, videos: quickMeta.videos, seasonsInfo: quickMeta.seasonsInfo }
+                  : curr,
+              );
+            })
+            .catch(() => {
+              // resolveMeta fará o fallback caso necessário
+            });
+        }
+
         storeRef.current.resolveMeta(meta.type, meta.id, meta).then((enriched) => {
+          fullResolved = true;
           if (enriched) {
             setSelectedMeta((curr) =>
               curr && (curr.id === meta.id || curr.id === enriched.id) ? enriched : curr,
@@ -891,13 +933,16 @@ export default function App() {
         className="fixed top-0 inset-x-0 h-[calc(var(--safe-top)+0.75rem)] bg-gradient-to-b from-[#090909] via-[#090909]/85 to-transparent pointer-events-none z-[52]"
         aria-hidden="true"
       />
-      <TopProgressBar active={store.xperienceLoading || resolvingMeta} />
+      <TopProgressBar active={!stageMasked && (store.xperienceLoading || resolvingMeta)} />
 
       {/* Palco principal com abas persistentes (zero remount, troca instantânea estilo app nativo) */}
       <div
         ref={routeStageRef}
         data-pushed={detailsOpen ? 'true' : 'false'}
-        className="animix-route-stage min-h-screen bg-[var(--nuvio-bg)]"
+        aria-hidden={stageMasked || undefined}
+        className={`animix-route-stage min-h-screen bg-[var(--nuvio-bg)] ${
+          stageMasked ? 'opacity-0 invisible pointer-events-none' : ''
+        } ${appRevealing ? 'animix-app-reveal' : ''}`}
       >
         <main>
           <div
@@ -930,6 +975,7 @@ export default function App() {
               onOpenDiscover={handleOpenDiscover}
               onOpenLibrary={handleOpenLibrary}
               onSearchGenre={openSearchWithGenre}
+              revealAnimating={appRevealing}
             />
           </div>
 
@@ -1037,7 +1083,10 @@ export default function App() {
       <div
         ref={navStageRef}
         data-pushed={detailsOpen ? 'true' : 'false'}
-        className="fixed inset-0 pointer-events-none z-40 animix-route-stage"
+        aria-hidden={stageMasked || undefined}
+        className={`fixed inset-0 pointer-events-none z-40 animix-route-stage ${
+          stageMasked ? 'opacity-0 invisible' : ''
+        }`}
       >
         <FloatingNav
           selectedTab={selectedTab}
@@ -1047,6 +1096,7 @@ export default function App() {
           themeId="crimson"
           activeProfile={store.activeProfile}
           showBrandLogo={selectedTab === 'home'}
+          revealAnimating={appRevealing}
         />
       </div>
 
@@ -1207,8 +1257,13 @@ export default function App() {
           cloudSyncing={store.cloudSyncing}
           onSignInCloud={store.signInCloud}
           onSignOutCloud={handleSignOutCloud}
+          onPrepareProfile={(profile) => {
+            store.selectProfile(profile, { silent: true });
+          }}
+          onStartReveal={triggerAppReveal}
           onClose={() => {
             setShowProfileSwitcher(false);
+            setStageMasked(false);
             if (profileGateOpen) {
               try {
                 window.sessionStorage.setItem('animix_profile_selected_v1', '1');
@@ -1219,7 +1274,8 @@ export default function App() {
             }
           }}
           onSelect={(profile) => {
-            store.selectProfile(profile);
+            store.selectProfile(profile, { silent: true });
+            setStageMasked(false);
             try {
               window.sessionStorage.setItem('animix_profile_selected_v1', '1');
             } catch {
