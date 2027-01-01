@@ -40,6 +40,9 @@ jobs:
       - name: Build web bundle
         env:
           VITE_UPDATE_GITHUB_REPO: ${{ github.repository }}
+          VITE_MAL_NATIVE_CLIENT_ID: ${{ vars.VITE_MAL_NATIVE_CLIENT_ID }}
+          VITE_ANILIST_NATIVE_CLIENT_ID: ${{ vars.VITE_ANILIST_NATIVE_CLIENT_ID }}
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
         run: |
           npm run build
           rm -rf dist/assets/aistudio

@@ -42,12 +42,17 @@ import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebChromeClient;
 import com.getcapacitor.WebViewListener;
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.io.RandomAccessFile;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.Iterator;
 import java.util.Locale;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -70,6 +75,7 @@ public class MainActivity extends BridgeActivity {
     private volatile File pendingApkFile = null;
     private volatile boolean apkDownloadInProgress = false;
     private volatile boolean waitingForInstallPermission = false;
+    private volatile String pendingOAuthCallbackUrl = null;
 
     private static final int REQ_STORAGE_PERMISSION = 4201;
     private final ExecutorService downloadExecutor = Executors.newFixedThreadPool(2);
@@ -84,6 +90,7 @@ public class MainActivity extends BridgeActivity {
 
         configureSystemBars(false);
         setupWindowInsetsListener();
+        handleOAuthDeepLinkIntent(getIntent());
 
         if (this.bridge != null && this.bridge.getWebView() != null) {
             configureWebView(this.bridge.getWebView());
@@ -92,10 +99,18 @@ public class MainActivity extends BridgeActivity {
                     @Override
                     public void onPageLoaded(WebView webView) {
                         pushInsetsToWebView();
+                        dispatchPendingOAuthCallback();
                     }
                 }
             );
         }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleOAuthDeepLinkIntent(intent);
     }
 
     @Override
@@ -464,6 +479,60 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    private void handleOAuthDeepLinkIntent(Intent intent) {
+        if (intent == null) return;
+        Uri uri = intent.getData();
+        if (uri == null) return;
+        String scheme = uri.getScheme();
+        String host = uri.getHost();
+        if (!"animix".equalsIgnoreCase(scheme) || !"auth".equalsIgnoreCase(host)) {
+            return;
+        }
+        pendingOAuthCallbackUrl = uri.toString();
+        intent.setData(null);
+        dispatchPendingOAuthCallback();
+    }
+
+    private void dispatchPendingOAuthCallback() {
+        final String callbackUrl = pendingOAuthCallbackUrl;
+        if (callbackUrl == null || callbackUrl.isEmpty()) return;
+        if (this.bridge == null || this.bridge.getWebView() == null) return;
+        final WebView webView = this.bridge.getWebView();
+        final String js =
+            "(function(){window.dispatchEvent(new CustomEvent('animix-oauth-callback',{detail:{url:" +
+            JSONObject.quote(callbackUrl) +
+            "}}));})();";
+        webView.post(() -> webView.evaluateJavascript(js, null));
+    }
+
+    private boolean isAllowedNativeOAuthHttpUrl(String rawUrl) {
+        if (rawUrl == null) return false;
+        return (
+            rawUrl.equals("https://myanimelist.net/v1/oauth2/token") ||
+            rawUrl.equals("https://api.myanimelist.net/v2/users/@me")
+        );
+    }
+
+    private void emitNativeHttpResult(
+        final String requestId,
+        final boolean ok,
+        final int status,
+        final String body,
+        final String error
+    ) {
+        if (this.bridge == null || this.bridge.getWebView() == null) return;
+        final WebView webView = this.bridge.getWebView();
+        final String js =
+            "(function(){window.dispatchEvent(new CustomEvent('animix-native-http',{detail:{" +
+            "requestId:" + JSONObject.quote(requestId != null ? requestId : "") + "," +
+            "ok:" + ok + "," +
+            "status:" + status + "," +
+            "body:" + JSONObject.quote(body != null ? body : "") + "," +
+            "error:" + JSONObject.quote(error != null ? error : "") +
+            "}}));})();";
+        webView.post(() -> webView.evaluateJavascript(js, null));
+    }
+
     private void openAuthPopupWindow(WebView.WebViewTransport transport, Message resultMsg) {
         dismissAuthPopup();
 
@@ -657,6 +726,97 @@ public class MainActivity extends BridgeActivity {
 
         @JavascriptInterface
         public boolean isNativeApp() {
+            return true;
+        }
+
+        @JavascriptInterface
+        public boolean openExternalBrowser(final String rawUrl) {
+            if (rawUrl == null) return false;
+            String clean = rawUrl.trim();
+            if (!clean.startsWith("https://") && !clean.startsWith("http://")) {
+                return false;
+            }
+            runOnUiThread(() -> openExternalUrl(clean));
+            return true;
+        }
+
+        @JavascriptInterface
+        public String consumePendingOAuthCallback() {
+            String url = pendingOAuthCallbackUrl;
+            pendingOAuthCallbackUrl = null;
+            return url != null ? url : "";
+        }
+
+        @JavascriptInterface
+        public boolean nativeOAuthHttpRequest(
+            final String requestId,
+            final String rawUrl,
+            final String method,
+            final String headersJson,
+            final String body
+        ) {
+            if (requestId == null || requestId.trim().isEmpty() || !isAllowedNativeOAuthHttpUrl(rawUrl)) {
+                emitNativeHttpResult(requestId, false, 403, "", "Endpoint não permitido.");
+                return false;
+            }
+            final String cleanId = requestId.trim();
+            final String cleanMethod = "POST".equalsIgnoreCase(method) ? "POST" : "GET";
+
+            downloadExecutor.execute(() -> {
+                HttpURLConnection conn = null;
+                try {
+                    URL url = new URL(rawUrl);
+                    conn = (HttpURLConnection) url.openConnection();
+                    conn.setRequestMethod(cleanMethod);
+                    conn.setConnectTimeout(15000);
+                    conn.setReadTimeout(15000);
+                    conn.setRequestProperty("User-Agent", "Animix-Android/1.0");
+
+                    if (headersJson != null && !headersJson.trim().isEmpty()) {
+                        JSONObject headers = new JSONObject(headersJson);
+                        Iterator<String> keys = headers.keys();
+                        while (keys.hasNext()) {
+                            String k = keys.next();
+                            String v = headers.optString(k, "");
+                            if (!k.isEmpty() && !v.isEmpty()) {
+                                conn.setRequestProperty(k, v);
+                            }
+                        }
+                    }
+
+                    if ("POST".equals(cleanMethod) && body != null) {
+                        conn.setDoOutput(true);
+                        byte[] payload = body.getBytes(StandardCharsets.UTF_8);
+                        conn.setFixedLengthStreamingMode(payload.length);
+                        try (OutputStream os = conn.getOutputStream()) {
+                            os.write(payload);
+                        }
+                    }
+
+                    int code = conn.getResponseCode();
+                    InputStream stream = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
+                    StringBuilder sb = new StringBuilder();
+                    if (stream != null) {
+                        try (BufferedReader br = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
+                            String line;
+                            while ((line = br.readLine()) != null) {
+                                sb.append(line);
+                            }
+                        }
+                    }
+                    boolean ok = code >= 200 && code < 300;
+                    emitNativeHttpResult(cleanId, ok, code, sb.toString(), "");
+                } catch (Exception e) {
+                    String msg = e.getMessage() != null && !e.getMessage().isEmpty()
+                        ? e.getMessage()
+                        : "Falha de rede ao conectar ao serviço.";
+                    emitNativeHttpResult(cleanId, false, 0, "", msg);
+                } finally {
+                    if (conn != null) {
+                        conn.disconnect();
+                    }
+                }
+            });
             return true;
         }
 

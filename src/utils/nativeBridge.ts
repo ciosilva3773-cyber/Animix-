@@ -24,6 +24,15 @@ interface AnimixNativeBridge {
   cancelInAppDownload?: (id: string) => void;
   deleteInAppDownload?: (id: string, localPath: string) => boolean;
   downloadAndInstallApk?: (url: string) => void;
+  openExternalBrowser?: (url: string) => boolean;
+  consumePendingOAuthCallback?: () => string;
+  nativeOAuthHttpRequest?: (
+    requestId: string,
+    url: string,
+    method: string,
+    headersJson: string,
+    body: string,
+  ) => boolean;
 }
 
 declare global {
@@ -234,5 +243,106 @@ export function onNativeDownloadProgress(
   };
   window.addEventListener('animix-download-progress', handler);
   return () => window.removeEventListener('animix-download-progress', handler);
+}
+
+export function openExternalBrowserNative(url: string): boolean {
+  if (typeof window === 'undefined' || !url) return false;
+  if (window.AnimixNative?.openExternalBrowser) {
+    try {
+      return Boolean(window.AnimixNative.openExternalBrowser(url));
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+export function consumePendingOAuthCallback(): string | null {
+  if (typeof window === 'undefined' || !window.AnimixNative?.consumePendingOAuthCallback) {
+    return null;
+  }
+  try {
+    const url = window.AnimixNative.consumePendingOAuthCallback();
+    return url ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+export function onNativeOAuthCallback(listener: (callbackUrl: string) => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  const handler = (ev: Event) => {
+    const detail = (ev as CustomEvent<{ url?: string }>).detail;
+    if (detail?.url) {
+      listener(detail.url);
+    }
+  };
+  window.addEventListener('animix-oauth-callback', handler);
+  return () => window.removeEventListener('animix-oauth-callback', handler);
+}
+
+export interface NativeHttpResult {
+  ok: boolean;
+  status: number;
+  body: string;
+  error?: string;
+}
+
+export function nativeMalOAuthRequest(options: {
+  url: string;
+  method: 'GET' | 'POST';
+  headers?: Record<string, string>;
+  body?: string;
+}): Promise<NativeHttpResult> {
+  if (typeof window === 'undefined' || !window.AnimixNative?.nativeOAuthHttpRequest) {
+    return Promise.reject(new Error('Ponte nativa indisponível neste dispositivo.'));
+  }
+  const requestId = `mal_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+
+  return new Promise((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      window.removeEventListener('animix-native-http', handler);
+      reject(new Error('Tempo esgotado ao contactar o MyAnimeList.'));
+    }, 18000);
+
+    const handler = (ev: Event) => {
+      const detail = (ev as CustomEvent<{
+        requestId?: string;
+        ok?: boolean;
+        status?: number;
+        body?: string;
+        error?: string;
+      }>).detail;
+      if (!detail || detail.requestId !== requestId) return;
+      window.clearTimeout(timer);
+      window.removeEventListener('animix-native-http', handler);
+      resolve({
+        ok: Boolean(detail.ok),
+        status: Number(detail.status) || 0,
+        body: detail.body || '',
+        error: detail.error || undefined,
+      });
+    };
+
+    window.addEventListener('animix-native-http', handler);
+    try {
+      const started = window.AnimixNative?.nativeOAuthHttpRequest?.(
+        requestId,
+        options.url,
+        options.method,
+        JSON.stringify(options.headers || {}),
+        options.body || '',
+      );
+      if (!started) {
+        window.clearTimeout(timer);
+        window.removeEventListener('animix-native-http', handler);
+        reject(new Error('Não foi possível iniciar a requisição nativa.'));
+      }
+    } catch (err) {
+      window.clearTimeout(timer);
+      window.removeEventListener('animix-native-http', handler);
+      reject(err instanceof Error ? err : new Error('Falha na ponte nativa.'));
+    }
+  });
 }
 

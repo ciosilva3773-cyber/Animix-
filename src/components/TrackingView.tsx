@@ -10,51 +10,31 @@ import {
 } from 'lucide-react';
 import { IntegrationState, SyncSourceId } from '../types/nuvio';
 import { AnimixLoader } from './AnimixLoader';
-
-type ProviderId = 'mal' | 'anilist' | 'kitsu';
-
-interface ProviderStatus {
-  configured: boolean;
-  connected: boolean;
-  username: string | null;
-  connectedAt: number | null;
-  redirectUri: string | null;
-  requiredEnv: string[];
-}
-
-type TrackerStatusMap = Record<ProviderId, ProviderStatus>;
+import {
+  buildStandaloneNativeStatuses,
+  completeNativeOAuthCallback,
+  connectKitsuDirect,
+  createDefaultTrackerStatuses,
+  parseJsonResponseSafe,
+  parseNativeOAuthCallbackUrl,
+  resolveTrackerApiBase,
+  startNativeMobileOAuth,
+  syncAniListDirect,
+  syncKitsuDirect,
+  syncMalDirect,
+  writeNativeSession,
+  type ProviderId,
+  type TrackerStatusMap,
+} from '../services/trackerClient';
+import {
+  consumePendingOAuthCallback,
+  onNativeOAuthCallback,
+} from '../utils/nativeBridge';
 
 interface TrackingViewProps {
   integrations: IntegrationState;
   onUpdateIntegrations: (patch: Partial<IntegrationState>) => void;
 }
-
-const DEFAULT_STATUS: TrackerStatusMap = {
-  mal: {
-    configured: false,
-    connected: false,
-    username: null,
-    connectedAt: null,
-    redirectUri: null,
-    requiredEnv: ['MAL_CLIENT_ID', 'MAL_CLIENT_SECRET'],
-  },
-  anilist: {
-    configured: false,
-    connected: false,
-    username: null,
-    connectedAt: null,
-    redirectUri: null,
-    requiredEnv: ['ANILIST_CLIENT_ID', 'ANILIST_CLIENT_SECRET'],
-  },
-  kitsu: {
-    configured: true,
-    connected: false,
-    username: null,
-    connectedAt: null,
-    redirectUri: null,
-    requiredEnv: [],
-  },
-};
 
 const SOURCE_OPTIONS: Array<{ id: SyncSourceId; libLabel: string; progLabel: string }> = [
   { id: 'animix', libLabel: 'Biblioteca do Animix', progLabel: 'Animix Sync' },
@@ -80,7 +60,16 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
   integrations,
   onUpdateIntegrations,
 }) => {
-  const [statuses, setStatuses] = useState<TrackerStatusMap>(DEFAULT_STATUS);
+  const configuredApiBase = (import.meta.env.VITE_API_BASE_URL || '').trim();
+  const initialResolution = resolveTrackerApiBase(configuredApiBase);
+  const apiBase = initialResolution.apiBase;
+
+  const [backendAvailable, setBackendAvailable] = useState(initialResolution.hasBackend);
+  const [statuses, setStatuses] = useState<TrackerStatusMap>(() =>
+    initialResolution.hasBackend
+      ? createDefaultTrackerStatuses()
+      : buildStandaloneNativeStatuses(),
+  );
   const [loadingStatus, setLoadingStatus] = useState(true);
   const [expanded, setExpanded] = useState<Record<ProviderId, boolean>>({
     mal: true,
@@ -97,13 +86,22 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [openSourcePicker, setOpenSourcePicker] = useState<'library' | 'progress' | null>(null);
 
-  // Formulário de login Kitsu (enviado somente ao backend via POST /api/trackers/kitsu/connect)
+  // Formulário de login Kitsu (enviado ao backend na Web ou direto ao Kitsu no APK offline; senha nunca é salva)
   const [kitsuFormOpen, setKitsuFormOpen] = useState(false);
   const [kitsuUsername, setKitsuUsername] = useState('');
   const [kitsuPassword, setKitsuPassword] = useState('');
 
   const popupRef = useRef<Window | null>(null);
   const pollRef = useRef<number | null>(null);
+
+  const expectedOAuthOrigin = (() => {
+    if (!apiBase) return typeof window !== 'undefined' ? window.location.origin : '';
+    try {
+      return new URL(apiBase).origin;
+    } catch {
+      return typeof window !== 'undefined' ? window.location.origin : '';
+    }
+  })();
 
   const stopPopupPolling = useCallback(() => {
     if (pollRef.current !== null) {
@@ -127,19 +125,42 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
   );
 
   const fetchStatuses = useCallback(async () => {
+    const resolved = resolveTrackerApiBase(configuredApiBase);
+    if (!resolved.hasBackend) {
+      setBackendAvailable(false);
+      const nativeStatuses = buildStandaloneNativeStatuses();
+      setStatuses(nativeStatuses);
+      syncIntoStore(nativeStatuses);
+      setLoadingStatus(false);
+      return;
+    }
+
     try {
-      const resp = await fetch('/api/trackers/status', { credentials: 'include' });
+      const resp = await fetch(`${resolved.apiBase}/api/trackers/status`, {
+        credentials: 'include',
+      });
+      const serverData = await parseJsonResponseSafe<TrackerStatusMap>(resp);
+      if (!serverData) {
+        setBackendAvailable(false);
+        const nativeStatuses = buildStandaloneNativeStatuses();
+        setStatuses(nativeStatuses);
+        syncIntoStore(nativeStatuses);
+        return;
+      }
       if (!resp.ok) throw new Error('status_failed');
-      const serverData = (await resp.json()) as TrackerStatusMap;
+      setBackendAvailable(true);
       setStatuses(serverData);
       syncIntoStore(serverData);
     } catch {
-      setStatuses(DEFAULT_STATUS);
-      syncIntoStore(DEFAULT_STATUS);
+      const fallbackStatuses = backendAvailable
+        ? createDefaultTrackerStatuses()
+        : buildStandaloneNativeStatuses();
+      setStatuses(fallbackStatuses);
+      syncIntoStore(fallbackStatuses);
     } finally {
       setLoadingStatus(false);
     }
-  }, [syncIntoStore]);
+  }, [backendAvailable, configuredApiBase, syncIntoStore]);
 
   useEffect(() => {
     void fetchStatuses();
@@ -151,7 +172,7 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
   // Escuta mensagem same-origin estrita do popup OAuth (MAL / AniList)
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
-      if (event.origin !== window.location.origin) return;
+      if (event.origin !== expectedOAuthOrigin) return;
       if (!popupRef.current || event.source !== popupRef.current) return;
 
       const data = event.data as { type?: string; provider?: ProviderId; error?: string } | null;
@@ -184,25 +205,114 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
       window.removeEventListener('message', onMessage);
       stopPopupPolling();
     };
-  }, [fetchStatuses, stopPopupPolling]);
+  }, [expectedOAuthOrigin, fetchStatuses, stopPopupPolling]);
+
+  const processedCallbackUrlsRef = useRef<Set<string>>(new Set());
+
+  const processNativeOAuthUrl = useCallback(
+    async (callbackUrl: string) => {
+      if (processedCallbackUrlsRef.current.has(callbackUrl)) return;
+      processedCallbackUrlsRef.current.add(callbackUrl);
+      const parsed = parseNativeOAuthCallbackUrl(callbackUrl);
+      if (!parsed) return;
+      setBusyProvider(parsed.provider);
+      setNotice(null);
+      try {
+        const result = await completeNativeOAuthCallback(callbackUrl);
+        const nativeStatuses = buildStandaloneNativeStatuses();
+        setStatuses(nativeStatuses);
+        syncIntoStore(nativeStatuses);
+        setNotice({
+          provider: result.provider,
+          kind: 'success',
+          text: `${PROVIDER_LABEL[result.provider]} conectado (${result.session.username})!`,
+        });
+      } catch (err) {
+        setNotice({
+          provider: parsed.provider,
+          kind: 'error',
+          text:
+            err instanceof Error && err.message
+              ? err.message
+              : 'Não foi possível concluir a autenticação.',
+        });
+      } finally {
+        setBusyProvider(null);
+      }
+    },
+    [syncIntoStore],
+  );
+
+  // Escuta retorno via deep link (animix://auth/callback/...) no APK Android
+  useEffect(() => {
+    const pendingUrl = consumePendingOAuthCallback();
+    if (pendingUrl) {
+      void processNativeOAuthUrl(pendingUrl);
+    }
+    const unsub = onNativeOAuthCallback((url) => {
+      void processNativeOAuthUrl(url);
+    });
+    return unsub;
+  }, [processNativeOAuthUrl]);
+
+  const startStandaloneOAuth = (provider: 'mal' | 'anilist') => {
+    setBusyProvider(provider);
+    setNotice(null);
+    const res = startNativeMobileOAuth(provider);
+    if (!res.started) {
+      setBusyProvider(null);
+      setNotice({
+        provider,
+        kind: 'info',
+        text: res.error || `Configure o cliente Android de ${PROVIDER_LABEL[provider]}.`,
+        redirectUri: res.redirectUri,
+      });
+      return;
+    }
+    // Se o usuário voltar ao app sem concluir no navegador, libera o botão
+    const onResume = () => {
+      if (document.visibilityState === 'visible') {
+        window.setTimeout(() => {
+          setBusyProvider((cur) => (cur === provider ? null : cur));
+        }, 1200);
+        document.removeEventListener('visibilitychange', onResume);
+      }
+    };
+    document.addEventListener('visibilitychange', onResume);
+  };
 
   const handleConnectOAuth = async (provider: 'mal' | 'anilist') => {
+    if (!backendAvailable) {
+      startStandaloneOAuth(provider);
+      return;
+    }
+
     setBusyProvider(provider);
     setNotice(null);
 
     try {
-      const resp = await fetch(`/api/auth/url/${provider}`, { credentials: 'include' });
-      const data = (await resp.json()) as {
+      const resp = await fetch(`${apiBase}/api/auth/url/${provider}`, {
+        credentials: 'include',
+      });
+      const data = await parseJsonResponseSafe<{
         url?: string;
         code?: string;
         error?: string;
         redirectUri?: string;
         requiredEnv?: string[];
-      };
+      }>(resp);
+
+      if (!data) {
+        setBusyProvider(null);
+        setBackendAvailable(false);
+        startStandaloneOAuth(provider);
+        return;
+      }
 
       if (!resp.ok || !data.url) {
         setBusyProvider(null);
-        const fallbackUri = `${window.location.origin}/auth/callback/${provider}`;
+        const originBase = apiBase || window.location.origin;
+        const fallbackUri = `${originBase}/auth/callback/${provider}`;
         setNotice({
           provider,
           kind: 'info',
@@ -243,7 +353,7 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
       setNotice({
         provider,
         kind: 'error',
-        text: `Não foi possível iniciar a conexão com ${PROVIDER_LABEL[provider]} agora.`,
+        text: `Não foi possível contactar o servidor de autenticação do ${PROVIDER_LABEL[provider]}.`,
       });
     }
   };
@@ -263,38 +373,60 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
     setBusyProvider('kitsu');
     setNotice(null);
     try {
-      const resp = await fetch('/api/trackers/kitsu/connect', {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: user, password: kitsuPassword }),
-      });
-      const data = (await resp.json()) as {
-        connected?: boolean;
-        username?: string;
-        error?: string;
-      };
-      if (!resp.ok || !data.connected) {
-        setNotice({
-          provider: 'kitsu',
-          kind: 'error',
-          text: data.error || 'Usuário ou senha do Kitsu inválidos.',
+      if (backendAvailable) {
+        const resp = await fetch(`${apiBase}/api/trackers/kitsu/connect`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username: user, password: kitsuPassword }),
         });
-        return;
+        const data = await parseJsonResponseSafe<{
+          connected?: boolean;
+          username?: string;
+          error?: string;
+        }>(resp);
+
+        if (data) {
+          if (!resp.ok || !data.connected) {
+            setNotice({
+              provider: 'kitsu',
+              kind: 'error',
+              text: data.error || 'Usuário ou senha do Kitsu inválidos.',
+            });
+            return;
+          }
+          setKitsuPassword('');
+          setKitsuFormOpen(false);
+          setNotice({
+            provider: 'kitsu',
+            kind: 'success',
+            text: `Kitsu conectado (${data.username || user})!`,
+          });
+          await fetchStatuses();
+          return;
+        }
+        setBackendAvailable(false);
       }
+
+      const session = await connectKitsuDirect(user, kitsuPassword);
       setKitsuPassword('');
       setKitsuFormOpen(false);
+      const nativeStatuses = buildStandaloneNativeStatuses();
+      setStatuses(nativeStatuses);
+      syncIntoStore(nativeStatuses);
       setNotice({
         provider: 'kitsu',
         kind: 'success',
-        text: `Kitsu conectado (${data.username || user})!`,
+        text: `Kitsu conectado (${session.username})!`,
       });
-      await fetchStatuses();
-    } catch {
+    } catch (err) {
       setNotice({
         provider: 'kitsu',
         kind: 'error',
-        text: 'Não foi possível contactar o servidor para conectar ao Kitsu.',
+        text:
+          err instanceof Error && err.message
+            ? err.message
+            : 'Não foi possível conectar ao Kitsu agora.',
       });
     } finally {
       setBusyProvider(null);
@@ -305,12 +437,15 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
     setBusyProvider(provider);
     setNotice(null);
     try {
-      await fetch(`/api/trackers/${provider}/disconnect`, {
-        method: 'POST',
-        credentials: 'include',
-      });
+      writeNativeSession(provider, null);
       if (provider === 'kitsu') {
         setKitsuPassword('');
+      }
+      if (backendAvailable) {
+        await fetch(`${apiBase}/api/trackers/${provider}/disconnect`, {
+          method: 'POST',
+          credentials: 'include',
+        });
       }
       await fetchStatuses();
       setNotice({ provider, kind: 'info', text: 'Conta desconectada.' });
@@ -325,26 +460,45 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
     setBusyProvider(provider);
     setNotice(null);
     try {
-      const resp = await fetch(`/api/trackers/${provider}/sync`, {
+      if (!backendAvailable) {
+        if (provider === 'kitsu') {
+          await syncKitsuDirect();
+        } else if (provider === 'mal') {
+          await syncMalDirect();
+        } else {
+          await syncAniListDirect();
+        }
+        const nativeStatuses = buildStandaloneNativeStatuses();
+        setStatuses(nativeStatuses);
+        syncIntoStore(nativeStatuses);
+        setNotice({ provider, kind: 'success', text: 'Sincronizado com sucesso!' });
+        return;
+      }
+
+      const resp = await fetch(`${apiBase}/api/trackers/${provider}/sync`, {
         method: 'POST',
         credentials: 'include',
       });
-      const data = (await resp.json()) as { ok?: boolean; error?: string };
-      if (!resp.ok || !data.ok) {
+      const data = await parseJsonResponseSafe<{ ok?: boolean; error?: string }>(resp);
+      if (!resp.ok || !data?.ok) {
         setNotice({
           provider,
           kind: 'error',
-          text: data.error || 'Não foi possível sincronizar agora.',
+          text: data?.error || 'Não foi possível sincronizar agora.',
         });
         await fetchStatuses();
         return;
       }
       setNotice({ provider, kind: 'success', text: 'Sincronizado com sucesso!' });
-    } catch {
+    } catch (err) {
+      await fetchStatuses();
       setNotice({
         provider,
         kind: 'error',
-        text: 'Sessão expirada ou sem conexão. Reconecte sua conta se persistir.',
+        text:
+          err instanceof Error && err.message
+            ? err.message
+            : 'Sessão expirada ou sem conexão. Reconecte sua conta se persistir.',
       });
     } finally {
       setBusyProvider(null);
