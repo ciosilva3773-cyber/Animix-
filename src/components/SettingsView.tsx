@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -67,6 +67,8 @@ interface SettingsViewProps {
   onOpenDownloads: () => void;
   onOpenParty: () => void;
   initialPanel?: SettingsPanel;
+  currentPanel?: SettingsPanel;
+  onPanelChange?: (panel: SettingsPanel) => void;
   updater: {
     isNativeAndroid: boolean;
     webUpdateReady: boolean;
@@ -157,15 +159,66 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
   onOpenDownloads,
   onOpenParty,
   initialPanel,
+  currentPanel,
+  onPanelChange,
   updater,
 }) => {
-  const [panel, setPanel] = useState<SettingsPanel>(initialPanel ?? 'root');
+  const [internalPanel, setInternalPanel] = useState<SettingsPanel>(currentPanel ?? initialPanel ?? 'root');
+  const panel = currentPanel ?? internalPanel;
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const prevPanelRef = useRef<SettingsPanel>(panel);
+  const rootScrollRef = useRef<number>(0);
+
+  const isVisible = () => {
+    const el = containerRef.current;
+    return Boolean(el && el.offsetParent !== null);
+  };
+
+  const scrollToY = (y: number) => {
+    window.scrollTo({ top: y, behavior: 'instant' as ScrollBehavior });
+    if (document.documentElement) document.documentElement.scrollTop = y;
+    if (document.body) document.body.scrollTop = y;
+  };
 
   React.useEffect(() => {
     if (initialPanel) {
-      setPanel(initialPanel);
+      setInternalPanel(initialPanel);
+      onPanelChange?.(initialPanel);
     }
-  }, [initialPanel]);
+  }, [initialPanel, onPanelChange]);
+
+  React.useEffect(() => {
+    if (currentPanel) {
+      setInternalPanel(currentPanel);
+    }
+  }, [currentPanel]);
+
+  useLayoutEffect(() => {
+    const prev = prevPanelRef.current;
+    if (prev === panel) return;
+    prevPanelRef.current = panel;
+    if (!isVisible()) return;
+
+    const targetY = panel === 'root' ? rootScrollRef.current : 0;
+    scrollToY(targetY);
+    const rafId = window.requestAnimationFrame(() => {
+      if (isVisible()) {
+        scrollToY(targetY);
+      }
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [panel]);
+
+  const setPanel = (next: SettingsPanel) => {
+    if (panel === 'root' && next !== 'root' && isVisible()) {
+      rootScrollRef.current = window.scrollY || document.documentElement?.scrollTop || 0;
+    }
+    setInternalPanel(next);
+    onPanelChange?.(next);
+    if (next !== 'root' && isVisible()) {
+      scrollToY(0);
+    }
+  };
   const [addonUrl, setAddonUrl] = useState('');
   const [addonFeedback, setAddonFeedback] = useState<{ ok: boolean; message: string } | null>(null);
   const [installingAddon, setInstallingAddon] = useState(false);
@@ -206,7 +259,11 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
   );
 
   return (
-    <div className="min-h-screen pt-[calc(4.75rem+var(--safe-top))] pb-[calc(8rem+var(--safe-bottom))] md:pb-16 px-4 sm:px-6 lg:px-10 max-w-3xl mx-auto">
+    <div
+      ref={containerRef}
+      className="min-h-screen pt-[calc(4.75rem+var(--safe-top))] pb-[calc(8rem+var(--safe-bottom))] md:pb-16 px-4 sm:px-6 lg:px-10 max-w-3xl mx-auto"
+    >
+      <div key={panel} className="animix-tab-panel">
       {panel === 'root' && (
         <>
           <h1 className="font-display text-[26px] sm:text-[34px] font-bold tracking-tight text-white mb-5">
@@ -241,7 +298,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
               },
               {
                 title: 'Addons de anime e streaming',
-                sub: `${addons.filter((a) => a.enabled).length} ativos · FenixFlix, M3U Mux e Anime Kitsu`,
+                sub: `${addons.filter((a) => a.enabled).length} ativos · FenixFlix, FrostStream, M3U Mux e mais`,
                 icon: Puzzle,
                 action: () => setPanel('addons'),
               },
@@ -447,7 +504,6 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
           <ToggleRow
             title='Mostrar “Termina às HH:MM”'
             subtitle="Calcula no player o horário real de término considerando a velocidade atual"
-            badge="NOVO"
             checked={settings.player.endsAtEnabled}
             onChange={(next) => onUpdatePlayerSettings({ endsAtEnabled: next })}
           />
@@ -466,6 +522,18 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
             subtitle="Mantém desligada por padrão quando desmarcado"
             checked={Boolean(settings.player.autoEnableSubtitles)}
             onChange={(next) => onUpdatePlayerSettings({ autoEnableSubtitles: next })}
+          />
+          <ToggleRow
+            title="Ocultar opção Transmitir no player"
+            subtitle="Remove o botão de transmissão da barra superior do player"
+            checked={Boolean(settings.player.hideCastButton)}
+            onChange={(next) => onUpdatePlayerSettings({ hideCastButton: next })}
+          />
+          <ToggleRow
+            title="Ocultar opção Sala no player"
+            subtitle="Remove o botão de assistir em grupo da barra superior do player"
+            checked={Boolean(settings.player.hidePartyButton)}
+            onChange={(next) => onUpdatePlayerSettings({ hidePartyButton: next })}
           />
 
           <div className="rounded-2xl bg-[#171717] border border-white/10 p-4 space-y-4 mt-2">
@@ -572,6 +640,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
           <AboutView />
         </div>
       )}
+      </div>
     </div>
   );
 });

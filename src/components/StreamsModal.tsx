@@ -3,6 +3,7 @@ import { ChevronDown, ChevronUp, Download, Play, X } from 'lucide-react';
 import { EpisodeVideo, InstalledAddon, MetaPreview, StreamItem } from '../types/nuvio';
 import { resolveStreamsDetailedForAnime } from '../services/stremio';
 import { canStreamBeDownloaded } from '../services/downloadService';
+import { isStreamDubbedInPortuguese, registerDubbedAnime } from '../utils/animeAudio';
 import { AnimixLoader, StreamRowsSkeleton } from './AnimixLoader';
 
 interface StreamsModalProps {
@@ -42,6 +43,10 @@ export const StreamsModal: React.FC<StreamsModalProps> = ({
         if (!cancelled) {
           setMatchedStreams(res.matched);
           setOtherStreams(res.mismatched);
+          const allStreams = [...res.matched, ...res.mismatched];
+          if (allStreams.some(isStreamDubbedInPortuguese)) {
+            registerDubbedAnime(meta.id, meta.name);
+          }
           // Se não houver nenhuma fonte estritamente compatível, exibe as outras com aviso claro
           if (res.matched.length === 0 && res.mismatched.length > 0) {
             setShowOtherStreams(true);

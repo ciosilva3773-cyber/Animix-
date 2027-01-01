@@ -61,6 +61,7 @@ import {
   fetchXperienceAnimeHomeCatalogs,
   GENRE_PT_MAP,
   normalizeSeriesKey,
+  parseAnimeSeasonFromTitle,
   searchRealAnime,
   stripSeasonSuffix,
   unifyAnimeSeriesList,
@@ -169,6 +170,8 @@ const DEFAULT_SETTINGS: NuvioSettingsState = {
     endsAtEnabled: true,
     defaultQuality: 'auto',
     autoEnableSubtitles: false,
+    hideCastButton: false,
+    hidePartyButton: false,
     preferredSubtitleLang: 'pt',
     preferredAudioLang: 'pt',
     rememberPlaybackSpeed: true,
@@ -920,13 +923,21 @@ export function useNuvioStore() {
     const enabled = addons.filter(
       (a) =>
         a.enabled &&
+        a.id !== 'com.linvo.cinemeta' &&
         a.id !== 'com.fenixflix' &&
         a.id !== 'org.m3umux' &&
+        a.id !== 'com.froststream' &&
         a.manifest.catalogs &&
         a.manifest.catalogs.length > 0,
     );
     if (enabled.length === 0) {
-      setAddonCatalogs({});
+      setAddonCatalogs((prev) => {
+        const cleaned: Record<string, MetaPreview[]> = {};
+        Object.entries(prev).forEach(([k, v]) => {
+          if (!k.startsWith('com.linvo.cinemeta:')) cleaned[k] = v;
+        });
+        return cleaned;
+      });
       return;
     }
     setCatalogsLoading(true);
@@ -955,7 +966,13 @@ export function useNuvioStore() {
         });
       }),
     );
-    setAddonCatalogs((prev) => ({ ...prev, ...next }));
+    setAddonCatalogs((prev) => {
+      const cleaned: Record<string, MetaPreview[]> = {};
+      Object.entries(prev).forEach(([k, v]) => {
+        if (!k.startsWith('com.linvo.cinemeta:')) cleaned[k] = v;
+      });
+      return { ...cleaned, ...next };
+    });
     setCatalogsLoading(false);
   }, [addons]);
 
@@ -2314,13 +2331,17 @@ export function useNuvioStore() {
       const isoDate = dt.toISOString().slice(0, 10);
       const airTime = dt.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
       const id = `cal:${anime.id}:${anime.nextAiringEpisode}`;
+      const detectedSeason =
+        parseAnimeSeasonFromTitle(sourceItem.name) ||
+        parseAnimeSeasonFromTitle(anime.name) ||
+        1;
       byMeta.set(anime.id, {
         id,
         metaId: anime.id,
         type: sourceItem.type,
         seriesName: sourceItem.name || anime.name,
         episodeTitle: `Episódio ${anime.nextAiringEpisode}`,
-        seasonNumber: 1,
+        seasonNumber: detectedSeason,
         episodeNumber: anime.nextAiringEpisode,
         airDate: isoDate,
         airTime,
@@ -2629,7 +2650,14 @@ export function useNuvioStore() {
 
     Object.entries(addonCatalogs).forEach(([key, items]) => {
       const [addonId, catType, catId] = key.split(':');
-      if (addonId === 'com.fenixflix' || addonId === 'org.m3umux') return;
+      if (
+        addonId === 'com.linvo.cinemeta' ||
+        addonId === 'com.fenixflix' ||
+        addonId === 'org.m3umux' ||
+        addonId === 'com.froststream'
+      ) {
+        return;
+      }
       if (addonId === ANIME_CATALOGS_ADDON_ID && !ANIME_CATALOGS_HOME_IDS.has(catId)) return;
       const unified = unifyAnimeSeriesList(items);
       if (unified.length < 4) return;

@@ -3,6 +3,7 @@ import Hls from 'hls.js';
 import {
   ArrowLeft,
   ArrowLeftRight,
+  Cast,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -30,6 +31,8 @@ import {
   Wifi,
   X,
 } from 'lucide-react';
+import { CastSheetContent } from './CastSheetContent';
+import type { CastSessionSnapshot } from '../services/castService';
 
 const Rewind10Icon: React.FC<{ className?: string }> = ({ className = 'w-9 h-9' }) => (
   <svg
@@ -240,7 +243,7 @@ interface PlayerViewProps {
   onClose: () => void;
 }
 
-type PlayerSheet = 'party' | 'audio' | 'subtitles' | 'source' | 'episodes' | null;
+type PlayerSheet = 'party' | 'cast' | 'audio' | 'subtitles' | 'source' | 'episodes' | null;
 type VideoFitMode = 'contain' | 'cover' | 'zoom';
 
 interface EmbeddedTrackOption {
@@ -436,6 +439,15 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   const [showControls, setShowControls] = useState(true);
   const [screenLocked, setScreenLocked] = useState(false);
   const [sheet, setSheet] = useState<PlayerSheet>(null);
+  const [castState, setCastState] = useState<CastSessionSnapshot>({
+    active: false,
+    provider: null,
+    deviceName: '',
+    playerState: 'idle',
+    currentTime: 0,
+    duration: 0,
+    isMuted: false,
+  });
   // Estados de animação suave de entrada e saída para painéis inferiores e gaveta da sala
   const [renderedModalSheet, setRenderedModalSheet] = useState<Exclude<PlayerSheet, 'party' | null> | null>(null);
   const [modalSheetOpen, setModalSheetOpen] = useState(false);
@@ -2668,6 +2680,23 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
         </div>
       )}
 
+      {/* Indicador discreto quando estiver transmitindo para Chromecast com o HUD recolhido */}
+      {castState.active && !hudVisible && !screenLocked && (
+        <div className="absolute top-[max(1rem,var(--safe-top))] left-[max(1.25rem,var(--safe-left))] z-30 animate-nuvio-fade">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setSheet('cast');
+            }}
+            className="min-h-[38px] px-3.5 rounded-full bg-emerald-500/20 border border-emerald-400/50 text-emerald-100 text-[12px] font-medium flex items-center gap-2 shadow-2xl cursor-pointer backdrop-blur-md"
+          >
+            <Cast className="w-3.5 h-3.5 text-emerald-300" />
+            <span className="max-w-[180px] truncate">Transmitindo · {castState.deviceName}</span>
+          </button>
+        </div>
+      )}
+
       {/* Topo do Player personalizado: Voltar à esquerda junto com Anime/Classificação/Episódio · Ajustar/Travar/Sala à direita */}
       <div
         className={`relative z-20 flex items-center justify-between gap-3 sm:gap-4 pl-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] sm:px-8 pt-[max(0.75rem,var(--safe-top))] sm:pt-5 player-motion-hud ${
@@ -2739,27 +2768,51 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
             <span className="hidden sm:inline">Travar</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setSheet(isPartyDrawerOpen ? null : 'party')}
-            className={`relative h-9 px-2.5 sm:px-3.5 rounded-full border text-[12px] font-medium flex items-center gap-1.5 transition-transform cursor-pointer shadow-lg active:scale-95 whitespace-nowrap ${
-              isPartyDrawerOpen || partyRoom?.active
-                ? 'bg-[#22c55e]/22 border-[#22c55e] text-[#22c55e]'
-                : 'player-hud-glass text-white'
-            }`}
-            aria-label="Sala"
-            title={partyRoom?.active ? `Assistir em grupo · Sala ativa (${partyParticipants.length})` : 'Assistir em grupo (Sala)'}
-          >
-            <Users className="w-3.5 h-3.5 shrink-0" />
-            <span className="hidden sm:inline">
-              {partyRoom?.active ? `Sala (${partyParticipants.length})` : 'Sala'}
-            </span>
-            {unreadPartyChatCount > 0 && !isViewingPartyChat && (
-              <span className="min-w-[17px] h-[17px] px-1 rounded-full bg-[var(--nuvio-accent)] text-[10px] font-bold text-white flex items-center justify-center tabular-nums shadow-sm">
-                {unreadPartyChatCount > 9 ? '9+' : unreadPartyChatCount}
+          {!playerSettings.hideCastButton && (
+            <button
+              type="button"
+              onClick={() => setSheet(sheet === 'cast' ? null : 'cast')}
+              className={`relative h-9 px-2.5 sm:px-3.5 rounded-full border text-[12px] font-medium flex items-center gap-1.5 transition-transform cursor-pointer shadow-lg active:scale-95 whitespace-nowrap ${
+                sheet === 'cast' || castState.active
+                  ? 'bg-emerald-500/22 border-emerald-400 text-emerald-300'
+                  : 'player-hud-glass text-white'
+              }`}
+              aria-label="Transmitir"
+              title={castState.active ? `Transmitindo para ${castState.deviceName}` : 'Transmitir'}
+            >
+              <Cast className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">
+                {castState.active ? 'Transmitindo' : 'Transmitir'}
               </span>
-            )}
-          </button>
+              {castState.active && (
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+              )}
+            </button>
+          )}
+
+          {!playerSettings.hidePartyButton && (
+            <button
+              type="button"
+              onClick={() => setSheet(isPartyDrawerOpen ? null : 'party')}
+              className={`relative h-9 px-2.5 sm:px-3.5 rounded-full border text-[12px] font-medium flex items-center gap-1.5 transition-transform cursor-pointer shadow-lg active:scale-95 whitespace-nowrap ${
+                isPartyDrawerOpen || partyRoom?.active
+                  ? 'bg-[#22c55e]/22 border-[#22c55e] text-[#22c55e]'
+                  : 'player-hud-glass text-white'
+              }`}
+              aria-label="Sala"
+              title={partyRoom?.active ? `Assistir em grupo · Sala ativa (${partyParticipants.length})` : 'Assistir em grupo (Sala)'}
+            >
+              <Users className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">
+                {partyRoom?.active ? `Sala (${partyParticipants.length})` : 'Sala'}
+              </span>
+              {unreadPartyChatCount > 0 && !isViewingPartyChat && (
+                <span className="min-w-[17px] h-[17px] px-1 rounded-full bg-[var(--nuvio-accent)] text-[10px] font-bold text-white flex items-center justify-center tabular-nums shadow-sm">
+                  {unreadPartyChatCount > 9 ? '9+' : unreadPartyChatCount}
+                </span>
+              )}
+            </button>
+          )}
         </div>
       </div>
 
@@ -3078,9 +3131,11 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                 ? 'Legendas e Sincronização'
                 : renderedModalSheet === 'audio'
                   ? 'Áudio'
-                  : renderedModalSheet === 'source'
-                    ? 'Reprodução'
-                    : 'Episódios'}
+                  : renderedModalSheet === 'cast'
+                    ? 'Transmitir para TV'
+                    : renderedModalSheet === 'source'
+                      ? 'Reprodução'
+                      : 'Episódios'}
             </h3>
             <button
               type="button"
@@ -3831,6 +3886,34 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                   </div>
                 )}
               </div>
+            )}
+
+            {renderedModalSheet === 'cast' && (
+              <CastSheetContent
+                streamUrl={currentStream.url || ''}
+                title={meta.name}
+                subtitle={
+                  episode
+                    ? `T${episode.season || 1} E${episode.episode || 1}${
+                        episode.title && episode.title !== `Episódio ${episode.episode}`
+                          ? ` · ${episode.title}`
+                          : ''
+                      }`
+                    : 'Filme'
+                }
+                posterUrl={meta.poster || meta.background}
+                qualityLabel={activeQualityDisplay}
+                currentTime={currentTimeRef.current}
+                videoRef={videoRef}
+                castState={castState}
+                onCastStateChange={setCastState}
+                onPauseLocalVideo={() => {
+                  const v = videoRef.current;
+                  if (v && !v.paused) {
+                    v.pause();
+                  }
+                }}
+              />
             )}
 
           </div>

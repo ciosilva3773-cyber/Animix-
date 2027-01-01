@@ -70,9 +70,9 @@ export function parseStreamEpisodeTags(stream: Pick<StreamItem, 'title' | 'subti
 
   // 1. Padrões explícitos de temporada + episódio juntos: S03E01, T03 EP01, T3E1, 3x01
   const pairedPatterns = [
-    /\b[st]\s*0*(\d{1,2})\s*[-./ ]*\s*(?:ep|e|episodio|episode)\.?\s*0*(\d{1,4})(?!\d)/gi,
+    /\b[st]\s*0*(\d{1,2})\s*[-./·• ]*\s*(?:ep|e|episodio|episode)\.?\s*0*(\d{1,4})(?!\d)/gi,
     /\b(\d{1,2})\s*x\s*0*(\d{1,3})(?!\d)/gi,
-    /\b(?:season|temporada)\s*0*(\d{1,2})\s*[-–:, ]+\s*(?:ep|episodio|episode)\.?\s*0*(\d{1,4})(?!\d)/gi,
+    /\b(?:season|temporada)\s*0*(\d{1,2})\s*[-–:,·• ]+\s*(?:ep|episodio|episode)\.?\s*0*(\d{1,4})(?!\d)/gi,
   ];
   for (const re of pairedPatterns) {
     let m: RegExpExecArray | null;

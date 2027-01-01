@@ -236,7 +236,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                   }}
                   className="nv-card relative rounded-2xl overflow-hidden cursor-pointer animix-card-press"
                 >
-                  <div className="relative h-[168px] sm:h-[164px] nuvio-grain overflow-hidden">
+                  <div className="relative h-[173px] sm:h-[169px] nuvio-grain overflow-hidden">
                     <MediaImage
                       src={backdropSrc}
                       fallbackSrc={item.poster}
@@ -371,10 +371,11 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
           })}
         </div>
       ) : (
-        <div key={tab} className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-2.5 sm:gap-3.5 animix-tab-panel">
-          {items.map((item) => {
+        <div key={tab} className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-2 -mx-0.5 sm:mx-0 sm:gap-3 animix-tab-panel">
+          {items.map((item, idx) => {
             const posterMeta = buildMetaFromLibraryItem(item);
             const menuOpen = menuItemId === item.metaId;
+            const isLeftColumn = idx % 3 === 0;
 
             return (
               <div key={item.metaId} className="relative group min-w-0 flex flex-col">
@@ -435,7 +436,9 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                 {menuOpen && (
                   <div
                     onClick={(e) => e.stopPropagation()}
-                    className="absolute top-10 right-1 z-30 w-44 rounded-2xl bg-[#1A1A1E] border border-white/15 shadow-2xl p-1.5 space-y-0.5 animate-nuvio-fade"
+                    className={`absolute top-10 z-30 w-42 sm:w-44 rounded-2xl bg-[#1A1A1E] border border-white/15 shadow-2xl p-1.5 space-y-0.5 animate-nuvio-fade ${
+                      isLeftColumn ? 'left-1 origin-top-left' : 'right-1 origin-top-right'
+                    }`}
                   >
                     {onSetLibraryStatus &&
                       (

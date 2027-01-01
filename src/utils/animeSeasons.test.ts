@@ -3,8 +3,27 @@ import test from 'node:test';
 import {
   filterReleasedSeasons,
   isCompatibleSeasonRelation,
+  parseAnimeSeasonFromTitle,
   type SeasonRelationMedia,
 } from './animeSeasons';
+
+test('parseAnimeSeasonFromTitle accurately parses seasons from popular formats', () => {
+  assert.equal(parseAnimeSeasonFromTitle('Kusuriya no Hitorigoto 3rd Season'), 3);
+  assert.equal(parseAnimeSeasonFromTitle('Kusuriya no Hitorigoto 2nd Season'), 2);
+  assert.equal(parseAnimeSeasonFromTitle('Re:ZERO -Starting Life in Another World- Season 3'), 3);
+  assert.equal(parseAnimeSeasonFromTitle('Boku no Hero Academia 7th Season'), 7);
+  assert.equal(parseAnimeSeasonFromTitle('Mob Psycho 100 III'), 3);
+  assert.equal(parseAnimeSeasonFromTitle('Overlord IV'), 4);
+  assert.equal(parseAnimeSeasonFromTitle('Bleach: Thousand-Year Blood War Part 3'), 3);
+  assert.equal(parseAnimeSeasonFromTitle('Attack on Titan The Final Season Part 2'), 2);
+  assert.equal(parseAnimeSeasonFromTitle('Solo Leveling Season 2: Arise from the Shadow'), 2);
+  assert.equal(parseAnimeSeasonFromTitle('Jujutsu Kaisen 2nd Season'), 2);
+  assert.equal(parseAnimeSeasonFromTitle('Vinland Saga Season 2'), 2);
+  assert.equal(parseAnimeSeasonFromTitle('Kimetsu no Yaiba: 2ª Temporada'), 2);
+  assert.equal(parseAnimeSeasonFromTitle('Dr. STONE: 3ª Temporada'), 3);
+  assert.equal(parseAnimeSeasonFromTitle('One Piece'), null);
+  assert.equal(parseAnimeSeasonFromTitle('Detective Conan'), null);
+});
 
 const blackCloverS1: SeasonRelationMedia = {
   id: 97940,

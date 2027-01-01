@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bookmark,
+  CalendarClock,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -18,6 +19,7 @@ import {
 import {
   ContinueWatchingItem,
   EpisodeVideo,
+  InstalledAddon,
   LibraryStatus,
   MetaPreview,
   PersonProfile,
@@ -28,6 +30,8 @@ import {
   translateBatchToPtBr,
   translateToPtBr,
 } from '../services/translatePt';
+import { useHeroElasticPull } from '../hooks/useElasticOverscroll';
+import { isUnreleasedAnime } from '../utils/animeStatus';
 import { peekCachedArtwork } from '../services/artworkEnrichment';
 import {
   FORMAT_PT_MAP,
@@ -39,6 +43,10 @@ import {
   normalizeAgeRating,
   resolveAnimeAgeRating,
 } from '../utils/ageRating';
+import {
+  peekCachedStreamsForMeta,
+  resolveStreamsDetailedForAnime,
+} from '../services/stremio';
 import { resolveAnimeAudioStatus } from '../utils/animeAudio';
 import {
   DEFAULT_EPISODES_PAGE_SIZE,
@@ -50,10 +58,18 @@ import { MediaImage } from './MediaImage';
 import { PosterCover } from './PosterCover';
 import { AnimixLoader, EpisodesSkeleton } from './AnimixLoader';
 
+const probedDubbingKeys = new Set<string>();
+if (typeof window !== 'undefined') {
+  window.addEventListener('animix-cache-cleared', () => {
+    probedDubbingKeys.clear();
+  });
+}
+
 interface DetailsViewProps {
   meta: MetaPreview;
   relatedItems: MetaPreview[];
   people: Record<string, PersonProfile>;
+  addons?: InstalledAddon[];
   libraryStatus: LibraryStatus | null;
   continueWatchingItem?: ContinueWatchingItem | null;
   isWatched: (id: string) => boolean;
@@ -77,6 +93,7 @@ export const DetailsView: React.FC<DetailsViewProps> = React.memo(({
   meta,
   relatedItems,
   people,
+  addons,
   libraryStatus,
   continueWatchingItem,
   isWatched,
@@ -92,6 +109,10 @@ export const DetailsView: React.FC<DetailsViewProps> = React.memo(({
   onDownloadEpisode,
 }) => {
   const [statusPickerOpen, setStatusPickerOpen] = useState(false);
+  const detailsRootRef = useRef<HTMLDivElement | null>(null);
+  const heroArtworkRef = useRef<HTMLDivElement | null>(null);
+  const detailsBodyRef = useRef<HTMLDivElement | null>(null);
+  useHeroElasticPull(detailsRootRef, heroArtworkRef, detailsBodyRef);
   const seasons = useMemo(() => {
     if (!meta.videos || meta.videos.length === 0) return [];
     const unique = Array.from(new Set(meta.videos.map((v) => v.season))).sort((a, b) => a - b);
@@ -278,10 +299,48 @@ export const DetailsView: React.FC<DetailsViewProps> = React.memo(({
           ? 'Salvo'
           : 'Lista';
   const directorPerson = meta.directorId ? people[meta.directorId] : undefined;
+  const [audioRevision, setAudioRevision] = useState(0);
+
+  useEffect(() => {
+    const onAudioUpdated = () => setAudioRevision((prev) => prev + 1);
+    window.addEventListener('animix-audio-updated', onAudioUpdated);
+    return () => window.removeEventListener('animix-audio-updated', onAudioUpdated);
+  }, []);
+
   const audioStatus = useMemo(
-    () => resolveAnimeAudioStatus(meta),
-    [meta],
+    () => resolveAnimeAudioStatus(meta, peekCachedStreamsForMeta(meta.id)),
+    [meta, audioRevision],
   );
+
+  // Sonda silenciosa em segundo plano: se ainda constar como Legendado, verifica os streams reais dos addons instalados
+  useEffect(() => {
+    if (audioStatus.hasDub || !addons || addons.length === 0) return;
+    if (meta.type === 'series' && !meta.videos) return;
+    const probeEpisode =
+      meta.type === 'series'
+        ? (resumeEpisode ?? seasonEpisodes[0])
+        : undefined;
+    if (meta.type === 'series' && !probeEpisode) return;
+
+    const probeKey = `${meta.id}:${probeEpisode?.season ?? 0}:${probeEpisode?.episode ?? 0}`;
+    if (probedDubbingKeys.has(probeKey)) return;
+    probedDubbingKeys.add(probeKey);
+
+    let cancelled = false;
+    void resolveStreamsDetailedForAnime(addons, meta, probeEpisode)
+      .then(() => {
+        if (!cancelled) {
+          setAudioRevision((prev) => prev + 1);
+        }
+      })
+      .catch(() => {
+        // mantém badge atual caso addon falhe ou dê timeout
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [audioStatus.hasDub, addons, meta, resumeEpisode, seasonEpisodes]);
   const resolvedAgeCode = useMemo(() => resolveAnimeAgeRating(meta), [meta]);
   const ageRatingMeta = useMemo(() => {
     const code = normalizeAgeRating(resolvedAgeCode) ?? '12';
@@ -294,35 +353,43 @@ export const DetailsView: React.FC<DetailsViewProps> = React.memo(({
     meta.ratings?.tmdb;
 
   return (
-    <div className="min-h-screen w-full max-w-full overflow-x-clip bg-[#090909] pb-[calc(2.5rem+var(--safe-bottom))] md:pb-14">
-      {/* Hero com capa ampla, nítida (sem desfoque) com espaço vertical generoso como na imagem de exemplo */}
-      <div className="relative w-full h-[50vh] min-h-[390px] max-h-[540px] overflow-hidden select-none">
-        <MediaImage
-          src={
-            peekCachedArtwork(meta)?.metahubPoster ||
-            peekCachedArtwork(meta)?.kitsuPoster ||
-            resolveHighResCoverUrl(meta.posterHd || meta.poster) ||
-            resolveHighResCoverUrl(meta.background) ||
-            meta.poster ||
-            meta.background
-          }
-          fallbackSrc={resolveHighResCoverUrl(meta.posterHd || meta.background) || meta.poster}
-          alt={meta.name}
-          priority
-          className="w-full h-full object-cover object-[center_top] sm:object-center"
-          fallbackLabel={meta.name}
-        />
+    <div
+      ref={detailsRootRef}
+      className="min-h-screen w-full max-w-full overflow-x-clip bg-[#090909] pb-[calc(2.5rem+var(--safe-bottom))] md:pb-14"
+    >
+      {/* Hero com capa ampla, nítida (sem desfoque) com espaço vertical generoso */}
+      <div className="relative w-full h-[50vh] min-h-[390px] max-h-[540px] overflow-hidden bg-[#090909] select-none">
+        <div
+          ref={heroArtworkRef}
+          className="absolute inset-0 origin-top will-change-transform"
+        >
+          <MediaImage
+            src={
+              peekCachedArtwork(meta)?.metahubPoster ||
+              peekCachedArtwork(meta)?.kitsuPoster ||
+              resolveHighResCoverUrl(meta.posterHd || meta.poster) ||
+              resolveHighResCoverUrl(meta.background) ||
+              meta.poster ||
+              meta.background
+            }
+            fallbackSrc={resolveHighResCoverUrl(meta.posterHd || meta.background) || meta.poster}
+            alt={meta.name}
+            priority
+            className="w-full h-full object-cover object-[center_top] sm:object-center"
+            fallbackLabel={meta.name}
+          />
+        </div>
 
         {/* Gradiente superior suave para proteger botão voltar e status bar */}
         <div
           aria-hidden="true"
-          className="absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-black/80 via-black/35 to-transparent pointer-events-none"
+          className="absolute -inset-x-px -top-1 h-28 bg-gradient-to-b from-black/80 via-black/35 to-transparent pointer-events-none"
         />
 
-        {/* Gradiente inferior para transição suave com a parte inferior */}
+        {/* Gradiente inferior com sobreposição extra para eliminar qualquer linha clara na borda */}
         <div
           aria-hidden="true"
-          className="absolute inset-x-0 bottom-0 h-44 bg-gradient-to-t from-[#090909] via-[#090909]/80 via-40% to-transparent pointer-events-none"
+          className="absolute -inset-x-px -bottom-1.5 h-48 bg-gradient-to-t from-[#090909] from-[8%] via-[#090909]/85 via-[44%] to-transparent pointer-events-none"
         />
 
         {/* Botão voltar */}
@@ -341,15 +408,21 @@ export const DetailsView: React.FC<DetailsViewProps> = React.memo(({
         <div className="absolute bottom-0 inset-x-0 z-10 max-w-5xl w-full mx-auto px-4 sm:px-8 pb-3">
           <div className="flex flex-wrap items-center gap-1.5 mb-1.5">
             <AgeRatingBadge rating={resolvedAgeCode} size="sm" />
-            <span
-              className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold tracking-tight shadow-sm ${
-                audioStatus.hasDub
-                  ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/35'
-                  : 'bg-white/10 text-white/85 border border-white/20'
-              }`}
-            >
-              {audioStatus.hasDub ? 'Dublado' : 'Legendado'}
-            </span>
+            {isUnreleasedAnime(meta) ? (
+              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold tracking-tight shadow-sm bg-amber-500/20 text-amber-300 border border-amber-400/45">
+                Em breve
+              </span>
+            ) : (
+              <span
+                className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold tracking-tight shadow-sm ${
+                  audioStatus.hasDub
+                    ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/35'
+                    : 'bg-white/10 text-white/85 border border-white/20'
+                }`}
+              >
+                {audioStatus.hasDub ? 'Dublado' : 'Legendado'}
+              </span>
+            )}
             {meta.type === 'movie' && (
               <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold text-white/85 bg-white/10 border border-white/20">
                 Filme
@@ -380,13 +453,14 @@ export const DetailsView: React.FC<DetailsViewProps> = React.memo(({
                 <span>{seasons.length === 1 ? '1 temporada' : `${seasons.length} temporadas`}</span>
               </>
             )}
-            {meta.runtime && (
-              <>
-                <span>·</span>
-                <span>{meta.runtime}</span>
-              </>
-            )}
-            {meta.status && meta.status !== 'Simulcast' && (
+            {meta.runtime &&
+              !(seasons.length > 0 && /^\d+\s*temporadas?$/i.test(meta.runtime.trim())) && (
+                <>
+                  <span>·</span>
+                  <span>{meta.runtime}</span>
+                </>
+              )}
+            {meta.status && meta.status !== 'Simulcast' && !(isUnreleasedAnime(meta) && meta.status === 'Em breve') && (
               <>
                 <span>·</span>
                 <span>{meta.status}</span>
@@ -396,29 +470,46 @@ export const DetailsView: React.FC<DetailsViewProps> = React.memo(({
         </div>
       </div>
 
-      {/* Conteúdo principal em fundo sólido #090909 */}
-      <div className="max-w-5xl w-full mx-auto px-4 sm:px-8 pt-3 space-y-3">
+      {/* Conteúdo principal em fundo sólido #090909 sobrepondo 2px da borda do hero */}
+      <div
+        ref={detailsBodyRef}
+        className="relative -mt-0.5 bg-[#090909] max-w-5xl w-full mx-auto px-4 sm:px-8 pt-3.5 space-y-3"
+      >
         {/* Ação principal */}
-        <button
-          type="button"
-          onClick={() => onPlay(meta, resumeEpisode ?? seasonEpisodes[0])}
-          className="nv-btn-primary relative overflow-hidden w-full h-11 rounded-2xl font-semibold text-[14.5px] flex items-center justify-center gap-2 cursor-pointer shadow-lg"
-        >
-          <Play className="w-4.5 h-4.5 fill-current" />
-          {hasResume
-            ? continueWatchingItem?.seasonNumber && continueWatchingItem?.episodeNumber
-              ? `Continuar T${continueWatchingItem.seasonNumber} E${continueWatchingItem.episodeNumber}`
-              : 'Continuar'
-            : 'Assistir'}
-          {hasResume && resumePct > 0 && (
-            <span className="absolute bottom-0 inset-x-0 h-[3px] bg-black/20">
-              <span
-                className="block h-full bg-black/70"
-                style={{ width: `${resumePct}%` }}
-              />
+        {isUnreleasedAnime(meta) && seasonEpisodes.length === 0 ? (
+          <div
+            role="status"
+            className="w-full h-11 rounded-2xl bg-[#1a1a1d] border border-amber-400/35 text-amber-200 font-semibold text-[14px] flex items-center justify-center gap-2 select-none"
+          >
+            <CalendarClock className="w-4.5 h-4.5 shrink-0 text-amber-300" />
+            <span>
+              {meta.year && Number(meta.year) > new Date().getFullYear()
+                ? `Estreia em breve · ${meta.year}`
+                : 'Estreia em breve · Ainda não lançado'}
             </span>
-          )}
-        </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => onPlay(meta, resumeEpisode ?? seasonEpisodes[0])}
+            className="nv-btn-primary relative overflow-hidden w-full h-11 rounded-2xl font-semibold text-[14.5px] flex items-center justify-center gap-2 cursor-pointer shadow-lg"
+          >
+            <Play className="w-4.5 h-4.5 fill-current" />
+            {hasResume
+              ? continueWatchingItem?.seasonNumber && continueWatchingItem?.episodeNumber
+                ? `Continuar T${continueWatchingItem.seasonNumber} E${continueWatchingItem.episodeNumber}`
+                : 'Continuar'
+              : 'Assistir'}
+            {hasResume && resumePct > 0 && (
+              <span className="absolute bottom-0 inset-x-0 h-[3px] bg-black/20">
+                <span
+                  className="block h-full bg-black/70"
+                  style={{ width: `${resumePct}%` }}
+                />
+              </span>
+            )}
+          </button>
+        )}
 
         {/* Ações secundárias sólidas (sem desfoque) */}
         <div
@@ -953,7 +1044,7 @@ export const DetailsView: React.FC<DetailsViewProps> = React.memo(({
                   key={item.id}
                   type="button"
                   onClick={() => onOpenMeta(item)}
-                  className="shrink-0 w-[124px] sm:w-[144px] text-left cursor-pointer group flex flex-col items-stretch"
+                  className="shrink-0 w-[128px] sm:w-[148px] text-left cursor-pointer group flex flex-col items-stretch animix-card-press"
                 >
                   <PosterCover
                     item={item}

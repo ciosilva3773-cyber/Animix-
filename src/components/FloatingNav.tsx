@@ -405,7 +405,7 @@ const SlidingNavTrack: React.FC<SlidingNavTrackProps> = ({
               }
             }}
             aria-current={selectedTab === item.id ? 'page' : undefined}
-            className={`relative z-10 flex items-center justify-center rounded-full transition-colors duration-150 cursor-pointer focus:outline-none ${
+            className={`relative z-10 flex items-center justify-center rounded-full animix-nav-tap cursor-pointer focus:outline-none ${
               isMobile
                 ? `flex-1 flex-col gap-0.5 ${isCompact ? 'py-2.5' : 'py-2'}`
                 : `gap-2 ${isCompact ? 'px-3.5 py-2' : 'px-4 py-2'}`

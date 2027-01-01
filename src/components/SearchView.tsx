@@ -358,7 +358,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 items-start gap-x-3 gap-y-5 sm:gap-x-4 sm:gap-y-6">
+          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 items-start gap-x-2 gap-y-5 -mx-0.5 sm:mx-0 sm:gap-x-3 sm:gap-y-6">
             {filteredItems.map((item) => {
               const saved = isInLibrary(item.id);
               const rating = item.ratings?.mal ?? item.imdbRating;
@@ -370,7 +370,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
                     if (query.trim()) onAddSearchHistory(query.trim());
                     onOpenMeta(item);
                   }}
-                  className="group w-full min-w-0 flex flex-col items-stretch text-left cursor-pointer focus:outline-none"
+                  className="group w-full min-w-0 flex flex-col items-stretch text-left cursor-pointer focus:outline-none animix-card-press"
                 >
                   <PosterCover
                     item={item}

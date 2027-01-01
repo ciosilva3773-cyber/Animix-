@@ -9,6 +9,7 @@ import {
 import { resolveHighResCoverUrl } from '../services/xperienceAnime';
 import { MetaPreview } from '../types/nuvio';
 import { resolveAnimeAgeRating } from '../utils/ageRating';
+import { isUnreleasedAnime } from '../utils/animeStatus';
 import { AgeRatingBadge } from './AgeRatingBadge';
 
 interface PosterCoverProps {
@@ -289,6 +290,15 @@ export const PosterCover: React.FC<PosterCoverProps> = React.memo(({
             <AgeRatingBadge rating={resolveAnimeAgeRating(item)} size="xs" />
           </div>
         </>
+      )}
+      {isUnreleasedAnime(item) && (
+        <div
+          className={`pointer-events-none absolute top-1.5 right-1.5 sm:top-2 sm:right-2 z-20 px-1.5 py-0.5 rounded-md bg-black/80 backdrop-blur-sm border border-amber-400/55 text-[9.5px] sm:text-[10px] font-bold tracking-tight text-amber-300 shadow-sm transition-opacity duration-200 ease-out ${
+            bothReady || (resolved && (failedAll || !activeSrc)) ? 'opacity-100' : 'opacity-0'
+          }`}
+        >
+          Em breve
+        </div>
       )}
     </div>
   );

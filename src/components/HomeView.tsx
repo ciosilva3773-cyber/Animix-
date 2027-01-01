@@ -38,6 +38,7 @@ import {
   resolveOfficialArtwork,
 } from '../services/artworkEnrichment';
 import { resolveHeroFullHdSources } from '../utils/heroArtwork';
+import { isUnreleasedAnime } from '../utils/animeStatus';
 import {
   fetchDiscoverAniListCatalog,
   fetchDiscoverKitsuBrowsePage,
@@ -52,6 +53,8 @@ import { AgeRatingBadge } from './AgeRatingBadge';
 import { MediaImage } from './MediaImage';
 import { PosterCover } from './PosterCover';
 import { HomeSkeleton } from './AnimixLoader';
+import { formatCalendarSubtitle } from './CalendarModal';
+import { useHorizontalElasticScroll } from '../hooks/useElasticOverscroll';
 
 interface HomeViewProps {
   heroItems: MetaPreview[];
@@ -201,6 +204,7 @@ const ScrollableRow: React.FC<{
   const trackRef = useRef<HTMLDivElement | null>(null);
   const [canLeft, setCanLeft] = useState(false);
   const [canRight, setCanRight] = useState(false);
+  useHorizontalElasticScroll(trackRef, 14);
 
   const syncScrollState = useCallback(() => {
     if (typeof window !== 'undefined' && window.innerWidth < 768) return;
@@ -244,7 +248,7 @@ const ScrollableRow: React.FC<{
       )}
       <div
         ref={trackRef}
-        className={`flex overflow-x-auto nuvio-scrollbar-hide -mx-4 px-4 sm:-mx-6 sm:px-6 lg:-mx-10 lg:px-10 pb-0.5 ${className}`}
+        className={`flex items-start overflow-x-auto nuvio-scrollbar-hide -mx-4 px-4 sm:-mx-6 sm:px-6 lg:-mx-10 lg:px-10 ${className}`}
       >
         {children}
       </div>
@@ -292,7 +296,14 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
   const [heroIndex, setHeroIndex] = useState(0);
   const [heroPausedByUser, setHeroPausedByUser] = useState(false);
   const [activeCategory, setActiveCategory] = useState('Tudo');
+  const [, setAudioRevision] = useState(0);
   const touchStartXRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const onAudioUpdated = () => setAudioRevision((prev) => prev + 1);
+    window.addEventListener('animix-audio-updated', onAudioUpdated);
+    return () => window.removeEventListener('animix-audio-updated', onAudioUpdated);
+  }, []);
 
   const heroSlides = useMemo(() => heroItems.slice(0, 6), [heroItems]);
   const slideCount = heroSlides.length;
@@ -395,7 +406,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
         return item.status === 'Simulcast' || Boolean(item.nextAiringAt);
       }
       if (activeCategory === 'Em breve') {
-        return item.status === 'Em breve';
+        return isUnreleasedAnime(item);
       }
       if (activeCategory === 'Clássicos') {
         const yr = Number(item.year);
@@ -439,10 +450,11 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
           nextKitsuOffset = res.nextOffset;
         } else if (category === 'Em breve') {
           const res = await fetchDiscoverKitsuBrowsePage({
+            upcomingOnly: true,
             offset: kitsuOffset,
             limit: 20,
           });
-          fetched = res.items.filter((i) => i.status === 'Em breve' || !i.year || Number(i.year) >= 2026);
+          fetched = res.items.filter((i) => isUnreleasedAnime(i));
           hasMore = res.hasMore && res.items.length > 0;
           nextKitsuOffset = res.nextOffset;
         } else if (category === 'Filmes') {
@@ -650,18 +662,18 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
       key={item.id}
       type="button"
       onClick={() => onOpenMeta(item)}
-      className="shrink-0 w-[124px] sm:w-[144px] flex flex-col items-stretch cursor-pointer group text-left"
+      className="shrink-0 w-[128px] sm:w-[148px] flex flex-col items-stretch cursor-pointer group text-left animix-card-press"
     >
       <PosterCover
         item={item}
         className="nuvio-poster-aspect rounded-xl"
         imageClassName="transition-transform duration-300 group-hover:scale-[1.03]"
       />
-      <div className="mt-1 px-0.5 text-[12.5px] font-semibold text-white leading-tight line-clamp-2">
+      <div className="mt-1 px-0.5 text-[12px] sm:text-[12.5px] font-semibold text-white leading-tight truncate">
         {item.name}
       </div>
       {item.year && (
-        <div className="px-0.5 text-[11px] text-[#A3A3A8] mt-0.5 truncate tabular-nums">
+        <div className="px-0.5 text-[10.5px] sm:text-[11px] text-[#A3A3A8] leading-tight mt-0.5 truncate tabular-nums">
           {item.year}
         </div>
       )}
@@ -673,9 +685,9 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
       key={item.id}
       type="button"
       onClick={() => onOpenMeta(item)}
-      className="nv-card group relative shrink-0 w-[256px] sm:w-[288px] rounded-2xl overflow-hidden cursor-pointer text-left"
+      className="nv-card group relative shrink-0 w-[264px] sm:w-[297px] rounded-2xl overflow-hidden cursor-pointer text-left"
     >
-      <div className="relative h-[142px] sm:h-[158px] nuvio-grain overflow-hidden">
+      <div className="relative h-[146px] sm:h-[163px] nuvio-grain overflow-hidden">
         <MediaImage
           src={item.background || item.poster}
           fallbackSrc={item.poster}
@@ -687,11 +699,15 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
         <div className="absolute top-2.5 left-2.5">
           <AgeRatingBadge rating={resolveAnimeAgeRating(item)} size="xs" />
         </div>
-        {showRatingsOnPosters && item.imdbRating && (
+        {isUnreleasedAnime(item) ? (
+          <div className="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-full bg-black/80 backdrop-blur border border-amber-400/55 text-[10px] font-bold text-amber-300">
+            Em breve
+          </div>
+        ) : showRatingsOnPosters && item.imdbRating ? (
           <div className="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-full bg-black/65 backdrop-blur border border-white/10 text-[10.5px] font-semibold text-white">
             ★ {item.imdbRating.toFixed(1)}
           </div>
-        )}
+        ) : null}
         <div className="absolute left-3.5 right-3.5 bottom-3">
           <div className="text-[14px] font-semibold text-white leading-tight truncate">
             {item.name}
@@ -710,10 +726,10 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
     const isDoubleDigit = rank >= 10;
     const cardWidthClass =
       rank === 1
-        ? 'w-[144px] sm:w-[164px]'
+        ? 'w-[148px] sm:w-[168px]'
         : isDoubleDigit
-          ? 'w-[162px] sm:w-[182px]'
-          : 'w-[154px] sm:w-[174px]';
+          ? 'w-[166px] sm:w-[186px]'
+          : 'w-[158px] sm:w-[178px]';
     const offsetPadClass =
       rank === 1
         ? 'pl-[20px] sm:pl-[24px]'
@@ -732,7 +748,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
         key={item.id}
         type="button"
         onClick={() => onOpenMeta(item)}
-        className={`relative shrink-0 flex flex-col cursor-pointer group text-left ${cardWidthClass}`}
+        className={`relative shrink-0 flex flex-col cursor-pointer group text-left animix-card-press ${cardWidthClass}`}
       >
         <div className={`relative w-full ${offsetPadClass}`}>
           <span
@@ -745,14 +761,14 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
           </span>
           <PosterCover
             item={item}
-            className="z-10 shrink-0 !w-[124px] sm:!w-[140px] h-[186px] sm:h-[210px] rounded-xl shadow-[-6px_0_14px_rgba(0,0,0,0.65)] group-hover:scale-[1.03]"
+            className="z-10 shrink-0 !w-[128px] sm:!w-[144px] h-[192px] sm:h-[216px] rounded-xl shadow-[-6px_0_14px_rgba(0,0,0,0.65)] group-hover:scale-[1.03]"
           />
         </div>
-        <div className={`mt-1 ${offsetPadClass} pr-0.5 text-[12px] font-semibold text-white leading-tight line-clamp-2`}>
+        <div className={`mt-1 ${offsetPadClass} pr-0.5 text-[12px] font-semibold text-white leading-tight truncate`}>
           {item.name}
         </div>
         {item.year && (
-          <div className={`${offsetPadClass} text-[10.5px] text-[#A3A3A8] mt-0.5 truncate tabular-nums`}>
+          <div className={`${offsetPadClass} text-[10.5px] text-[#A3A3A8] leading-tight mt-0.5 truncate tabular-nums`}>
             {item.year}
           </div>
         )}
@@ -799,9 +815,9 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                 <div
                   key={item.id}
                   onClick={() => onResumeItem(item)}
-                  className="nv-card group relative shrink-0 w-[264px] sm:w-[292px] rounded-2xl overflow-hidden cursor-pointer"
+                  className="nv-card group relative shrink-0 w-[272px] sm:w-[301px] rounded-2xl overflow-hidden cursor-pointer"
                 >
-                  <div className="relative h-[146px] sm:h-[160px] nuvio-grain overflow-hidden">
+                  <div className="relative h-[150px] sm:h-[165px] nuvio-grain overflow-hidden">
                     <MediaImage
                       src={item.background || item.poster}
                       fallbackSrc={item.poster}
@@ -883,9 +899,9 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                     if (targetMeta) onOpenMeta(targetMeta);
                     else if (onOpenCalendar) onOpenCalendar();
                   }}
-                  className="nv-card group shrink-0 w-[236px] sm:w-[264px] rounded-2xl overflow-hidden text-left cursor-pointer"
+                  className="nv-card group shrink-0 w-[243px] sm:w-[272px] rounded-2xl overflow-hidden text-left cursor-pointer"
                 >
-                  <div className="relative h-[126px] sm:h-[138px] overflow-hidden nuvio-grain">
+                  <div className="relative h-[130px] sm:h-[142px] overflow-hidden nuvio-grain">
                     <MediaImage
                       src={entry.background || entry.poster}
                       fallbackSrc={entry.poster}
@@ -915,7 +931,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                         {entry.seriesName}
                       </div>
                       <div className="text-[11px] text-white/75 mt-0.5 truncate">
-                        {entry.episodeTitle}
+                        {formatCalendarSubtitle(entry)}
                       </div>
                     </div>
                   </div>
@@ -953,7 +969,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                   key={folder.id}
                   type="button"
                   onClick={() => onOpenFolder({ ...folder, backdropUrl: coverUrl || cover?.fallback })}
-                  className="group relative shrink-0 w-[224px] sm:w-[252px] h-[126px] sm:h-[140px] rounded-2xl overflow-hidden border border-white/15 hover:border-white/35 transition-all duration-300 cursor-pointer text-left p-4 flex flex-col justify-between bg-[#1D1D22] nuvio-grain"
+                  className="group relative shrink-0 w-[231px] sm:w-[260px] h-[130px] sm:h-[144px] rounded-2xl overflow-hidden border border-white/15 hover:border-white/35 transition-all duration-300 cursor-pointer text-left p-4 flex flex-col justify-between bg-[#1D1D22] nuvio-grain animix-card-press"
                   style={{
                     backgroundImage:
                       folder.gradient ||
@@ -1161,11 +1177,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                 </>
               )}
               <span className="px-2 py-0.5 rounded border border-white/25 text-[10.5px] text-white/90">
-                {hero.audioTags && hero.audioTags.length > 0
-                  ? hero.audioTags.join(' · ')
-                  : resolveAnimeAudioStatus(hero).hasDub
-                    ? 'DUB'
-                    : 'LEG'}
+                {resolveAnimeAudioStatus(hero).hasDub ? 'DUB' : 'LEG'}
               </span>
               {hero.badges?.[0] && (
                 <span className="px-2 py-0.5 rounded border border-white/25 text-[10.5px] text-white/90">
@@ -1320,7 +1332,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
               </div>
             ) : (
               <>
-                <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-2.5 sm:gap-3">
+                <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-2 -mx-0.5 sm:mx-0 sm:gap-2.5">
                   {categoryMatches.map((item) => (
                     <button
                       key={item.id}
@@ -1333,11 +1345,11 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                         className="nuvio-poster-aspect rounded-xl"
                         imageClassName="transition-transform duration-300 group-hover:scale-[1.03]"
                       />
-                      <div className="mt-1.5 px-0.5 text-[12px] font-semibold text-white leading-tight line-clamp-2">
+                      <div className="mt-1 px-0.5 text-[12px] font-semibold text-white leading-tight truncate">
                         {item.name}
                       </div>
                       {item.year && (
-                        <div className="px-0.5 text-[11px] text-[#A3A3A8] mt-0.5 truncate tabular-nums">
+                        <div className="px-0.5 text-[10.5px] text-[#A3A3A8] leading-tight mt-0.5 truncate tabular-nums">
                           {item.year}
                         </div>
                       )}

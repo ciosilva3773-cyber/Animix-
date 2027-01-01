@@ -1,15 +1,17 @@
 import React, { useState } from 'react';
 import {
   AlertCircle,
+  Check,
   CheckCircle2,
   Download,
   ExternalLink,
   RefreshCw,
   Share,
+  Share2,
   Smartphone,
   Sparkles,
 } from 'lucide-react';
-import { APP_RELEASE, VersionCheckResponse } from '../data/appVersion';
+import { APP_RELEASE, VersionCheckResponse, getBundledGithubRepo } from '../data/appVersion';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import type { NativeUpdateStatus } from '../utils/nativeBridge';
 
@@ -46,6 +48,40 @@ export const UpdateCenterView: React.FC<UpdateCenterViewProps> = ({
   const [showIOSGuide, setShowIOSGuide] = useState(false);
   const [statusFeedback, setStatusFeedback] = useState<string>('');
   const [statusIsError, setStatusIsError] = useState(false);
+  const [apkSharedFeedback, setApkSharedFeedback] = useState<'idle' | 'copied'>('idle');
+
+  const handleShareApk = async () => {
+    const shareUrl =
+      remoteInfo?.apkUrl ||
+      remoteInfo?.releaseUrl ||
+      `https://github.com/${getBundledGithubRepo()}/releases/latest`;
+    const fileName = remoteInfo?.apkFileName || `Animix-v${APP_RELEASE.version}.apk`;
+    const shareTitle = `${APP_RELEASE.appName} v${remoteInfo?.remoteVersion || APP_RELEASE.version}`;
+    const shareText = `Baixe o aplicativo ${APP_RELEASE.appName} (${fileName}) para Android:`;
+
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: shareTitle,
+          text: shareText,
+          url: shareUrl,
+        });
+        return;
+      } catch (err) {
+        const name = (err as { name?: string } | null)?.name;
+        if (name === 'AbortError') return;
+      }
+    }
+
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setApkSharedFeedback('copied');
+      window.setTimeout(() => setApkSharedFeedback('idle'), 2200);
+    } catch {
+      setStatusIsError(true);
+      setStatusFeedback('Não foi possível compartilhar ou copiar o link do APK neste dispositivo.');
+    }
+  };
 
   const handleCheck = async (force = true) => {
     setStatusFeedback('');
@@ -266,27 +302,28 @@ export const UpdateCenterView: React.FC<UpdateCenterViewProps> = ({
               )}
             </div>
 
-            {remoteInfo?.apkUrl && (
-              <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-white/5 border border-white/8">
-                <div className="min-w-0">
-                  <div className="text-[12.5px] font-semibold text-white truncate">
-                    {remoteInfo.apkFileName || `Animix-v${APP_RELEASE.version}.apk`}
-                  </div>
-                  <p className="text-[11px] text-[#A3A3A8]">
-                    Pacote oficial Android no GitHub Releases
-                  </p>
+            <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-white/5 border border-white/8">
+              <div className="min-w-0">
+                <div className="text-[12.5px] font-semibold text-white truncate">
+                  {remoteInfo?.apkFileName || `Animix-v${APP_RELEASE.version}.apk`}
                 </div>
-                <button
-                  type="button"
-                  disabled={isDownloadingApk}
-                  onClick={() => onInstallApk(remoteInfo.apkUrl!)}
-                  className="h-8 px-3 rounded-lg text-[11.5px] font-semibold text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 bg-white/10 hover:bg-white/15 transition shrink-0"
-                >
-                  <Download className={`w-3.5 h-3.5 ${isDownloadingApk ? 'animate-bounce' : ''}`} />
-                  {isDownloadingApk ? 'Baixando...' : 'Reinstalar APK'}
-                </button>
+                <p className="text-[11px] text-[#A3A3A8]">
+                  Compartilhe o link oficial do aplicativo Android
+                </p>
               </div>
-            )}
+              <button
+                type="button"
+                onClick={() => void handleShareApk()}
+                className="h-8 px-3 rounded-lg text-[11.5px] font-semibold text-white inline-flex items-center gap-1.5 cursor-pointer bg-white/10 hover:bg-white/15 transition shrink-0"
+              >
+                {apkSharedFeedback === 'copied' ? (
+                  <Check className="w-3.5 h-3.5 text-[#22c55e]" />
+                ) : (
+                  <Share2 className="w-3.5 h-3.5" />
+                )}
+                {apkSharedFeedback === 'copied' ? 'Link copiado!' : 'Compartilhar APK'}
+              </button>
+            </div>
           </div>
         )}
       </section>

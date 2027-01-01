@@ -105,3 +105,49 @@ test('detects dubbing from cached stream list if available', () => {
   assert.equal(res.hasDub, true);
   assert.equal(res.badgeLabel, 'Dublado');
 });
+
+test('identifies Saga of Tanya the Evil / Youjo Senki as dubbed in PT-BR', () => {
+  const en = resolveAnimeAudioStatus({
+    id: 'anilist:21613',
+    type: 'series',
+    name: 'Saga of Tanya the Evil',
+    altTitles: ['Youjo Senki'],
+    year: '2017',
+    description: '',
+    genres: ['Ação'],
+  });
+  assert.equal(en.hasDub, true);
+  assert.equal(en.badgeLabel, 'Dublado');
+
+  const romaji = resolveAnimeAudioStatus({
+    name: 'Youjo Senki',
+  });
+  assert.equal(romaji.hasDub, true);
+});
+
+test('does not falsely mark PT-BR Legendado streams as Dublado', () => {
+  const res = resolveAnimeAudioStatus(
+    {
+      id: 'anilist:777777',
+      type: 'series',
+      name: 'Sub Only Fantasy Anime',
+      year: '2026',
+      description: '',
+      genres: ['Fantasia'],
+    },
+    [
+      {
+        id: 'st:sub1',
+        addonId: 'addon',
+        addonName: 'FenixFlix',
+        title: 'FenixFlix 1080p',
+        subtitle: 'Sub Only Fantasy Anime · T01 EP01 · 🇧🇷 Legendado PT-BR',
+        quality: '1080p',
+        url: 'https://example.com/sub.mp4',
+      },
+    ],
+  );
+  assert.equal(res.hasDub, false);
+  assert.equal(res.badgeLabel, 'Legendado');
+});
+

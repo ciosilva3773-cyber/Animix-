@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useHorizontalElasticScroll } from '../hooks/useElasticOverscroll';
 import { ChevronRight, Loader2, RefreshCw, SlidersHorizontal, X } from 'lucide-react';
 import {
   ANIME_CATALOGS_ADDON_ID,
@@ -31,6 +32,19 @@ import {
 } from '../utils/ageRating';
 import { AgeRatingBadge } from './AgeRatingBadge';
 import { PosterCover } from './PosterCover';
+
+const ElasticShelfTrack: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const ref = useRef<HTMLDivElement | null>(null);
+  useHorizontalElasticScroll(ref, 14);
+  return (
+    <div
+      ref={ref}
+      className="flex items-start gap-2 sm:gap-2.5 overflow-x-auto nuvio-scrollbar-hide -mx-4 px-4 sm:-mx-6 sm:px-6 lg:-mx-10 lg:px-10"
+    >
+      {children}
+    </div>
+  );
+};
 
 interface DiscoverViewProps {
   allKnownMeta: MetaPreview[];
@@ -622,17 +636,17 @@ export const DiscoverView: React.FC<DiscoverViewProps> = React.memo(({
       key={`${section}-${selectedRankingId}-${selectedDecadeId}-${item.id}`}
       type="button"
       onClick={() => onOpenMeta(item)}
-      className="w-full min-w-0 flex flex-col items-stretch cursor-pointer group text-left"
+      className="w-full min-w-0 flex flex-col items-stretch cursor-pointer group text-left animix-card-press"
     >
       <PosterCover
         item={item}
         className="aspect-[2/3] rounded-xl"
         imageClassName="transition-transform duration-300 group-hover:scale-[1.03]"
       />
-      <div className="w-full mt-2 px-0.5 text-[12px] font-semibold text-white leading-snug line-clamp-2">
+      <div className="w-full mt-1 px-0.5 text-[12px] font-semibold text-white leading-tight truncate">
         {item.name}
       </div>
-      <div className="w-full px-0.5 text-[11px] text-[#A3A3A8] mt-0.5 truncate tabular-nums">
+      <div className="w-full px-0.5 text-[10.5px] text-[#A3A3A8] leading-tight mt-0.5 truncate tabular-nums">
         {showRank ? `#${idx + 1}` : ''}
         {showRank && item.year ? ' · ' : ''}
         {item.year || (item.type === 'series' ? 'Anime' : 'Filme')}
@@ -647,8 +661,8 @@ export const DiscoverView: React.FC<DiscoverViewProps> = React.memo(({
   ) => {
     if (items.length === 0) return null;
     return (
-      <section className="mb-8">
-        <div className="flex items-center justify-between gap-3 mb-3">
+      <section>
+        <div className="flex items-center justify-between gap-3 mb-2">
           <h2 className="font-display text-[17px] sm:text-[19px] font-bold text-white tracking-tight">
             {title}
           </h2>
@@ -661,30 +675,30 @@ export const DiscoverView: React.FC<DiscoverViewProps> = React.memo(({
             <ChevronRight className="w-3.5 h-3.5" />
           </button>
         </div>
-        <div className="flex gap-3 overflow-x-auto nuvio-scrollbar-hide -mx-4 px-4 sm:-mx-6 sm:px-6 lg:-mx-10 lg:px-10 pb-1">
+        <ElasticShelfTrack>
           {items.map((item) => (
             <button
               key={`shelf-${title}-${item.id}`}
               type="button"
               onClick={() => onOpenMeta(item)}
-              className="w-[118px] sm:w-[136px] shrink-0 flex flex-col cursor-pointer group text-left"
+              className="w-[122px] sm:w-[140px] shrink-0 flex flex-col cursor-pointer group text-left animix-card-press"
             >
               <PosterCover
                 item={item}
                 className="aspect-[2/3] rounded-xl"
                 imageClassName="transition-transform duration-300 group-hover:scale-[1.03]"
               />
-              <div className="mt-2 px-0.5 text-[12px] font-semibold text-white leading-snug line-clamp-2">
+              <div className="mt-1 px-0.5 text-[12px] font-semibold text-white leading-tight truncate">
                 {item.name}
               </div>
               {item.year && (
-                <div className="px-0.5 text-[11px] text-[#A3A3A8] mt-0.5 truncate tabular-nums">
+                <div className="px-0.5 text-[10.5px] text-[#A3A3A8] leading-tight mt-0.5 truncate tabular-nums">
                   {item.year}
                 </div>
               )}
             </button>
           ))}
-        </div>
+        </ElasticShelfTrack>
       </section>
     );
   };
@@ -692,17 +706,17 @@ export const DiscoverView: React.FC<DiscoverViewProps> = React.memo(({
   return (
     <div className="min-h-screen pt-[calc(4.75rem+var(--safe-top))] pb-[calc(7.5rem+var(--safe-bottom))] md:pb-16 px-4 sm:px-6 lg:px-10 max-w-[1440px] mx-auto">
       {/* Cabeçalho limpo */}
-      <div className="mb-5">
+      <div className="mb-3.5">
         <h1 className="font-display text-[26px] sm:text-[34px] font-bold tracking-tight text-white">
           Descobrir
         </h1>
-        <p className="text-[13px] text-[#A3A3A8] mt-1">
+        <p className="text-[13px] text-[#A3A3A8] mt-0.5">
           Explore catálogo, rankings oficiais e clássicos por década
         </p>
       </div>
 
       {/* Navegação principal segmentada (3 abas limpas) */}
-      <div className="grid grid-cols-3 gap-1 p-1 rounded-2xl bg-[#141416] border border-white/8 mb-4 max-w-md">
+      <div className="grid grid-cols-3 gap-1 p-1 rounded-2xl bg-[#141416] border border-white/8 mb-3 max-w-md">
         {(
           [
             { id: 'explore', label: 'Explorar' },
@@ -729,7 +743,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = React.memo(({
       </div>
 
       {/* Sub-barra contextual + Botão único de Filtros (Gênero / Faixa Etária) */}
-      <div className="flex items-center gap-2 mb-4">
+      <div className="flex items-center gap-2 mb-3">
         <div className="flex-1 min-w-0 flex items-center gap-2 overflow-x-auto nuvio-scrollbar-hide py-0.5">
           {section === 'explore' &&
             (
@@ -934,7 +948,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = React.memo(({
 
       {/* Prateleiras organizadas no modo Explorar -> Todos sem filtros */}
       {showExploreShelves && (
-        <div className="mb-8">
+        <div className="space-y-4 mb-4">
           {renderShelf('Em Alta na Temporada', exploreShelves.airing, () =>
             setExploreFilter('airing'),
           )}
@@ -948,7 +962,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = React.memo(({
       )}
 
       {/* Cabeçalho da grade principal (sem contador de títulos disponíveis) */}
-      <div className="flex items-baseline justify-between gap-4 mb-4">
+      <div className="flex items-baseline justify-between gap-4 mb-2.5">
         <div className="min-w-0">
           <h2 className="font-display text-[18px] sm:text-[21px] font-bold text-white tracking-tight truncate">
             {section === 'rankings'
@@ -1012,7 +1026,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = React.memo(({
       {/* Grade de pôsteres com rolagem infinita automática */}
       <section>
         {isLoadingGrid ? (
-          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3 sm:gap-4">
+          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-2 -mx-0.5 sm:mx-0 sm:gap-3">
             {Array.from({ length: 12 }).map((_, i) => (
               <div key={i} className="w-full">
                 <div className="w-full aspect-[2/3] rounded-xl bg-[#171717] border border-white/10 animix-shimmer" />
@@ -1060,7 +1074,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = React.memo(({
           </div>
         ) : (
           <>
-            <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 items-start gap-3 sm:gap-4">
+            <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 items-start gap-x-2 gap-y-3 -mx-0.5 sm:mx-0 sm:gap-x-3 sm:gap-y-3.5">
               {visibleItems.map((item, idx) =>
                 renderPosterCard(
                   item,

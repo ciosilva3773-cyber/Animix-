@@ -37,6 +37,7 @@ export const BUILT_IN_KITSU_ADDON: InstalledAddon = {
   enabled: true,
   installedAt: Date.now() - 86400000 * 14,
   isBuiltIn: true,
+  cannotDisable: true,
   manifest: {
     id: 'community.anime.kitsu',
     name: 'Anime Kitsu',
@@ -65,18 +66,16 @@ export const BUILT_IN_CINEMETA_ADDON: InstalledAddon = {
   enabled: true,
   installedAt: Date.now() - 86400000 * 13,
   isBuiltIn: true,
+  cannotDisable: true,
   manifest: {
     id: 'com.linvo.cinemeta',
     name: 'Cinemeta',
     version: '3.0.14',
     description: 'Catálogo oficial Stremio Cinemeta (com filtro estrito para animes).',
-    resources: ['catalog', 'meta'],
+    resources: ['meta'],
     types: ['movie', 'series'],
     idPrefixes: ['tt'],
-    catalogs: [
-      { type: 'series', id: 'top', name: 'Cinemeta Séries', extra: [{ name: 'search' }, { name: 'genre' }, { name: 'skip' }] },
-      { type: 'movie', id: 'top', name: 'Cinemeta Filmes', extra: [{ name: 'search' }, { name: 'genre' }, { name: 'skip' }] },
-    ],
+    catalogs: [],
   },
 };
 
@@ -86,6 +85,7 @@ export const BUILT_IN_ANIME_CATALOGS_ADDON: InstalledAddon = {
   enabled: true,
   installedAt: Date.now() - 86400000 * 12,
   isBuiltIn: true,
+  cannotDisable: true,
   manifest: {
     id: ANIME_CATALOGS_ADDON_ID,
     name: 'Anime Catalogs (PT-BR)',
@@ -154,12 +154,35 @@ export const BUILT_IN_M3UMUX_ADDON: InstalledAddon = {
   },
 };
 
+export const BUILT_IN_FROSTSTREAM_ADDON: InstalledAddon = {
+  id: 'com.froststream',
+  url: 'https://froststream.cc/usr_32c7f83e8c4cf3a2beb5/manifest.json',
+  enabled: true,
+  installedAt: Date.now() - 86400000 * 8,
+  isBuiltIn: true,
+  cannotDisable: true,
+  manifest: {
+    id: 'com.froststream',
+    name: 'FrostStream',
+    version: '2.5.1',
+    description:
+      'Filmes, séries e canais ao vivo com reprodução rapida, multiplas fontes para assistir, e sobretudo sem travamentos e com ótima qualidade. Aproveite sem interrupções.',
+    logo: 'https://froststream.dpdns.org/assets/logo.webp',
+    background: 'https://froststream.dpdns.org/assets/background.jpeg',
+    resources: ['catalog', 'meta', 'stream'],
+    types: ['movie', 'series', 'tv'],
+    catalogs: [],
+    idPrefixes: ['tt', 'cs:', 'tmdb:', 'rdc:'],
+  },
+};
+
 export const DEFAULT_INSTALLED_ADDONS: InstalledAddon[] = [
   BUILT_IN_KITSU_ADDON,
   BUILT_IN_ANIME_CATALOGS_ADDON,
   BUILT_IN_CINEMETA_ADDON,
   BUILT_IN_FENIXFLIX_ADDON,
   BUILT_IN_M3UMUX_ADDON,
+  BUILT_IN_FROSTSTREAM_ADDON,
 ];
 
 export function mergeDefaultAddons(existing: InstalledAddon[] = []): InstalledAddon[] {
@@ -185,6 +208,14 @@ export function mergeDefaultAddons(existing: InstalledAddon[] = []): InstalledAd
       current.push({ ...def });
     }
   });
+  // Garante que o Cinemeta nunca tenha catálogos ativos no app
+  const cinemetaIdx = current.findIndex((a) => a.id === 'com.linvo.cinemeta');
+  if (cinemetaIdx >= 0) {
+    current[cinemetaIdx].manifest.catalogs = [];
+    current[cinemetaIdx].manifest.resources = current[cinemetaIdx].manifest.resources.filter(
+      (r) => r !== 'catalog',
+    );
+  }
   return current;
 }
 

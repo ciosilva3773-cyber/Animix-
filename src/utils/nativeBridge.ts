@@ -25,6 +25,8 @@ interface AnimixNativeBridge {
   deleteInAppDownload?: (id: string, localPath: string) => boolean;
   downloadAndInstallApk?: (url: string) => void;
   openExternalBrowser?: (url: string) => boolean;
+  openCastSettings?: () => boolean;
+  castMediaIntent?: (url: string, title: string, mimeType: string) => boolean;
   consumePendingOAuthCallback?: () => string;
   nativeOAuthHttpRequest?: (
     requestId: string,
@@ -255,6 +257,24 @@ export function openExternalBrowserNative(url: string): boolean {
     }
   }
   return false;
+}
+
+export function openCastSettingsNative(): boolean {
+  if (typeof window === 'undefined' || !window.AnimixNative?.openCastSettings) return false;
+  try {
+    return Boolean(window.AnimixNative.openCastSettings());
+  } catch {
+    return false;
+  }
+}
+
+export function castMediaIntentNative(url: string, title: string, mimeType: string): boolean {
+  if (typeof window === 'undefined' || !url || !window.AnimixNative?.castMediaIntent) return false;
+  try {
+    return Boolean(window.AnimixNative.castMediaIntent(url, title, mimeType));
+  } catch {
+    return false;
+  }
 }
 
 export function consumePendingOAuthCallback(): string | null {

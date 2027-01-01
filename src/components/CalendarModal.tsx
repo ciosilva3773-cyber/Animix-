@@ -10,6 +10,22 @@ interface CalendarModalProps {
   onOpenSeries: (type: MediaType, metaId: string) => void;
 }
 
+export function formatCalendarSubtitle(entry: CalendarEntry): string {
+  const season = entry.seasonNumber || 1;
+  const ep = entry.episodeNumber;
+  const isContinuousLongRunner = season === 1 && ep > 40;
+  const baseTag = isContinuousLongRunner ? `Episódio ${ep}` : `T${season} E${ep}`;
+
+  const rawTitle = (entry.episodeTitle || '').trim();
+  const isGenericTitle =
+    !rawTitle ||
+    /^epis[oó]dio\s*\d+$/i.test(rawTitle) ||
+    /^episode\s*\d+$/i.test(rawTitle) ||
+    rawTitle === `Ep. ${ep}`;
+
+  return isGenericTitle ? baseTag : `${baseTag} · ${rawTitle}`;
+}
+
 export const CalendarModal: React.FC<CalendarModalProps> = ({
   entries,
   onClose,
@@ -70,7 +86,7 @@ export const CalendarModal: React.FC<CalendarModalProps> = ({
                     {entry.seriesName}
                   </div>
                   <div className="text-[12px] text-[#A3A3A8] truncate">
-                    T{entry.seasonNumber} E{entry.episodeNumber} · {entry.episodeTitle}
+                    {formatCalendarSubtitle(entry)}
                   </div>
                   <div className="text-[11px] text-[#6E6E73] mt-0.5">
                     {entry.airDate} {entry.airTime ? `· ${entry.airTime}` : ''}

@@ -14,10 +14,12 @@ import {
 } from './types/nuvio';
 import { useNuvioStore } from './store/useNuvioStore';
 import { useWatchParty } from './hooks/useWatchParty';
+import { useVerticalElasticScroll } from './hooks/useElasticOverscroll';
 import { buildDemoStreamsForMeta, HERO_IDS } from './data/seedCatalog';
 import { resolveStreamsForAnime } from './services/stremio';
 import { openMagnetLink, resolveOfflinePlaybackUrl } from './services/downloadService';
 import { fetchQuickEpisodesFromAniZip, normalizeSeriesKey } from './services/xperienceAnime';
+import { isUnreleasedAnime } from './utils/animeStatus';
 import { FloatingNav } from './components/FloatingNav';
 import { HomeView } from './components/HomeView';
 import { SearchView } from './components/SearchView';
@@ -87,6 +89,7 @@ export default function App() {
   const [activeFolder, setActiveFolder] = useState<XperienceFolder | null>(null);
   const [resolvingMeta, setResolvingMeta] = useState(false);
   const [settingsPanelRequest, setSettingsPanelRequest] = useState<SettingsPanel | undefined>(undefined);
+  const [settingsPanel, setSettingsPanel] = useState<SettingsPanel>('root');
   const [heroRotationSeed] = useState<number>(
     () => Math.floor(Date.now() / (1000 * 60 * 5)) + Math.floor(Math.random() * 97),
   );
@@ -102,9 +105,27 @@ export default function App() {
   const detailsOpenRafRef = useRef<number | null>(null);
   const appRevealTimerRef = useRef<number | null>(null);
   const routeStageRef = useRef<HTMLDivElement | null>(null);
+  const mainContentRef = useRef<HTMLElement | null>(null);
   const navStageRef = useRef<HTMLDivElement | null>(null);
   const routeScrimRef = useRef<HTMLDivElement | null>(null);
   const detailsOverlayRef = useRef<HTMLDivElement | null>(null);
+  const elasticBlocked = Boolean(
+    profileGateOpen ||
+      selectedMeta ||
+      activeFolder ||
+      showCalendar ||
+      showDownloads ||
+      selectedPersonId ||
+      partyMeta ||
+      streamsTarget ||
+      showProfileSwitcher ||
+      playerLaunch,
+  );
+  useVerticalElasticScroll(mainContentRef, {
+    disabled: elasticBlocked,
+    maxPull: 22,
+    resistance: 155,
+  });
   const swipeStateRef = useRef<{
     active: boolean;
     decided: boolean;
@@ -316,10 +337,22 @@ export default function App() {
   }, [closeDetails, clearInlineRouteStyles]);
 
   useEffect(() => {
-    if (selectedTab !== 'settings' && settingsPanelRequest) {
-      setSettingsPanelRequest(undefined);
+    if (settingsPanelRequest) {
+      setSettingsPanel(settingsPanelRequest);
     }
-  }, [selectedTab, settingsPanelRequest]);
+  }, [settingsPanelRequest]);
+
+  useEffect(() => {
+    if (selectedTab !== 'settings') {
+      if (settingsPanelRequest) {
+        setSettingsPanelRequest(undefined);
+      }
+      if (settingsPanel !== 'root') {
+        setSettingsPanel('root');
+        tabScrollRef.current.settings = 0;
+      }
+    }
+  }, [selectedTab, settingsPanelRequest, settingsPanel]);
 
   useEffect(() => {
     const handleBack = () => {
@@ -341,6 +374,8 @@ export default function App() {
         setSelectedPersonId(null);
       } else if (selectedMeta && !detailsClosing) {
         closeDetails();
+      } else if (selectedTab === 'settings' && settingsPanel !== 'root') {
+        setSettingsPanel('root');
       } else if (selectedTab !== 'home') {
         navigateToTab('home');
       } else {
@@ -379,6 +414,7 @@ export default function App() {
     detailsClosing,
     closeDetails,
     selectedTab,
+    settingsPanel,
     navigateToTab,
   ]);
 
@@ -401,7 +437,11 @@ export default function App() {
     ];
     const sectionItemsById = new Map(store.homeSections.map((s) => [s.id, s.items]));
     const rowLists = priorityRowIds
-      .map((id) => (sectionItemsById.get(id) ?? []).filter((m) => Boolean(m.background || m.poster)))
+      .map((id) =>
+        (sectionItemsById.get(id) ?? []).filter(
+          (m) => Boolean(m.background || m.poster) && !isUnreleasedAnime(m),
+        ),
+      )
       .filter((arr) => arr.length > 0);
 
     // Intercala itens de diferentes fileiras ao vivo para evitar repetição fixa
@@ -944,7 +984,7 @@ export default function App() {
           stageMasked ? 'opacity-0 invisible pointer-events-none' : ''
         } ${appRevealing ? 'animix-app-reveal' : ''}`}
       >
-        <main>
+        <main ref={mainContentRef}>
           <div
             className={selectedTab === 'home' ? 'animix-tab-panel block' : 'hidden'}
             aria-hidden={selectedTab !== 'home'}
@@ -1073,6 +1113,8 @@ export default function App() {
                 onOpenDownloads={handleOpenDownloads}
                 onOpenParty={handleOpenParty}
                 initialPanel={settingsPanelRequest}
+                currentPanel={settingsPanel}
+                onPanelChange={setSettingsPanel}
                 updater={updater}
               />
             </div>
@@ -1126,6 +1168,7 @@ export default function App() {
                 meta={selectedMeta}
                 relatedItems={relatedItems}
                 people={store.people}
+                addons={store.addons}
                 libraryStatus={store.getLibraryStatus(selectedMeta.id)}
                 continueWatchingItem={store.getContinueWatchingForMeta(selectedMeta.id)}
                 isWatched={store.isWatched}
@@ -1338,6 +1381,7 @@ export default function App() {
         onInstallApk={updater.installApkUpdate}
         onOpenUpdatesPanel={() => {
           setPartyMeta(null);
+          tabScrollRef.current.settings = 0;
           setSettingsPanelRequest('updates');
           navigateToTab('settings');
         }}

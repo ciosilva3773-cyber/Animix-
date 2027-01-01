@@ -213,3 +213,15 @@ test('filterAndRankStreamsForEpisode matches imdbSeason streams like T05 EP01 fo
   assert.deepEqual(res.matched.map((s) => s.id), ['owari']);
   assert.deepEqual(res.mismatched.map((s) => s.id), ['wrongSeason']);
 });
+
+test('parseStreamEpisodeTags parses FrostStream middle-dot T01·E01 format cleanly', () => {
+  const parsed = parseStreamEpisodeTags({
+    title: 'FrostStream 720p',
+    subtitle: '🎬 Naruto · 🥏 T01·E01 · 🍥 Otakulogia · 🌎 Português',
+    url: 'https://froststream.cc/series/v1.abc',
+  });
+  assert.deepEqual(parsed.seasons, [1]);
+  assert.deepEqual(parsed.episodes, [1]);
+  assert.equal(parsed.hasExplicitSeason, true);
+  assert.equal(parsed.hasExplicitEpisode, true);
+});

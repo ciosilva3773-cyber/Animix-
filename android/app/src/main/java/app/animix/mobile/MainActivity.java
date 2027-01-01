@@ -741,6 +741,58 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
+        public boolean openCastSettings() {
+            runOnUiThread(() -> {
+                try {
+                    Intent castIntent = new Intent(Settings.ACTION_CAST_SETTINGS);
+                    castIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(castIntent);
+                } catch (Exception e) {
+                    try {
+                        Intent fallback = new Intent(Settings.ACTION_DISPLAY_SETTINGS);
+                        fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(fallback);
+                    } catch (Exception ignored) {
+                        Toast.makeText(
+                            MainActivity.this,
+                            "Abra as configurações de Transmissão do seu celular.",
+                            Toast.LENGTH_SHORT
+                        ).show();
+                    }
+                }
+            });
+            return true;
+        }
+
+        @JavascriptInterface
+        public boolean castMediaIntent(final String rawUrl, final String title, final String mimeType) {
+            if (rawUrl == null) return false;
+            final String clean = rawUrl.trim();
+            if (!clean.startsWith("https://") && !clean.startsWith("http://")) {
+                return false;
+            }
+            final String resolvedMime = (mimeType != null && !mimeType.trim().isEmpty())
+                ? mimeType.trim()
+                : "video/*";
+            runOnUiThread(() -> {
+                try {
+                    Intent viewIntent = new Intent(Intent.ACTION_VIEW);
+                    viewIntent.setDataAndType(Uri.parse(clean), resolvedMime);
+                    if (title != null && !title.trim().isEmpty()) {
+                        viewIntent.putExtra("title", title.trim());
+                        viewIntent.putExtra(Intent.EXTRA_TITLE, title.trim());
+                    }
+                    Intent chooser = Intent.createChooser(viewIntent, "Transmitir vídeo com...");
+                    chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(chooser);
+                } catch (Exception e) {
+                    openExternalUrl(clean);
+                }
+            });
+            return true;
+        }
+
+        @JavascriptInterface
         public String consumePendingOAuthCallback() {
             String url = pendingOAuthCallbackUrl;
             pendingOAuthCallbackUrl = null;

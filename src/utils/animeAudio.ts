@@ -296,6 +296,15 @@ const RAW_DUBBED_ANIMES = [
   'clevatess',
   'the fragrant flower blooms with dignity',
   'kaoru hana wa rin to saku',
+  'firefly wedding',
+  'hotaru no yomeiri',
+  'casamento de vaga lume',
+  'casamento de vagalumes',
+  'casamento dos vagalumes',
+  'casamento dos vaga lumes',
+  'saga of tanya the evil',
+  'youjo senki',
+  'a saga de tanya the evil',
 
   // Filmes e Clássicos (PT-BR Dub)
   'your name',
@@ -353,6 +362,103 @@ const NORMALIZED_DUBBED_PREFIXES = Array.from(NORMALIZED_DUBBED_ANIMES).filter(
   (t) => t.length >= 4,
 );
 
+const DYNAMIC_DUBBED_STORAGE_KEY = 'animix_dynamic_dubbed_v1';
+const DYNAMIC_DUBBED_IDS = new Set<string>();
+const DYNAMIC_DUBBED_TITLES = new Set<string>();
+
+if (typeof window !== 'undefined') {
+  try {
+    const raw = localStorage.getItem(DYNAMIC_DUBBED_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as { ids?: string[]; titles?: string[] };
+      if (Array.isArray(parsed.ids)) {
+        parsed.ids.forEach((id) => {
+          if (id) DYNAMIC_DUBBED_IDS.add(id);
+        });
+      }
+      if (Array.isArray(parsed.titles)) {
+        parsed.titles.forEach((t) => {
+          const norm = normalizeTitleKey(t);
+          if (norm) DYNAMIC_DUBBED_TITLES.add(norm);
+        });
+      }
+    }
+  } catch {
+    // ignore storage load
+  }
+}
+
+/**
+ * Registra dinamicamente um anime como tendo dublagem PT-BR (descoberto via streams de extensões).
+ */
+export function registerDubbedAnime(metaId?: string, title?: string): void {
+  let changed = false;
+  if (metaId && !DYNAMIC_DUBBED_IDS.has(metaId)) {
+    DYNAMIC_DUBBED_IDS.add(metaId);
+    changed = true;
+  }
+  if (title) {
+    const norm = normalizeTitleKey(title);
+    if (norm && !DYNAMIC_DUBBED_TITLES.has(norm)) {
+      DYNAMIC_DUBBED_TITLES.add(norm);
+      changed = true;
+    }
+  }
+  if (changed && typeof window !== 'undefined') {
+    try {
+      const payload = {
+        ids: Array.from(DYNAMIC_DUBBED_IDS),
+        titles: Array.from(DYNAMIC_DUBBED_TITLES),
+      };
+      localStorage.setItem(DYNAMIC_DUBBED_STORAGE_KEY, JSON.stringify(payload));
+      window.dispatchEvent(
+        new CustomEvent('animix-audio-updated', { detail: { metaId, title } }),
+      );
+    } catch {
+      // ignore storage error
+    }
+  }
+}
+
+/**
+ * Verifica se um stream individual possui áudio dublado em português ou dual audio.
+ */
+export function isStreamDubbedInPortuguese(st: StreamItem): boolean {
+  const audioField = (st.audio || '').toLowerCase();
+  const raw = `${audioField} ${st.title || ''} ${st.subtitle || ''} ${st.providerTag || ''}`.toLowerCase();
+
+  if (/\b(somente legendado|apenas legendado|only sub|no dub|sem dublagem)\b/i.test(raw)) {
+    return false;
+  }
+
+  // Palavras explícitas de áudio dublado / dual / multi-áudio
+  if (
+    /\b(dublado|dubbed|dub|dual|dual[\s._-]*audio|multi[\s._-]*audio|[aá]udio\s*(?:pt|br|portugu[eê]s))\b/i.test(raw)
+  ) {
+    return true;
+  }
+
+  // Nome de arquivo/URL explicitamente marcado como dublado ou dual-audio
+  if (st.url && /(?:^|[/_\-.])(dublado|dual[\s._-]*audio)(?:[/_\-.]|$)/i.test(st.url)) {
+    return true;
+  }
+
+  // Se o texto indica legendado/sub sem mencionar dublagem, não classifica como dublado (mesmo com 🇧🇷 / PT-BR)
+  if (/\b(legendado|leg|subbed|subtitles?|legendas?)\b/i.test(raw)) {
+    return false;
+  }
+
+  // Se o campo dedicado de áudio ou o texto (sem legendado/sub) indicar explicitamente PT-BR / Português (ex.: FrostStream "🌎 Português")
+  if (
+    /\b(pt-?br|portugu[eê]s|brazilian)\b/i.test(audioField) ||
+    /(?:🌎|🇧🇷|🔊|audio)\s*portugu[eê]s\b/i.test(raw)
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
 export interface AnimeAudioStatus {
   hasDub: boolean;
   badgeLabel: string; // 'Dublado' | 'Legendado'
@@ -381,32 +487,34 @@ export function resolveAnimeAudioStatus(
   meta: Partial<MetaPreview> & { name: string },
   cachedStreams?: StreamItem[] | null,
 ): AnimeAudioStatus {
-  // 1. Verifica se já veio marcado explicitamente com DUB em audioTags
+  // 1. Verifica se foi registrado dinamicamente por stream dublado
+  if (meta.id && DYNAMIC_DUBBED_IDS.has(meta.id)) {
+    return DUBBED_STATUS;
+  }
+
+  // 2. Verifica se já veio marcado explicitamente com DUB em audioTags
   if (meta.audioTags?.some((t) => /dub|dublado/i.test(t))) {
     return DUBBED_STATUS;
   }
 
-  // 2. Se houver streams carregados no cache, verifica se alguma fonte possui áudio dublado ou dual
+  // 3. Se houver streams carregados no cache, verifica se alguma fonte possui áudio dublado ou dual
   if (cachedStreams && cachedStreams.length > 0) {
-    const hasDubStream = cachedStreams.some((st) => {
-      const raw = `${st.audio || ''} ${st.title || ''} ${st.subtitle || ''} ${st.providerTag || ''}`.toLowerCase();
-      return (
-        /\b(dublado|dub|dual|pt-?br|portugu[eê]s|brazilian)\b/i.test(raw) &&
-        !/\b(somente legendado|only sub)\b/i.test(raw)
-      );
-    });
+    const hasDubStream = cachedStreams.some(isStreamDubbedInPortuguese);
     if (hasDubStream) {
+      if (meta.id || meta.name) {
+        registerDubbedAnime(meta.id, meta.name);
+      }
       return DUBBED_STATUS;
     }
   }
 
-  // 3. Verifica correspondência normalizada no catálogo de animes com dublagem oficial brasileira
+  // 4. Verifica correspondência normalizada no catálogo estático e dinâmico
   const candidates: string[] = [meta.name, ...(meta.altTitles ?? [])];
   for (const title of candidates) {
     if (!title) continue;
     const norm = normalizeTitleKey(title);
     if (!norm) continue;
-    if (NORMALIZED_DUBBED_ANIMES.has(norm)) {
+    if (DYNAMIC_DUBBED_TITLES.has(norm) || NORMALIZED_DUBBED_ANIMES.has(norm)) {
       return DUBBED_STATUS;
     }
     for (const known of NORMALIZED_DUBBED_PREFIXES) {

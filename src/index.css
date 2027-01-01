@@ -24,6 +24,8 @@
   --nuvio-font-display: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
   --nuvio-font-body: "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
   --nuvio-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --animix-spring: cubic-bezier(0.22, 1.14, 0.36, 1);
+  --animix-spring-soft: cubic-bezier(0.22, 1.07, 0.36, 1);
   --animix-safe-top: 0px;
   --animix-safe-bottom: 0px;
   --animix-safe-left: 0px;
@@ -299,7 +301,7 @@
 .nv-card {
   background: var(--nuvio-surface);
   border: 1px solid var(--nuvio-border);
-  transition: transform 0.2s cubic-bezier(0.2, 0, 0, 1), border-color 0.2s ease;
+  transition: transform 280ms var(--animix-spring), border-color 200ms ease;
 }
 
 .nv-card:hover {
@@ -307,13 +309,15 @@
 }
 
 .nv-card:active {
-  transform: scale(0.985);
+  transform: scale(0.968);
+  transition-duration: 120ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .nv-btn-primary {
   background: var(--nuvio-text);
   color: #090909;
-  transition: transform 0.16s ease, opacity 0.16s ease;
+  transition: transform 240ms var(--animix-spring), opacity 160ms ease;
 }
 
 .nv-btn-primary:hover {
@@ -321,7 +325,9 @@
 }
 
 .nv-btn-primary:active {
-  transform: scale(0.975);
+  transform: scale(0.962);
+  transition-duration: 110ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .rank-num {
@@ -361,7 +367,7 @@
 
 .animix-section-row {
   content-visibility: auto;
-  contain-intrinsic-size: 270px;
+  contain-intrinsic-size: auto 260px;
 }
 
 .preview-zoom {
@@ -514,10 +520,12 @@
 
 @keyframes animixTabCrossfade {
   0% {
-    opacity: 0.45;
+    opacity: 0.4;
+    transform: translate3d(0, 11px, 0) scale(0.986);
   }
   100% {
     opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 
@@ -542,19 +550,19 @@
 }
 
 .animate-nuvio-fade {
-  animation: nuvioFadeIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: nuvioFadeIn 240ms var(--animix-spring-soft) both;
 }
 
 .animate-nuvio-sheet {
-  animation: nuvioSheetUp 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: nuvioSheetUp 320ms var(--animix-spring-soft) both;
 }
 
 .animate-nuvio-tab {
-  animation: nuvioTabIn 190ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: nuvioTabIn 220ms var(--animix-spring-soft) both;
 }
 
 .animate-animix-page {
-  animation: animixPageEnter 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: animixPageEnter 290ms var(--animix-spring-soft) both;
   will-change: transform, opacity;
 }
 
@@ -568,25 +576,38 @@
 
 .animix-card-press {
   transition:
-    transform 190ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 280ms var(--animix-spring),
     opacity 160ms ease,
     border-color 180ms ease;
   will-change: transform;
 }
 
 .animix-card-press:active {
-  transform: scale(0.955);
+  transform: scale(0.958);
+  transition-duration: 115ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.animix-nav-tap {
+  transition: transform 240ms var(--animix-spring), color 150ms ease;
+}
+
+.animix-nav-tap:active {
+  transform: scale(0.9);
+  transition-duration: 100ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .animix-tab-panel {
-  animation: animixTabCrossfade 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: animixTabCrossfade 310ms var(--animix-spring) both;
+  will-change: transform, opacity;
 }
 
 .animix-route-stage {
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
   transform: translate3d(0, 0, 0);
-  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 310ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .animix-route-stage[data-pushed='true'] {
@@ -602,7 +623,7 @@
   pointer-events: none;
   opacity: 0;
   will-change: opacity;
-  transition: opacity 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: opacity 290ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .animix-route-scrim[data-open='true'] {
@@ -619,12 +640,12 @@
   overscroll-behavior-y: contain;
   -webkit-overflow-scrolling: touch;
   background-color: var(--nuvio-bg);
-  border-left: 1px solid rgba(255, 255, 255, 0.06);
+  border: none;
   will-change: transform;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
   transform: translate3d(100%, 0, 0);
-  transition: transform 250ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 310ms var(--animix-spring-soft);
 }
 
 .animix-route-push[data-open='true'] {
@@ -637,7 +658,7 @@
 }
 
 .animix-detail-swap {
-  animation: animixTabCrossfade 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: animixTabCrossfade 220ms var(--animix-spring-soft) both;
 }
 
 /* Pílula deslizante/arrastável estilo vidro líquido na barra de navegação */
@@ -660,8 +681,8 @@
   transform-origin: center center;
   will-change: transform;
   transition:
-    transform 340ms cubic-bezier(0.22, 1.18, 0.36, 1),
-    width 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 380ms cubic-bezier(0.22, 1.22, 0.36, 1),
+    width 300ms var(--animix-spring-soft),
     opacity 180ms ease,
     background 180ms ease,
     border-color 180ms ease,
@@ -1173,7 +1194,10 @@
   .animix-route-scrim,
   .animix-route-push,
   .animix-nav-pill,
-  .animix-card-press {
+  .animix-nav-tap,
+  .animix-card-press,
+  .nv-card,
+  .nv-btn-primary {
     transition: none;
   }
 

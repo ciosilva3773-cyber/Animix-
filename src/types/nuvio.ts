@@ -332,6 +332,8 @@ export interface PlayerSettings {
   endsAtEnabled: boolean;
   defaultQuality: 'auto' | '4K' | '1080p' | '720p';
   autoEnableSubtitles?: boolean;
+  hideCastButton?: boolean;
+  hidePartyButton?: boolean;
   preferredSubtitleLang: string;
   preferredAudioLang: string;
   rememberPlaybackSpeed: boolean;

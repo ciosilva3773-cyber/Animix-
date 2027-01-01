@@ -23,6 +23,7 @@ import {
 } from './xperienceAnime';
 import { classifyAnimeAgeRating } from '../utils/ageRating';
 import { formatSubtitleLang, isPortugueseSubLang } from '../utils/subtitles';
+import { isStreamDubbedInPortuguese, registerDubbedAnime } from '../utils/animeAudio';
 import {
   FilteredStreamsResult,
   addonSupportsVideoId,
@@ -323,7 +324,8 @@ export async function fetchAddonStreams(
     streamAddons.map(async (addon) => {
       const base = addonBaseUrl(addon.url);
       const endpoint = `${base}/stream/${encodeURIComponent(type)}/${encodeURIComponent(videoId)}.json`;
-      const res = await fetch(endpoint, { signal: createTimeoutSignal(5500) });
+      const timeoutMs = addon.id === 'com.froststream' ? 16000 : 7500;
+      const res = await fetch(endpoint, { signal: createTimeoutSignal(timeoutMs) });
       if (!res.ok) return [] as StreamItem[];
       const data = (await res.json()) as { streams?: Array<Record<string, unknown>> };
       if (!Array.isArray(data.streams)) return [];
@@ -884,6 +886,20 @@ export function clearStreamCacheForEpisode(
   }
 }
 
+export function peekCachedStreamsForMeta(metaId: string): StreamItem[] | null {
+  if (!metaId) return null;
+  const collected: StreamItem[] = [];
+  const marker = `:${metaId}:`;
+  const now = Date.now();
+  for (const [key, entry] of streamResolutionCache.entries()) {
+    if (now - entry.ts >= STREAM_CACHE_TTL_MS) continue;
+    if (key.includes(marker) && entry.streams.length > 0) {
+      collected.push(...entry.streams);
+    }
+  }
+  return collected.length > 0 ? collected : null;
+}
+
 if (typeof window !== 'undefined') {
   window.addEventListener('animix-cache-cleared', () => {
     streamResolutionCache.clear();
@@ -1038,11 +1054,8 @@ async function resolveRawStreamsForAnime(
 
   // Ordena streams priorizando Dual Áudio / Dublado PT-BR e resolução 1080p
   allFoundStreams.sort((a, b) => {
-    const aText = `${a.title} ${a.subtitle}`.toLowerCase();
-    const bText = `${b.title} ${b.subtitle}`.toLowerCase();
-
-    const aDub = aText.includes('dublado') || aText.includes('dual');
-    const bDub = bText.includes('dublado') || bText.includes('dual');
+    const aDub = isStreamDubbedInPortuguese(a);
+    const bDub = isStreamDubbedInPortuguese(b);
     if (aDub && !bDub) return -1;
     if (!aDub && bDub) return 1;
 
@@ -1057,6 +1070,9 @@ async function resolveRawStreamsForAnime(
 
   if (allFoundStreams.length > 0) {
     streamResolutionCache.set(cacheKey, { ts: Date.now(), streams: allFoundStreams });
+    if (allFoundStreams.some(isStreamDubbedInPortuguese)) {
+      registerDubbedAnime(meta.id, meta.name);
+    }
   }
 
   return allFoundStreams;

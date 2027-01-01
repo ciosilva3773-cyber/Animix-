@@ -22,6 +22,7 @@ import {
   getMediaYear,
   isCompatibleSeasonRelation,
   normalizeSeriesKey,
+  parseAnimeSeasonFromTitle,
   sharesSeriesStem,
   stripSeasonSuffix,
 } from '../utils/animeSeasons';
@@ -31,6 +32,7 @@ export {
   filterReleasedSeasons,
   isCompatibleSeasonRelation,
   normalizeSeriesKey,
+  parseAnimeSeasonFromTitle,
   stripSeasonSuffix,
 };
 
@@ -955,13 +957,14 @@ function buildCalendarFromLists(lists: MetaPreview[][]): CalendarEntry[] {
     const dt = new Date(anime.nextAiringAt * 1000);
     const isoDate = dt.toISOString().slice(0, 10);
     const airTime = dt.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    const detectedSeason = parseAnimeSeasonFromTitle(anime.name) || 1;
     calendar.push({
       id: `cal:${anime.id}:${anime.nextAiringEpisode}`,
       metaId: anime.id,
       type: anime.type,
       seriesName: anime.name,
       episodeTitle: `Episódio ${anime.nextAiringEpisode}`,
-      seasonNumber: 1,
+      seasonNumber: detectedSeason,
       episodeNumber: anime.nextAiringEpisode,
       airDate: isoDate,
       airTime,
@@ -1249,6 +1252,9 @@ export async function fetchAiringCalendarForLibrary(
                 type
                 format
                 status
+                title { english romaji native }
+                coverImage { extraLarge large }
+                bannerImage
                 nextAiringEpisode { episode airingAt }
               }
             }
@@ -1273,6 +1279,9 @@ export async function fetchAiringCalendarForLibrary(
                 type
                 format
                 status
+                title { english romaji native }
+                coverImage { extraLarge large }
+                bannerImage
                 nextAiringEpisode { episode airingAt }
               }
             }
@@ -1316,6 +1325,9 @@ export async function fetchAiringCalendarForLibrary(
 
     // Verifica o próximo episódio do próprio título ou de continuação em exibição
     let nextEp = media.nextAiringEpisode;
+    let targetMediaNode: AniListMedia = media;
+    let isSequel = false;
+
     if (!nextEp?.airingAt || !nextEp?.episode) {
       const sequelEdge = (media.relations?.edges ?? []).find(
         (e) =>
@@ -1324,11 +1336,46 @@ export async function fetchAiringCalendarForLibrary(
           e.node?.nextAiringEpisode?.airingAt &&
           e.node?.nextAiringEpisode?.episode,
       );
-      nextEp = sequelEdge?.node?.nextAiringEpisode;
+      if (sequelEdge?.node?.nextAiringEpisode) {
+        nextEp = sequelEdge.node.nextAiringEpisode;
+        targetMediaNode = sequelEdge.node as AniListMedia;
+        isSequel = true;
+      }
     }
 
     if (!nextEp?.airingAt || !nextEp?.episode) continue;
     seenMeta.add(libItem.metaId);
+
+    // Determina a numeração real da temporada a partir dos títulos da biblioteca e metadados
+    const candidateTitles = [
+      libItem.name,
+      targetMediaNode.title?.english,
+      targetMediaNode.title?.romaji,
+      media.title?.english,
+      media.title?.romaji,
+    ].filter(Boolean) as string[];
+
+    let detectedSeason: number | null = null;
+    for (const title of candidateTitles) {
+      const parsed = parseAnimeSeasonFromTitle(title);
+      if (parsed !== null) {
+        detectedSeason = parsed;
+        break;
+      }
+    }
+
+    if (detectedSeason === null) {
+      const prequels = (media.relations?.edges ?? []).filter(
+        (e) => e.relationType === 'PREQUEL' && e.node?.type === 'ANIME',
+      );
+      if (prequels.length > 0) {
+        detectedSeason = prequels.length + 1;
+      } else if (isSequel) {
+        detectedSeason = 2;
+      }
+    }
+
+    const finalSeason = detectedSeason && detectedSeason > 0 ? detectedSeason : 1;
 
     const dt = new Date(nextEp.airingAt * 1000);
     const isoDate = dt.toISOString().slice(0, 10);
@@ -1338,14 +1385,14 @@ export async function fetchAiringCalendarForLibrary(
       id: `cal:${libItem.metaId}:${nextEp.episode}`,
       metaId: libItem.metaId,
       type: libItem.type,
-      seriesName: libItem.name || media.title?.english || media.title?.romaji || 'Anime',
+      seriesName: libItem.name || targetMediaNode.title?.english || targetMediaNode.title?.romaji || 'Anime',
       episodeTitle: `Episódio ${nextEp.episode}`,
-      seasonNumber: 1,
+      seasonNumber: finalSeason,
       episodeNumber: nextEp.episode,
       airDate: isoDate,
       airTime,
-      poster: libItem.poster || media.coverImage?.extraLarge || media.coverImage?.large || undefined,
-      background: libItem.background || media.bannerImage || libItem.poster || undefined,
+      poster: libItem.poster || targetMediaNode.coverImage?.extraLarge || targetMediaNode.coverImage?.large || undefined,
+      background: libItem.background || targetMediaNode.bannerImage || libItem.poster || undefined,
       watched: false,
       _airingAt: nextEp.airingAt,
     });
@@ -2734,7 +2781,14 @@ function mapKitsuToMeta(node: KitsuAnimeNode, forcedAgeRating: string): MetaPrev
     imdbRating: score10,
     ratings: score10 ? { imdb: score10 } : undefined,
     certification: forcedAgeRating,
-    status: attr.status === 'current' ? 'Simulcast' : undefined,
+    status:
+      attr.status === 'current'
+        ? 'Simulcast'
+        : attr.status === 'upcoming' || attr.status === 'unreleased' || attr.status === 'tba'
+          ? 'Em breve'
+          : attr.status === 'finished'
+            ? 'Finalizado'
+            : undefined,
     totalEpisodes: attr.episodeCount ?? undefined,
     runtime: formatDurationLabel(attr.episodeLength, isMovie, attr.episodeCount),
     formatLabel: isMovie ? 'FILME' : 'ANIME',
@@ -2971,6 +3025,7 @@ export async function fetchDiscoverKitsuBrowsePage(options?: {
   genre?: string;
   format?: 'MOVIE' | 'TV';
   airingOnly?: boolean;
+  upcomingOnly?: boolean;
   offset?: number;
   limit?: number;
 }): Promise<{ items: MetaPreview[]; hasMore: boolean; nextOffset: number }> {
@@ -2978,6 +3033,7 @@ export async function fetchDiscoverKitsuBrowsePage(options?: {
   const genreSlug = genre ? KITSU_GENRE_SLUG_MAP[genre] || '' : '';
   const format = options?.format;
   const airingOnly = Boolean(options?.airingOnly);
+  const upcomingOnly = Boolean(options?.upcomingOnly);
   const offset = Math.max(0, Math.floor(options?.offset ?? 0));
   const limit = Math.min(20, Math.max(10, options?.limit ?? 20));
 
@@ -2986,6 +3042,7 @@ export async function fetchDiscoverKitsuBrowsePage(options?: {
   if (format === 'MOVIE') params.push('filter[subtype]=movie');
   if (format === 'TV') params.push('filter[subtype]=TV');
   if (airingOnly) params.push('filter[status]=current');
+  else if (upcomingOnly) params.push('filter[status]=upcoming');
 
   const offsets = [offset, offset + limit];
   const urls = offsets.map(
