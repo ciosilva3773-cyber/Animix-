@@ -517,11 +517,15 @@ interface AniZipMappings {
   kitsuId?: number;
   malId?: number;
   anilistId?: number;
+  type?: string;
 }
 
 // Padrões explícitos de obras não-anime (live-action, dorama, novela, documentário, paródias Lego etc.)
 const NON_ANIME_TITLE_RE =
   /\b(live[\s._-]*action|dorama|k[\s._-]*drama|j[\s._-]*drama|c[\s._-]*drama|telenovela|novela|reality[\s._-]*show|talk[\s._-]*show|document[aá]rio|documentary|making[\s._-]*of|behind[\s._-]*the[\s._-]*scenes|stage[\s._-]*play|musical|concert|show[\s._-]*ao[\s._-]*vivo|podcast)\b/i;
+
+const NON_MAIN_ANIME_SEARCH_RE =
+  /\b(live[\s._-]*on[\s._-]*stage|stage[\s._-]*play|mini[\s._-]*anime|bonus\s+content|picture\s+drama|abridged|reaction|minecraft|special\s+preview|fan\s+wai\s+pian|tebie\s+pian|zhaoxiangguan\s+de\s+richang|tribute|parody)\b/i;
 
 const ANIME_GENRE_RE = /^(anime|animation|anima[cç][aã]o)$/i;
 const ANIME_ID_PREFIX_RE = /^(anilist|kitsu|mal|anidb):/i;
@@ -567,6 +571,60 @@ function isExcludedByNonAnimeTitle(candidateTitle: string, targetTitle: string):
   return false;
 }
 
+const FRANCHISE_SUBTITLES = [
+  'bakemonogatari',
+  'nisemonogatari',
+  'nekomonogatari',
+  'kabukimonogatari',
+  'hanamonogatari',
+  'otorimonogatari',
+  'onimonogatari',
+  'koimonogatari',
+  'tsukimonogatari',
+  'koyomimonogatari',
+  'kizumonogatari',
+  'zoku owarimonogatari',
+  'owarimonogatari',
+  'off monster',
+  'off & monster',
+  'shippuden',
+  'boruto',
+  'daima',
+  'dragon ball gt',
+  'dragon ball super',
+  'dragon ball z',
+  'thousand year blood war',
+  'sennen kessen',
+];
+
+const PROVIDER_OR_META_WORD_RE =
+  /^(fenixflix|redeflix|mikazuki|torrentio|comet|mediafusion|m3umux|natsu|lupin|dublado|legendado|dual|audio|portugues|japanese|english|1080p|720p|480p|2160p|4k|hd|sd|mkv|mp4|hevc|x264|x265|h264|h265)$/i;
+
+function extractStreamDeclaredSeriesTitle(stream: StreamItem): string | null {
+  const candidates = [stream.subtitle, stream.title].filter(Boolean);
+  for (const raw of candidates) {
+    // Ex.: "🐦‍🔥 Monogatari Series: Off & Monster Season · ⏸️ T01 EP01 · ..."
+    const parts = raw.split(/\s*[·\n|]+\s*/).map((p) => p.trim()).filter(Boolean);
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      if (/^(?:⏸️\s*)?(?:[st]\s*\d+|ep\.?\s*\d+|temporada\s*\d+|season\s*\d+)\b/i.test(part)) {
+        if (i > 0) {
+          const prev = parts[i - 1]
+            .replace(/[^\p{L}\p{N}\s:&'-]/gu, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+          const tokens = prev.split(' ').filter((w) => w.length >= 2 && !PROVIDER_OR_META_WORD_RE.test(w));
+          if (tokens.length > 0 && prev.length >= 4) {
+            return prev;
+          }
+        }
+        break;
+      }
+    }
+  }
+  return null;
+}
+
 export function isNonAnimeStream(stream: StreamItem, meta: MetaPreview): boolean {
   const combined = `${stream.title} ${stream.subtitle} ${stream.url ?? ''}`;
   const target = `${meta.name} ${(meta.altTitles ?? []).join(' ')}`;
@@ -583,6 +641,32 @@ export function isNonAnimeStream(stream: StreamItem, meta: MetaPreview): boolean
   ) {
     return true;
   }
+
+  // Rejeita streams de outro título dentro da mesma franquia (ex.: Bakemonogatari / Tsukimonogatari / Off & Monster quando o usuário abriu Owarimonogatari)
+  const normCombined = normalizeTitleForMatch(combined);
+  const normTarget = normalizeTitleForMatch(target);
+  for (const sub of FRANCHISE_SUBTITLES) {
+    const normSub = normalizeTitleForMatch(sub);
+    if (normCombined.includes(normSub) && !normTarget.includes(normSub)) {
+      return true;
+    }
+  }
+
+  // Rejeita streams que declaram explicitamente outro nome de série sem nenhuma palavra em comum com a obra
+  const declaredTitle = extractStreamDeclaredSeriesTitle(stream);
+  if (declaredTitle) {
+    const normDeclared = normalizeTitleForMatch(declaredTitle);
+    const declaredWords = normDeclared.split(' ').filter((w) => w.length >= 3);
+    const targetWords = new Set(normTarget.split(' ').filter((w) => w.length >= 3));
+    if (
+      declaredWords.length > 0 &&
+      targetWords.size > 0 &&
+      !declaredWords.some((w) => targetWords.has(w))
+    ) {
+      return true;
+    }
+  }
+
   return false;
 }
 
@@ -601,6 +685,7 @@ export async function resolveAnimeMappings(hints?: AnimeLookupHints): Promise<An
   const malId = hints.idMal ?? extractNumericIdFromMeta(hints.metaId, 'mal');
   const rawKitsu = hints.kitsuId ?? extractNumericIdFromMeta(hints.metaId, 'kitsu');
   const kitsuId = rawKitsu !== undefined && /^\d+$/.test(String(rawKitsu)) ? Number(rawKitsu) : undefined;
+  const imdbId = hints.metaId && /^tt\d+$/i.test(hints.metaId) ? hints.metaId : undefined;
 
   const queryParam = anilistId
     ? `anilist_id=${anilistId}`
@@ -608,7 +693,9 @@ export async function resolveAnimeMappings(hints?: AnimeLookupHints): Promise<An
       ? `mal_id=${malId}`
       : kitsuId
         ? `kitsu_id=${kitsuId}`
-        : null;
+        : imdbId
+          ? `imdb_id=${imdbId}`
+          : null;
 
   if (!queryParam) return null;
   if (animeMappingsCache.has(queryParam)) {
@@ -617,7 +704,7 @@ export async function resolveAnimeMappings(hints?: AnimeLookupHints): Promise<An
 
   try {
     const res = await fetch(`https://api.ani.zip/mappings?${queryParam}`, {
-      signal: createTimeoutSignal(5000),
+      signal: createTimeoutSignal(4500),
     });
     if (!res.ok) {
       animeMappingsCache.set(queryParam, null);
@@ -629,6 +716,7 @@ export async function resolveAnimeMappings(hints?: AnimeLookupHints): Promise<An
         kitsu_id?: number | string | null;
         mal_id?: number | string | null;
         anilist_id?: number | string | null;
+        type?: string | null;
       };
     };
     const m = data.mappings;
@@ -641,6 +729,7 @@ export async function resolveAnimeMappings(hints?: AnimeLookupHints): Promise<An
       kitsuId: Number(m.kitsu_id) > 0 ? Number(m.kitsu_id) : undefined,
       malId: Number(m.mal_id) > 0 ? Number(m.mal_id) : undefined,
       anilistId: Number(m.anilist_id) > 0 ? Number(m.anilist_id) : undefined,
+      type: typeof m.type === 'string' ? m.type.toUpperCase() : undefined,
     };
     animeMappingsCache.set(queryParam, result);
     return result;
@@ -846,8 +935,9 @@ async function resolveRawStreamsForAnime(
     }
   }
 
-  const seasonInfo =
-    isSeries && season > 1 ? meta.seasonsInfo?.find((s) => s.season === season) : undefined;
+  const seasonInfo = isSeries
+    ? meta.seasonsInfo?.find((s) => s.season === season)
+    : undefined;
   const seasonAnilistCandidate =
     seasonInfo?.anilistId && seasonInfo.anilistId !== meta.anilistId
       ? seasonInfo.anilistId
@@ -871,8 +961,11 @@ async function resolveRawStreamsForAnime(
       : Promise.resolve(null),
   ]);
 
-  // 1. IMDb ID exclusivamente do anime (AniZip primeiro; Cinemeta só se confirmado Animation)
+  // 1. IMDb ID exclusivamente do anime (Episódio/Temporada -> AniZip -> Cinemeta Animation)
   const imdbId =
+    episode?.imdbId ??
+    seasonInfo?.imdbId ??
+    meta.imdbId ??
     mappings?.imdbId ??
     seasonMappings?.imdbId ??
     (await resolveImdbIdForAnime(meta.name, meta.type, meta.altTitles, {
@@ -891,12 +984,16 @@ async function resolveRawStreamsForAnime(
       anilistId: meta.anilistId ?? mappings?.anilistId,
       malId: meta.idMal ?? mappings?.malId,
       kitsuId: meta.kitsuId ?? mappings?.kitsuId,
+      imdbId: meta.imdbId ?? mappings?.imdbId,
+      imdbSeason: season === 1 ? (episode?.imdbSeason ?? seasonInfo?.imdbSeason) : undefined,
     },
-    seasonIds: seasonAnilistCandidate
+    seasonIds: seasonAnilistCandidate || seasonInfo?.imdbSeason !== undefined
       ? {
           anilistId: seasonMappings?.anilistId ?? seasonAnilistCandidate,
           malId: seasonMappings?.malId,
           kitsuId: seasonMappings?.kitsuId,
+          imdbId: seasonInfo?.imdbId ?? seasonMappings?.imdbId,
+          imdbSeason: seasonInfo?.imdbSeason,
         }
       : undefined,
     episode,
@@ -904,14 +1001,34 @@ async function resolveRawStreamsForAnime(
 
   const allFoundStreams: StreamItem[] = [];
   const seenUrls = new Set<string>();
+  const hasImdbSeasonOffset =
+    isSeries &&
+    episode?.imdbSeason !== undefined &&
+    episode.imdbSeason !== season;
 
   // Consulta todos os IDs candidatos em paralelo respeitando idPrefixes de cada addon
   const settledBatches = await Promise.allSettled(
-    uniqueIds.map((tid) => fetchAddonStreams(streamAddons, meta.type, tid)),
+    uniqueIds.map(async (tid) => ({
+      tid,
+      streams: await fetchAddonStreams(streamAddons, meta.type, tid),
+    })),
   );
+
+  const nonKitsuFound = settledBatches.some(
+    (res) =>
+      res.status === 'fulfilled' &&
+      !res.value.tid.startsWith('kitsu:') &&
+      res.value.streams.some((st) => Boolean(st.url) && !isNonAnimeStream(st, meta)),
+  );
+
   settledBatches.forEach((res) => {
     if (res.status !== 'fulfilled') return;
-    for (const st of res.value) {
+    const { tid, streams } = res.value;
+    // Em séries com temporada TVDB deslocada (ex.: Owarimonogatari 2017 = T05 no IMDb), evita misturar fallbacks ambíguos do Kitsu quando o IMDb/AniList já respondeu
+    if (hasImdbSeasonOffset && nonKitsuFound && tid.startsWith('kitsu:')) {
+      return;
+    }
+    for (const st of streams) {
       if (!st.url || seenUrls.has(st.url)) continue;
       if (isNonAnimeStream(st, meta)) continue;
       seenUrls.add(st.url);
@@ -945,37 +1062,237 @@ async function resolveRawStreamsForAnime(
   return allFoundStreams;
 }
 
+const CINEMETA_BASE_URL = 'https://v3-cinemeta.strem.io';
+const cinemetaAnimeCheckCache = new Map<string, MetaPreview | null>();
+const ANIME_COUNTRY_RE = /\b(japan|china|south korea|taiwan)\b/i;
+const WESTERN_PRIMARY_COUNTRY_RE =
+  /^(united states|usa|united kingdom|uk|canada|france|germany|australia|spain|italy|brazil|mexico|ireland|belgium|netherlands|sweden|norway|denmark|poland|russia)\b/i;
+
+function isCinemetaAddon(addon: InstalledAddon): boolean {
+  return (
+    addon.id === 'com.linvo.cinemeta' ||
+    addon.id === 'org.stremio.cinemeta' ||
+    addon.url.includes('v3-cinemeta.strem.io')
+  );
+}
+
+function parseRuntimeMinutes(raw?: string): number | undefined {
+  if (!raw) return undefined;
+  const m = raw.match(/(\d+)\s*min/i);
+  if (!m) return undefined;
+  const val = Number(m[1]);
+  return Number.isFinite(val) ? val : undefined;
+}
+
+async function fetchCinemetaMetaLite(
+  baseUrl: string,
+  type: MediaType,
+  id: string,
+): Promise<Record<string, unknown> | null> {
+  try {
+    const endpoint = `${baseUrl}/meta/${encodeURIComponent(type)}/${encodeURIComponent(id)}.json`;
+    const res = await fetch(endpoint, { signal: createTimeoutSignal(4500) });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { meta?: Record<string, unknown> };
+    return data.meta && typeof data.meta === 'object' ? data.meta : null;
+  } catch {
+    return null;
+  }
+}
+
+async function validateCinemetaAnimeCandidate(
+  baseUrl: string,
+  candidate: MetaPreview,
+): Promise<MetaPreview | null> {
+  const cacheKey = `${candidate.type}:${candidate.id}`;
+  if (cinemetaAnimeCheckCache.has(cacheKey)) {
+    return cinemetaAnimeCheckCache.get(cacheKey)!;
+  }
+
+  if (
+    isExcludedByNonAnimeTitle(candidate.name, '') ||
+    NON_MAIN_ANIME_SEARCH_RE.test(candidate.name)
+  ) {
+    cinemetaAnimeCheckCache.set(cacheKey, null);
+    return null;
+  }
+
+  const [rawMetaRes, aniZipRes] = await Promise.allSettled([
+    fetchCinemetaMetaLite(baseUrl, candidate.type, candidate.id),
+    resolveAnimeMappings({ metaId: candidate.id }),
+  ]);
+
+  const rawMeta = rawMetaRes.status === 'fulfilled' ? rawMetaRes.value : null;
+  const aniZip = aniZipRes.status === 'fulfilled' ? aniZipRes.value : null;
+
+  const rawGenres = rawMeta
+    ? Array.isArray(rawMeta.genre)
+      ? rawMeta.genre.filter((g): g is string => typeof g === 'string')
+      : Array.isArray(rawMeta.genres)
+        ? rawMeta.genres.filter((g): g is string => typeof g === 'string')
+        : []
+    : [];
+  const hasAnimationGenre = rawGenres.some((g) => ANIME_GENRE_RE.test(g.trim()));
+
+  // Se o Cinemeta trouxe gêneros e NÃO tem Animation, descarta (live-action, teatro, documentário, série real)
+  if (rawGenres.length > 0 && !hasAnimationGenre) {
+    cinemetaAnimeCheckCache.set(cacheKey, null);
+    return null;
+  }
+
+  const runtimeStr = typeof rawMeta?.runtime === 'string' ? rawMeta.runtime : candidate.runtime;
+  const runtimeMin = parseRuntimeMinutes(runtimeStr);
+  if (candidate.type !== 'movie' && runtimeMin !== undefined && runtimeMin > 0 && runtimeMin < 12) {
+    cinemetaAnimeCheckCache.set(cacheKey, null);
+    return null;
+  }
+
+  // Exige que seja anime real: mapeado no AniZip (excluindo shorts/música/especial) OU Animation de país asiático
+  const aniZipValid =
+    Boolean(aniZip?.anilistId || aniZip?.malId || aniZip?.kitsuId) &&
+    aniZip?.type !== 'TV_SHORT' &&
+    aniZip?.type !== 'MUSIC' &&
+    aniZip?.type !== 'SPECIAL';
+
+  const country = typeof rawMeta?.country === 'string' ? rawMeta.country.trim() : '';
+  const asianAnimationFallback =
+    hasAnimationGenre &&
+    ANIME_COUNTRY_RE.test(country) &&
+    !WESTERN_PRIMARY_COUNTRY_RE.test(country);
+
+  if (!aniZipValid && !asianAnimationFallback) {
+    cinemetaAnimeCheckCache.set(cacheKey, null);
+    return null;
+  }
+
+  const parsedFull = rawMeta ? mapRawMetaToPreview(rawMeta, candidate.addonId ?? 'com.linvo.cinemeta') : null;
+  const base = parsedFull ?? candidate;
+  const enriched: MetaPreview = {
+    ...base,
+    id: candidate.id,
+    type: candidate.type,
+    name: candidate.name || base.name,
+    poster: resolveHighResCoverUrl(base.poster || candidate.poster),
+    posterHd: resolveHighResCoverUrl(base.poster || candidate.poster),
+    background: resolveHighResCoverUrl(base.background || candidate.background || base.poster),
+    logo: base.logo || candidate.logo,
+    runtime: runtimeStr,
+    runtimeMinutes: runtimeMin ?? base.runtimeMinutes,
+    anilistId: aniZip?.anilistId ?? base.anilistId,
+    idMal: aniZip?.malId ?? base.idMal,
+    kitsuId: aniZip?.kitsuId ? String(aniZip.kitsuId) : base.kitsuId,
+    addonId: 'com.linvo.cinemeta',
+  };
+
+  cinemetaAnimeCheckCache.set(cacheKey, enriched);
+  return enriched;
+}
+
+async function fetchCinemetaRawSearch(
+  baseUrl: string,
+  type: MediaType,
+  query: string,
+): Promise<MetaPreview[]> {
+  try {
+    const endpoint = `${baseUrl}/catalog/${encodeURIComponent(type)}/top/search=${encodeURIComponent(query)}.json`;
+    const res = await fetch(endpoint, { signal: createTimeoutSignal(7000) });
+    if (!res.ok) return [];
+    const data = (await res.json()) as { metas?: Array<Record<string, unknown>> };
+    if (!Array.isArray(data.metas)) return [];
+    return data.metas
+      .map((raw) => mapRawMetaToPreview(raw, 'com.linvo.cinemeta'))
+      .filter((item): item is MetaPreview => item !== null);
+  } catch {
+    return [];
+  }
+}
+
 export async function searchAddonCatalogs(
   addons: InstalledAddon[],
   query: string,
 ): Promise<MetaPreview[]> {
   const clean = query.trim();
   if (!clean) return [];
-  const searchable = addons.filter(
-    (a) => a.enabled && Array.isArray(a.manifest.catalogs) && a.manifest.catalogs.length > 0,
+
+  const cinemetaAddon = addons.find((a) => isCinemetaAddon(a));
+  const cinemetaEnabled = cinemetaAddon ? cinemetaAddon.enabled : true;
+  const cinemetaBase =
+    cinemetaAddon && cinemetaAddon.url.includes('v3-cinemeta.strem.io')
+      ? addonBaseUrl(cinemetaAddon.url)
+      : CINEMETA_BASE_URL;
+
+  // Outros addons customizados com busca (remove o buscador antigo do Kitsu e AnimeCatalogs que traziam spam/comerciais)
+  const customSearchAddons = addons.filter(
+    (a) =>
+      a.enabled &&
+      !isCinemetaAddon(a) &&
+      a.id !== 'community.anime.kitsu' &&
+      a.id !== 'org.stremio.animecatalogs' &&
+      Array.isArray(a.manifest.catalogs) &&
+      a.manifest.catalogs.some((cat) => cat.extra?.some((ex) => ex.name === 'search')),
   );
-  const settled = await Promise.allSettled(
-    searchable.flatMap((addon) =>
-      (addon.manifest.catalogs ?? [])
-        .filter((cat) => cat.extra?.some((ex) => ex.name === 'search'))
-        .slice(0, 2)
-        .map(async (cat) => ({
-          catalogType: cat.type,
-          addonId: addon.id,
-          items: await fetchAddonCatalog(addon, cat.type, cat.id, clean),
-        })),
+
+  const [cinemetaSeriesRes, cinemetaMoviesRes, customRes] = await Promise.allSettled([
+    cinemetaEnabled ? fetchCinemetaRawSearch(cinemetaBase, 'series', clean) : Promise.resolve([]),
+    cinemetaEnabled ? fetchCinemetaRawSearch(cinemetaBase, 'movie', clean) : Promise.resolve([]),
+    Promise.allSettled(
+      customSearchAddons.flatMap((addon) =>
+        (addon.manifest.catalogs ?? [])
+          .filter((cat) => cat.extra?.some((ex) => ex.name === 'search'))
+          .slice(0, 2)
+          .map(async (cat) => ({
+            catalogType: cat.type,
+            addonId: addon.id,
+            items: await fetchAddonCatalog(addon, cat.type, cat.id, clean),
+          })),
+      ),
     ),
+  ]);
+
+  const rawSeries = cinemetaSeriesRes.status === 'fulfilled' ? cinemetaSeriesRes.value : [];
+  const rawMovies = cinemetaMoviesRes.status === 'fulfilled' ? cinemetaMoviesRes.value : [];
+
+  const normQ = normalizeTitleForMatch(clean);
+  const rankRaw = (list: MetaPreview[], cap: number) => {
+    const prefiltered = list.filter(
+      (item) =>
+        !isExcludedByNonAnimeTitle(item.name, '') &&
+        !NON_MAIN_ANIME_SEARCH_RE.test(item.name),
+    );
+    prefiltered.sort((a, b) => {
+      const na = normalizeTitleForMatch(a.name);
+      const nb = normalizeTitleForMatch(b.name);
+      const score = (n: string) => (n === normQ ? 0 : n.startsWith(normQ) ? 1 : n.includes(normQ) ? 2 : 3);
+      return score(na) - score(nb);
+    });
+    return prefiltered.slice(0, cap);
+  };
+
+  const candidates = [...rankRaw(rawSeries, 10), ...rankRaw(rawMovies, 6)];
+  const validated = await Promise.all(
+    candidates.map((item) => validateCinemetaAnimeCandidate(cinemetaBase, item)),
   );
+
   const map = new Map<string, MetaPreview>();
-  settled.forEach((res) => {
-    if (res.status === 'fulfilled') {
-      const { catalogType, addonId, items } = res.value;
-      items.forEach((item) => {
-        if (!isAnimeCatalogResult(item, catalogType, addonId)) return;
-        if (!map.has(item.id)) map.set(item.id, item);
-      });
+  validated.forEach((item) => {
+    if (item && !map.has(item.id)) {
+      map.set(item.id, item);
     }
   });
-  return Array.from(map.values());
+
+  if (customRes.status === 'fulfilled') {
+    customRes.value.forEach((res) => {
+      if (res.status === 'fulfilled') {
+        const { catalogType, addonId, items } = res.value;
+        items.forEach((item) => {
+          if (!isAnimeCatalogResult(item, catalogType, addonId)) return;
+          if (NON_MAIN_ANIME_SEARCH_RE.test(item.name)) return;
+          if (!map.has(item.id)) map.set(item.id, item);
+        });
+      }
+    });
+  }
+
+  return unifyAnimeSeriesList(Array.from(map.values()));
 }
 

@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Check, History, Play, Search, Star, X } from 'lucide-react';
 import { InstalledAddon, MetaPreview, PersonProfile } from '../types/nuvio';
 import { searchAddonCatalogs } from '../services/stremio';
-import { normalizeSeriesKey, searchRealAnime, unifyAnimeSeriesList } from '../services/xperienceAnime';
+import { normalizeSeriesKey, unifyAnimeSeriesList } from '../services/xperienceAnime';
 import { resolveAnimeAgeRating } from '../utils/ageRating';
 import { AgeRatingBadge } from './AgeRatingBadge';
 import { PosterCover } from './PosterCover';
@@ -60,10 +60,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
     setSearching(true);
     const timer = window.setTimeout(async () => {
       try {
-        const [anilistRes, addonRes] = await Promise.allSettled([
-          searchRealAnime(trimmed),
-          searchAddonCatalogs(addons, trimmed),
-        ]);
+        const addonRes = await searchAddonCatalogs(addons, trimmed);
         const merged: MetaPreview[] = [];
         const seenIds = new Set<string>();
         const seenTitles = new Set<string>();
@@ -80,8 +77,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
           if (normTitle) seenTitles.add(normTitle);
           merged.push(m);
         };
-        (anilistRes.status === 'fulfilled' ? anilistRes.value : []).forEach(addResult);
-        (addonRes.status === 'fulfilled' ? addonRes.value : []).forEach(addResult);
+        (addonRes ?? []).forEach(addResult);
         if (!cancelled) setRemoteResults(unifyAnimeSeriesList(merged));
       } catch {
         if (!cancelled) setRemoteResults([]);
@@ -124,17 +120,34 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
       return allKnownMeta.filter(matchesFilter);
     }
 
+    const isEligibleMainAnime = (item: MetaPreview) => {
+      if (item.formatLabel === 'CURTA' || item.formatLabel === 'MÚSICA' || item.formatLabel === 'ESPECIAL') {
+        return false;
+      }
+      if (item.type !== 'movie' && item.runtimeMinutes !== undefined && item.runtimeMinutes > 0 && item.runtimeMinutes < 12) {
+        return false;
+      }
+      if (
+        /\b(live[\s._-]*on[\s._-]*stage|stage[\s._-]*play|mini[\s._-]*anime|bonus\s+content|picture\s+drama|abridged|reaction|minecraft|special\s+preview|fan\s+wai\s+pian|tebie\s+pian|zhaoxiangguan\s+de\s+richang)\b/i.test(
+          item.name,
+        )
+      ) {
+        return false;
+      }
+      return true;
+    };
+
     const matchesLocal = (item: MetaPreview) =>
-      normalizeText(item.name).includes(q) ||
-      (item.altTitles?.some((t) => normalizeText(t).includes(q)) ?? false) ||
-      item.genres.some((g) => normalizeText(g).includes(q)) ||
-      (item.studios?.some((s) => normalizeText(s).includes(q)) ?? false) ||
-      Boolean(item.description && normalizeText(item.description).includes(q));
+      isEligibleMainAnime(item) &&
+      (normalizeText(item.name).includes(q) ||
+        (item.altTitles?.some((t) => normalizeText(t).includes(q)) ?? false) ||
+        item.genres.some((g) => normalizeText(g).includes(q)) ||
+        (item.studios?.some((s) => normalizeText(s).includes(q)) ?? false));
 
     // Mantém os resultados ao vivo da API na ordem de relevância e complementa com o cache local
     const merged = new Map<string, MetaPreview>();
     remoteResults.forEach((item) => {
-      if (matchesFilter(item)) merged.set(item.id, item);
+      if (matchesFilter(item) && isEligibleMainAnime(item)) merged.set(item.id, item);
     });
     allKnownMeta.forEach((item) => {
       if (!merged.has(item.id) && matchesFilter(item) && matchesLocal(item)) {

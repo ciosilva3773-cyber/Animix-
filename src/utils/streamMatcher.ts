@@ -149,24 +149,46 @@ export function assessStreamEpisodeMatch(
   }
 
   const targetSeason = Math.max(1, episode.season || 1);
+  const imdbSeason =
+    typeof episode.imdbSeason === 'number' && episode.imdbSeason >= 0
+      ? episode.imdbSeason
+      : undefined;
   const targetEp = Math.max(1, episode.episode || 1);
+  const imdbEp =
+    typeof episode.imdbEpisode === 'number' && episode.imdbEpisode > 0
+      ? episode.imdbEpisode
+      : undefined;
   const targetAbs =
     typeof episode.absoluteEpisode === 'number' && episode.absoluteEpisode > 0
       ? episode.absoluteEpisode
       : targetEp;
 
-  const matchesTargetSeason = parsed.seasons.includes(targetSeason);
+  const matchesTargetSeason =
+    parsed.seasons.includes(targetSeason) ||
+    (imdbSeason !== undefined && parsed.seasons.includes(imdbSeason));
   const matchesTargetRelEp =
-    parsed.episodes.includes(targetEp) || parsed.absoluteEpisodes.includes(targetEp);
+    parsed.episodes.includes(targetEp) ||
+    parsed.absoluteEpisodes.includes(targetEp) ||
+    (imdbEp !== undefined &&
+      (parsed.episodes.includes(imdbEp) || parsed.absoluteEpisodes.includes(imdbEp)));
   const matchesTargetAbsEp =
     targetAbs !== targetEp &&
     (parsed.absoluteEpisodes.includes(targetAbs) || parsed.episodes.includes(targetAbs));
 
   // Caso 1: Fonte declara explicitamente temporada E episódio que batem
   if (matchesTargetSeason && (matchesTargetRelEp || matchesTargetAbsEp)) {
+    const exactImdbScore =
+      imdbSeason !== undefined &&
+      imdbSeason !== targetSeason &&
+      parsed.seasons.includes(imdbSeason)
+        ? 125
+        : 110;
     return {
       parsed,
-      score: matchesTargetAbsEp && parsed.absoluteEpisodes.includes(targetAbs) ? 120 : 110,
+      score:
+        matchesTargetAbsEp && parsed.absoluteEpisodes.includes(targetAbs)
+          ? Math.max(120, exactImdbScore)
+          : exactImdbScore,
       matchKind: 'exact_season_ep',
       isMismatch: false,
     };
@@ -333,6 +355,8 @@ export interface AnimeIdSet {
   anilistId?: number;
   malId?: number;
   kitsuId?: number | string;
+  imdbId?: string;
+  imdbSeason?: number;
 }
 
 export interface BuildStreamTargetIdsInput {
@@ -341,12 +365,16 @@ export interface BuildStreamTargetIdsInput {
   imdbId?: string | null;
   rootIds?: AnimeIdSet;
   seasonIds?: AnimeIdSet;
-  episode?: Pick<EpisodeVideo, 'id' | 'season' | 'episode' | 'absoluteEpisode'>;
+  episode?: Pick<
+    EpisodeVideo,
+    'id' | 'season' | 'episode' | 'absoluteEpisode' | 'imdbId' | 'imdbSeason' | 'imdbEpisode'
+  >;
 }
 
 /**
  * Monta a lista de IDs candidatos para consulta em addons sem vazar IDs da Temporada 1
- * (ex.: kitsu:<T1>:<epRelativo> ou metaId genérico) quando o usuário pediu temporada >= 2.
+ * (ex.: kitsu:<T1>:<epRelativo> ou metaId genérico) quando o usuário pediu temporada >= 2,
+ * respeitando a temporada real do IMDb/TVDB quando a obra faz parte de uma franquia agrupada.
  */
 export function buildEpisodeStreamTargetIds(input: BuildStreamTargetIdsInput): string[] {
   const { type, metaId, imdbId, rootIds, seasonIds, episode } = input;
@@ -359,14 +387,31 @@ export function buildEpisodeStreamTargetIds(input: BuildStreamTargetIdsInput): s
       : undefined;
   const hasGenuineAbsolute = absNum !== undefined && (season === 1 || absNum > episodeNum);
 
+  const effectiveImdbId = episode?.imdbId ?? seasonIds?.imdbId ?? rootIds?.imdbId ?? imdbId;
+  const effectiveImdbSeason =
+    episode?.imdbSeason !== undefined && episode.imdbSeason >= 0
+      ? episode.imdbSeason
+      : seasonIds?.imdbSeason !== undefined && seasonIds.imdbSeason >= 0
+        ? seasonIds.imdbSeason
+        : rootIds?.imdbSeason !== undefined && rootIds.imdbSeason >= 0
+          ? rootIds.imdbSeason
+          : season;
+  const effectiveImdbEp =
+    episode?.imdbEpisode !== undefined && episode.imdbEpisode > 0
+      ? episode.imdbEpisode
+      : episodeNum;
+
   const targetIds: string[] = [];
 
   if (!isSeries) {
-    if (imdbId) targetIds.push(imdbId);
-    if (episode?.id && (!imdbId || !episode.id.startsWith('tt') || episode.id.startsWith(imdbId))) {
+    if (effectiveImdbId) targetIds.push(effectiveImdbId);
+    if (
+      episode?.id &&
+      (!effectiveImdbId || !episode.id.startsWith('tt') || episode.id.startsWith(effectiveImdbId))
+    ) {
       targetIds.push(episode.id);
     }
-    if (!imdbId || !metaId.startsWith('tt') || metaId === imdbId) {
+    if (!effectiveImdbId || !metaId.startsWith('tt') || metaId === effectiveImdbId) {
       targetIds.push(metaId);
     }
     if (rootIds?.anilistId) targetIds.push(`anilist:${rootIds.anilistId}`);
@@ -375,13 +420,18 @@ export function buildEpisodeStreamTargetIds(input: BuildStreamTargetIdsInput): s
     return Array.from(new Set(targetIds.filter(Boolean)));
   }
 
-  // 1. IMDb unificado com temporada/episódio exatos
-  if (imdbId) {
-    targetIds.push(`${imdbId}:${season}:${episodeNum}`);
+  // 1. IMDb com temporada/episódio exatos do TVDB (ex.: tt1480925:5:1 para Owarimonogatari 2017)
+  if (effectiveImdbId) {
+    targetIds.push(`${effectiveImdbId}:${effectiveImdbSeason}:${effectiveImdbEp}`);
   }
 
-  // 2. ID nativo do episódio (ex.: anilist:97940:2:2 ou tt...:2:2 compatível)
-  if (episode?.id && (!imdbId || !episode.id.startsWith('tt') || episode.id.startsWith(imdbId))) {
+  // 2. ID nativo do episódio (ex.: anilist:97940:2:2 ou tt...:5:1 compatível)
+  if (
+    episode?.id &&
+    (!effectiveImdbId ||
+      !episode.id.startsWith('tt') ||
+      episode.id === `${effectiveImdbId}:${effectiveImdbSeason}:${effectiveImdbEp}`)
+  ) {
     targetIds.push(episode.id);
   }
 
@@ -406,7 +456,11 @@ export function buildEpisodeStreamTargetIds(input: BuildStreamTargetIdsInput): s
   const rootKitsu = rootIds?.kitsuId;
 
   if (season === 1) {
-    if (!imdbId || !metaId.startsWith('tt') || metaId === imdbId) {
+    if (
+      metaId.includes(':') &&
+      metaId.split(':').length >= 3 &&
+      (!effectiveImdbId || !metaId.startsWith('tt') || metaId === `${effectiveImdbId}:${effectiveImdbSeason}:${effectiveImdbEp}`)
+    ) {
       targetIds.push(metaId);
     }
     if (rootAnilist) {

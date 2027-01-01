@@ -31,7 +31,7 @@ export const DEFAULT_PROFILES: NuvioProfile[] = [
 ];
 
 // Addons embutidos oficiais do Animix (instalados por padrão)
-export const BUILT_IN_CINEMETA_ADDON: InstalledAddon = {
+export const BUILT_IN_KITSU_ADDON: InstalledAddon = {
   id: 'community.anime.kitsu',
   url: 'https://anime-kitsu.strem.fun/manifest.json',
   enabled: true,
@@ -55,6 +55,27 @@ export const BUILT_IN_CINEMETA_ADDON: InstalledAddon = {
         name: 'Busca Kitsu',
         extra: [{ name: 'search', isRequired: true }],
       },
+    ],
+  },
+};
+
+export const BUILT_IN_CINEMETA_ADDON: InstalledAddon = {
+  id: 'com.linvo.cinemeta',
+  url: 'https://v3-cinemeta.strem.io/manifest.json',
+  enabled: true,
+  installedAt: Date.now() - 86400000 * 13,
+  isBuiltIn: true,
+  manifest: {
+    id: 'com.linvo.cinemeta',
+    name: 'Cinemeta',
+    version: '3.0.14',
+    description: 'Catálogo oficial Stremio Cinemeta (com filtro estrito para animes).',
+    resources: ['catalog', 'meta'],
+    types: ['movie', 'series'],
+    idPrefixes: ['tt'],
+    catalogs: [
+      { type: 'series', id: 'top', name: 'Cinemeta Séries', extra: [{ name: 'search' }, { name: 'genre' }, { name: 'skip' }] },
+      { type: 'movie', id: 'top', name: 'Cinemeta Filmes', extra: [{ name: 'search' }, { name: 'genre' }, { name: 'skip' }] },
     ],
   },
 };
@@ -134,6 +155,7 @@ export const BUILT_IN_M3UMUX_ADDON: InstalledAddon = {
 };
 
 export const DEFAULT_INSTALLED_ADDONS: InstalledAddon[] = [
+  BUILT_IN_KITSU_ADDON,
   BUILT_IN_ANIME_CATALOGS_ADDON,
   BUILT_IN_CINEMETA_ADDON,
   BUILT_IN_FENIXFLIX_ADDON,
@@ -141,7 +163,9 @@ export const DEFAULT_INSTALLED_ADDONS: InstalledAddon[] = [
 ];
 
 export function mergeDefaultAddons(existing: InstalledAddon[] = []): InstalledAddon[] {
-  const current = [...existing];
+  const current = existing.filter(
+    (a) => a.id !== 'org.stremio.cinemeta' && a.url !== 'https://cinemeta.strem.io/manifest.json',
+  );
   DEFAULT_INSTALLED_ADDONS.forEach((def) => {
     const idx = current.findIndex((a) => a.id === def.id || a.url === def.url);
     if (idx >= 0) {

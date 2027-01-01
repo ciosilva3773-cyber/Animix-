@@ -14,18 +14,18 @@ export interface AppReleaseInfo {
 export const APP_RELEASE: AppReleaseInfo = {
   appId: 'app.animix.mobile',
   appName: 'Animix',
-  version: '1.0.6',
-  versionCode: 7,
+  version: '1.0.7',
+  versionCode: 8,
   channel: 'stable',
-  releaseDate: '2026-12-31',
-  releaseTitle: 'Animix v1.0.6 · Perfis com Avatares de Anime, Sessão em Grupo e APK Otimizado',
+  releaseDate: '2027-01-01',
+  releaseTitle: 'Animix v1.0.7 · Busca Cinemeta Anime, Temporadas IMDb/TVDB Exatas e UI Refinada',
   minAndroidSdk: 24,
   targetAndroidSdk: 35,
   changelog: [
-    'Repositório de avatares de personagens de anime nos perfis e exibição na Sessão em Grupo',
-    'Limpeza automática dos perfis e dados da conta ao desconectar',
-    'APK otimizado e assinado (v1/v2/v3) para compatibilidade com Android 16',
-    'Download real de episódios e botão Baixar exclusivo para filmes',
+    'Busca via Cinemeta filtrada exclusivamente para animes e filmes principais',
+    'Episódios completos via Cinemeta/TVDB sem saltos de numeração ou redirecionamentos',
+    'Roteamento exato de fontes por temporada do IMDb/TVDB com filtro contra obras erradas',
+    'Limpeza visual do destaque na tela inicial sem selo de áudio duplicado',
   ],
 };
 

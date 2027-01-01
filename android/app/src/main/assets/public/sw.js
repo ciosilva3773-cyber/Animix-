@@ -82,7 +82,7 @@ define(['./workbox-7b16fee0'], (function (workbox) { 'use strict';
    */
   workbox.precacheAndRoute([{
     "url": "version.json",
-    "revision": "68d1527c4dbac7086c9fcfda68960672"
+    "revision": "be5537e5e1008f81a52ea18e6c636b0a"
   }, {
     "url": "pwa-maskable-512x512.png",
     "revision": "3a1cb95614683438eabab7ef710cc9c5"
@@ -94,12 +94,12 @@ define(['./workbox-7b16fee0'], (function (workbox) { 'use strict';
     "revision": "4983ea1d9914771503d1e94288af2969"
   }, {
     "url": "index.html",
-    "revision": "096b18e42c19262c32b4d37ac5250634"
+    "revision": "5a6fc1aa5eb8362d0d571686d310843a"
   }, {
     "url": "apple-touch-icon.png",
     "revision": "dd77463cb28ee2b0a66edac6eccfa72f"
   }, {
-    "url": "assets/web-Ct9mGodB.js",
+    "url": "assets/web-4G7juIiZ.js",
     "revision": null
   }, {
     "url": "assets/sticker_anime_shock_1798452910039-BowYGfE7.jpg",
@@ -120,10 +120,10 @@ define(['./workbox-7b16fee0'], (function (workbox) { 'use strict';
     "url": "assets/sticker_anime_cinema_1798452910848-DeWw36Sw.jpg",
     "revision": null
   }, {
-    "url": "assets/index-DbTov_OZ.js",
+    "url": "assets/index-hDob9tkE.js",
     "revision": null
   }, {
-    "url": "assets/index-BXC_5bMW.css",
+    "url": "assets/index-BBaWpA3w.css",
     "revision": null
   }, {
     "url": "assets/ratings/rating_trakt.png",
@@ -292,7 +292,7 @@ define(['./workbox-7b16fee0'], (function (workbox) { 'use strict';
     "revision": "3a1cb95614683438eabab7ef710cc9c5"
   }, {
     "url": "version.json",
-    "revision": "68d1527c4dbac7086c9fcfda68960672"
+    "revision": "be5537e5e1008f81a52ea18e6c636b0a"
   }, {
     "url": "manifest.webmanifest",
     "revision": "d3e2abf65afa67d0983d266bb91d9a8f"

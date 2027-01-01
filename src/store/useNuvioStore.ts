@@ -1997,13 +1997,37 @@ export function useNuvioStore() {
         return item;
       };
 
-      const tryResolveAniListId = async (anilistNum: number): Promise<MetaPreview | null> => {
+      const tryResolveAniListId = async (
+        anilistNum: number,
+        requireTitleMatch = !id.startsWith('tt'),
+      ): Promise<MetaPreview | null> => {
         if (!Number.isFinite(anilistNum) || anilistNum <= 0) return null;
         try {
           const detailed = await fetchRealAnimeDetails(anilistNum);
           if (detailed) {
+            if (requireTitleMatch && local?.name) {
+              const localKeys = new Set(
+                [local.name, ...(local.altTitles ?? [])]
+                  .map((t) => normalizeSeriesKey(t))
+                  .filter((k) => k.length >= 2),
+              );
+              const detailKeys = [detailed.meta.name, ...(detailed.meta.altTitles ?? [])]
+                .map((t) => normalizeSeriesKey(t))
+                .filter((k) => k.length >= 2);
+              const sharesTitle =
+                localKeys.size === 0 || detailKeys.some((dk) => localKeys.has(dk));
+              if (!sharesTitle) {
+                return null;
+              }
+            }
             mergePeople(detailed.people);
-            return detailed.meta;
+            const preservedImdb = id.startsWith('tt') ? id : local?.imdbId;
+            return {
+              ...detailed.meta,
+              imdbId: detailed.meta.imdbId ?? preservedImdb,
+              kitsuId: detailed.meta.kitsuId ?? local?.kitsuId,
+              idMal: detailed.meta.idMal ?? local?.idMal,
+            };
           }
         } catch {
           // fallback abaixo
@@ -2026,7 +2050,7 @@ export function useNuvioStore() {
         if (detailed) return detailed;
       }
 
-      // 1. Tenta mapeamento oficial via AniZip (kitsu_id / mal_id -> anilist_id exato)
+      // 1. Tenta mapeamento oficial via AniZip (imdb_id / kitsu_id / mal_id -> anilist_id exato)
       try {
         const mappings = await resolveAnimeMappings({
           metaId: id,

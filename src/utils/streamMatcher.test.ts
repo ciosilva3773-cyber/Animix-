@@ -165,3 +165,51 @@ test('addonSupportsVideoId enforces manifest idPrefixes', () => {
   assert.equal(addonSupportsVideoId(m3uAddon, 'series', 'kitsu:50024:2'), false);
   assert.equal(addonSupportsVideoId(m3uAddon, 'series', 'anilist:195604:1:2'), false);
 });
+
+test('buildEpisodeStreamTargetIds uses imdbSeason when TVDB groups sequel under higher season', () => {
+  const ids = buildEpisodeStreamTargetIds({
+    type: 'series',
+    metaId: 'anilist:21745',
+    imdbId: 'tt1480925',
+    rootIds: { anilistId: 21745, malId: 35247, kitsuId: 13268, imdbId: 'tt1480925', imdbSeason: 5 },
+    episode: {
+      id: 'anilist:21745:1:1',
+      season: 1,
+      episode: 1,
+      absoluteEpisode: 1,
+      imdbId: 'tt1480925',
+      imdbSeason: 5,
+      imdbEpisode: 1,
+    },
+  });
+
+  assert.ok(ids.includes('tt1480925:5:1'));
+  assert.ok(ids.includes('anilist:21745:1:1'));
+  assert.ok(ids.includes('mal:35247:1:1'));
+  assert.ok(ids.includes('kitsu:13268:1'));
+  assert.equal(ids.includes('tt1480925:1:1'), false);
+  assert.equal(ids.includes('kitsu:13268:62'), false);
+});
+
+test('filterAndRankStreamsForEpisode matches imdbSeason streams like T05 EP01 for Owarimonogatari 2nd Season', () => {
+  const ep1: EpisodeVideo = {
+    id: 'anilist:21745:1:1',
+    season: 1,
+    episode: 1,
+    absoluteEpisode: 1,
+    imdbId: 'tt1480925',
+    imdbSeason: 5,
+    imdbEpisode: 1,
+    title: 'Mayoi Hell - Part 1',
+    overview: '',
+    released: '',
+  };
+  const streams = [
+    makeStream('owari', 'FenixFlix 1080p', 'Owarimonogatari 2nd Season · T05 EP01 · Legendado'),
+    makeStream('wrongSeason', 'FenixFlix 1080p', 'Tsukimonogatari · T03 EP01 · Legendado'),
+  ];
+  const res = filterAndRankStreamsForEpisode(streams, ep1);
+  assert.equal(res.hasStrictMatches, true);
+  assert.deepEqual(res.matched.map((s) => s.id), ['owari']);
+  assert.deepEqual(res.mismatched.map((s) => s.id), ['wrongSeason']);
+});

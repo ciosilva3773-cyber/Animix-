@@ -15,6 +15,8 @@ interface MediaImageProps {
   priority?: boolean;
 }
 
+const successfullyLoadedCache = new Set<string>();
+
 export const MediaImage: React.FC<MediaImageProps> = React.memo(({
   src,
   previewSrc,
@@ -51,18 +53,19 @@ export const MediaImage: React.FC<MediaImageProps> = React.memo(({
 
   const [candidateIdx, setCandidateIdx] = useState(0);
   const [failed, setFailed] = useState(false);
-  const [loaded, setLoaded] = useState(false);
+  const activeSrc = candidates[candidateIdx];
+  const [loaded, setLoaded] = useState(() => Boolean(activeSrc && successfullyLoadedCache.has(activeSrc)));
   const [previewFailed, setPreviewFailed] = useState(false);
   const label = fallbackTitle ?? fallbackLabel;
-  const activeSrc = candidates[candidateIdx];
   const hasUsablePreview = Boolean(
     cleanPreviewSrc && !previewFailed && cleanPreviewSrc !== activeSrc,
   );
 
   useEffect(() => {
+    const nextSrc = candidates[0];
     setCandidateIdx(0);
     setFailed(false);
-    setLoaded(false);
+    setLoaded(Boolean(nextSrc && successfullyLoadedCache.has(nextSrc)));
     setPreviewFailed(false);
   }, [src, fallbackSrc, fallbackKey, previewSrc]);
 
@@ -137,7 +140,10 @@ export const MediaImage: React.FC<MediaImageProps> = React.memo(({
           decoding="async"
           fetchPriority={priority ? 'high' : undefined}
           referrerPolicy="no-referrer"
-          onLoad={() => setLoaded(true)}
+          onLoad={() => {
+            if (activeSrc) successfullyLoadedCache.add(activeSrc);
+            setLoaded(true);
+          }}
           onError={() => {
             if (candidateIdx + 1 < candidates.length) {
               setCandidateIdx((prev) => prev + 1);

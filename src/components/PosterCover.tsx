@@ -27,6 +27,8 @@ interface PosterCoverProps {
  * 3) Se for pôster limpo com logo PNG oficial, mantém a onda de carregamento até a capa E o logo terminarem juntos.
  * 4) Revela tudo de uma só vez e remove a onda imediatamente após carregar.
  */
+const successfullyLoadedPosterCache = new Set<string>();
+
 export const PosterCover: React.FC<PosterCoverProps> = React.memo(({
   item,
   className = '',
@@ -126,7 +128,12 @@ export const PosterCover: React.FC<PosterCoverProps> = React.memo(({
   ]);
 
   const [candidateIdx, setCandidateIdx] = useState(0);
-  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
+  const initialActiveCandidate = candidates[0];
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(() =>
+    initialActiveCandidate && successfullyLoadedPosterCache.has(initialActiveCandidate)
+      ? initialActiveCandidate
+      : null,
+  );
   const [failedAll, setFailedAll] = useState(false);
 
   const [loadedLogoSrc, setLoadedLogoSrc] = useState<string | null>(null);
@@ -219,7 +226,10 @@ export const PosterCover: React.FC<PosterCoverProps> = React.memo(({
             decoding="async"
             fetchPriority={priority ? 'high' : undefined}
             referrerPolicy="no-referrer"
-            onLoad={() => setLoadedSrc(activeSrc)}
+            onLoad={() => {
+              if (activeSrc) successfullyLoadedPosterCache.add(activeSrc);
+              setLoadedSrc(activeSrc);
+            }}
             onError={() => {
               if (candidateIdx + 1 < candidates.length) {
                 setCandidateIdx((prev) => prev + 1);

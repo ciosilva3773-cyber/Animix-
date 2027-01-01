@@ -1,14 +1,14 @@
 {
   "appId": "app.animix.mobile",
   "appName": "Animix",
-  "version": "1.0.6",
-  "versionCode": 7,
+  "version": "1.0.7",
+  "versionCode": 8,
   "channel": "stable",
-  "releaseDate": "2026-12-31",
+  "releaseDate": "2027-01-01",
   "apkUrl": null,
   "notes": [
-    "Repositório de avatares de personagens de anime nos perfis e na Sessão em Grupo",
-    "Limpeza automática de perfis e dados ao sair da conta",
-    "APK otimizado e assinado (v1/v2/v3) com suporte total ao Android 16"
+    "Busca via Cinemeta filtrada exclusivamente para animes e filmes principais",
+    "Episódios e fontes sincronizados com temporada exata do IMDb/TVDB sem trocas de anime",
+    "Correção da etiqueta duplicada no destaque da tela inicial"
   ]
 }

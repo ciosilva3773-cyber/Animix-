@@ -56,6 +56,9 @@ export interface EpisodeVideo {
   season: number;
   episode: number;
   absoluteEpisode?: number;
+  imdbId?: string;
+  imdbSeason?: number;
+  imdbEpisode?: number;
   title: string;
   overview: string;
   released: string;
@@ -70,6 +73,8 @@ export interface SeasonInfo {
   year?: string;
   episodeCount: number;
   anilistId?: number;
+  imdbId?: string;
+  imdbSeason?: number;
 }
 
 export interface MetaPreview {
@@ -116,6 +121,7 @@ export interface MetaPreview {
   anilistId?: number;
   idMal?: number;
   kitsuId?: string | number;
+  imdbId?: string;
   totalEpisodes?: number;
   nextAiringEpisode?: number;
   nextAiringAt?: number;

@@ -47,6 +47,7 @@ import {
   unifyAnimeSeriesList,
 } from '../services/xperienceAnime';
 import { resolveAnimeAgeRating } from '../utils/ageRating';
+import { resolveAnimeAudioStatus } from '../utils/animeAudio';
 import { AgeRatingBadge } from './AgeRatingBadge';
 import { MediaImage } from './MediaImage';
 import { PosterCover } from './PosterCover';
@@ -1159,11 +1160,13 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                   <span>{hero.runtime}</span>
                 </>
               )}
-              {hero.audioTags && hero.audioTags.length > 0 && (
-                <span className="px-2 py-0.5 rounded border border-white/25 text-[10.5px] text-white/90">
-                  {hero.audioTags.join(' · ')}
-                </span>
-              )}
+              <span className="px-2 py-0.5 rounded border border-white/25 text-[10.5px] text-white/90">
+                {hero.audioTags && hero.audioTags.length > 0
+                  ? hero.audioTags.join(' · ')
+                  : resolveAnimeAudioStatus(hero).hasDub
+                    ? 'DUB'
+                    : 'LEG'}
+              </span>
               {hero.badges?.[0] && (
                 <span className="px-2 py-0.5 rounded border border-white/25 text-[10.5px] text-white/90">
                   {FORMAT_PT_MAP[hero.badges[0]] ?? hero.badges[0]}
