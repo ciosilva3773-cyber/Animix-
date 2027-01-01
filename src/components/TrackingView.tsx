@@ -8,7 +8,7 @@ import {
   ExternalLink,
   RefreshCw,
 } from 'lucide-react';
-import { IntegrationState, SyncSourceId } from '../types/nuvio';
+import { IntegrationState, SyncSourceId, SyncedTrackerEntry } from '../types/nuvio';
 import { AnimixLoader } from './AnimixLoader';
 import {
   buildStandaloneNativeStatuses,
@@ -34,6 +34,7 @@ import {
 interface TrackingViewProps {
   integrations: IntegrationState;
   onUpdateIntegrations: (patch: Partial<IntegrationState>) => void;
+  onImportTrackerEntries?: (entries: SyncedTrackerEntry[]) => number;
 }
 
 const SOURCE_OPTIONS: Array<{ id: SyncSourceId; libLabel: string; progLabel: string }> = [
@@ -59,6 +60,7 @@ function sanitizeSource(value?: string): SyncSourceId {
 export const TrackingView: React.FC<TrackingViewProps> = ({
   integrations,
   onUpdateIntegrations,
+  onImportTrackerEntries,
 }) => {
   const configuredApiBase = (import.meta.env.VITE_API_BASE_URL || '').trim();
   const initialResolution = resolveTrackerApiBase(configuredApiBase);
@@ -169,6 +171,80 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
     };
   }, [fetchStatuses, stopPopupPolling]);
 
+  const handleSyncNow = useCallback(
+    async (provider: ProviderId, opts?: { forceNative?: boolean }) => {
+      setBusyProvider(provider);
+      setNotice(null);
+      const useNative = opts?.forceNative || !backendAvailable;
+      try {
+        if (useNative) {
+          const syncResult =
+            provider === 'kitsu'
+              ? await syncKitsuDirect()
+              : provider === 'mal'
+                ? await syncMalDirect()
+                : await syncAniListDirect();
+          const importedCount =
+            onImportTrackerEntries?.(syncResult.entries) ?? syncResult.entries.length;
+          const nativeStatuses = buildStandaloneNativeStatuses();
+          setStatuses(nativeStatuses);
+          syncIntoStore(nativeStatuses);
+          setNotice({
+            provider,
+            kind: 'success',
+            text:
+              importedCount > 0
+                ? `Sincronizado! ${importedCount} animes atualizados na Minha lista.`
+                : 'Sincronizado! Nenhum anime encontrado na conta.',
+          });
+          return;
+        }
+
+        const resp = await fetch(`${apiBase}/api/trackers/${provider}/sync`, {
+          method: 'POST',
+          credentials: 'include',
+        });
+        const data = await parseJsonResponseSafe<{
+          ok?: boolean;
+          entries?: SyncedTrackerEntry[];
+          error?: string;
+        }>(resp);
+        if (!resp.ok || !data?.ok) {
+          setNotice({
+            provider,
+            kind: 'error',
+            text: data?.error || 'Não foi possível sincronizar agora.',
+          });
+          await fetchStatuses();
+          return;
+        }
+        const entries = Array.isArray(data.entries) ? data.entries : [];
+        const importedCount = onImportTrackerEntries?.(entries) ?? entries.length;
+        setNotice({
+          provider,
+          kind: 'success',
+          text:
+            importedCount > 0
+              ? `Sincronizado! ${importedCount} animes atualizados na Minha lista.`
+              : 'Sincronizado! Nenhum anime encontrado na conta.',
+        });
+      } catch (err) {
+        await fetchStatuses();
+        setNotice({
+          provider,
+          kind: 'error',
+          text:
+            err instanceof Error && err.message
+              ? err.message
+              : 'Sessão expirada ou sem conexão. Reconecte sua conta se persistir.',
+        });
+      } finally {
+        setBusyProvider(null);
+      }
+    },
+    [apiBase, backendAvailable, fetchStatuses, onImportTrackerEntries, syncIntoStore],
+  );
+
   // Escuta mensagem same-origin estrita do popup OAuth (MAL / AniList)
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
@@ -185,9 +261,9 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
         setNotice({
           provider: data.provider,
           kind: 'success',
-          text: `${PROVIDER_LABEL[data.provider]} conectado com sucesso!`,
+          text: `${PROVIDER_LABEL[data.provider]} conectado! Sincronizando sua biblioteca...`,
         });
-        void fetchStatuses();
+        void fetchStatuses().then(() => handleSyncNow(data.provider!));
       } else if (data.type === 'OAUTH_AUTH_ERROR') {
         stopPopupPolling();
         popupRef.current = null;
@@ -205,7 +281,7 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
       window.removeEventListener('message', onMessage);
       stopPopupPolling();
     };
-  }, [expectedOAuthOrigin, fetchStatuses, stopPopupPolling]);
+  }, [expectedOAuthOrigin, fetchStatuses, handleSyncNow, stopPopupPolling]);
 
   const processedCallbackUrlsRef = useRef<Set<string>>(new Set());
 
@@ -225,8 +301,9 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
         setNotice({
           provider: result.provider,
           kind: 'success',
-          text: `${PROVIDER_LABEL[result.provider]} conectado (${result.session.username})!`,
+          text: `${PROVIDER_LABEL[result.provider]} conectado (${result.session.username})! Sincronizando...`,
         });
+        await handleSyncNow(result.provider, { forceNative: true });
       } catch (err) {
         setNotice({
           provider: parsed.provider,
@@ -240,7 +317,7 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
         setBusyProvider(null);
       }
     },
-    [syncIntoStore],
+    [handleSyncNow, syncIntoStore],
   );
 
   // Escuta retorno via deep link (animix://auth/callback/...) no APK Android
@@ -400,9 +477,10 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
           setNotice({
             provider: 'kitsu',
             kind: 'success',
-            text: `Kitsu conectado (${data.username || user})!`,
+            text: `Kitsu conectado (${data.username || user})! Sincronizando...`,
           });
           await fetchStatuses();
+          await handleSyncNow('kitsu');
           return;
         }
         setBackendAvailable(false);
@@ -417,8 +495,9 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
       setNotice({
         provider: 'kitsu',
         kind: 'success',
-        text: `Kitsu conectado (${session.username})!`,
+        text: `Kitsu conectado (${session.username})! Sincronizando...`,
       });
+      await handleSyncNow('kitsu', { forceNative: true });
     } catch (err) {
       setNotice({
         provider: 'kitsu',
@@ -451,55 +530,6 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
       setNotice({ provider, kind: 'info', text: 'Conta desconectada.' });
     } catch {
       setNotice({ provider, kind: 'error', text: 'Não foi possível desconectar agora.' });
-    } finally {
-      setBusyProvider(null);
-    }
-  };
-
-  const handleSyncNow = async (provider: ProviderId) => {
-    setBusyProvider(provider);
-    setNotice(null);
-    try {
-      if (!backendAvailable) {
-        if (provider === 'kitsu') {
-          await syncKitsuDirect();
-        } else if (provider === 'mal') {
-          await syncMalDirect();
-        } else {
-          await syncAniListDirect();
-        }
-        const nativeStatuses = buildStandaloneNativeStatuses();
-        setStatuses(nativeStatuses);
-        syncIntoStore(nativeStatuses);
-        setNotice({ provider, kind: 'success', text: 'Sincronizado com sucesso!' });
-        return;
-      }
-
-      const resp = await fetch(`${apiBase}/api/trackers/${provider}/sync`, {
-        method: 'POST',
-        credentials: 'include',
-      });
-      const data = await parseJsonResponseSafe<{ ok?: boolean; error?: string }>(resp);
-      if (!resp.ok || !data?.ok) {
-        setNotice({
-          provider,
-          kind: 'error',
-          text: data?.error || 'Não foi possível sincronizar agora.',
-        });
-        await fetchStatuses();
-        return;
-      }
-      setNotice({ provider, kind: 'success', text: 'Sincronizado com sucesso!' });
-    } catch (err) {
-      await fetchStatuses();
-      setNotice({
-        provider,
-        kind: 'error',
-        text:
-          err instanceof Error && err.message
-            ? err.message
-            : 'Sessão expirada ou sem conexão. Reconecte sua conta se persistir.',
-      });
     } finally {
       setBusyProvider(null);
     }
@@ -886,6 +916,9 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
                       onClick={() => {
                         onUpdateIntegrations({ librarySource: opt.id });
                         setOpenSourcePicker(null);
+                        if (opt.id !== 'animix' && statuses[opt.id].connected) {
+                          void handleSyncNow(opt.id);
+                        }
                       }}
                       className={`h-9 px-2 rounded-lg text-[11.5px] font-medium cursor-pointer transition truncate ${
                         selected

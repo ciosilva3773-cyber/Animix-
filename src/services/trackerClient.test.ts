@@ -6,6 +6,11 @@ import {
   parseNativeOAuthCallbackUrl,
   resolveTrackerApiBase,
 } from './trackerClient.ts';
+import {
+  normalizeAniListPayload,
+  normalizeKitsuListPayload,
+  normalizeMalListPayload,
+} from './trackerLibraryNormalizer.ts';
 
 test('resolveTrackerApiBase disables relative backend on standalone native APK when no API URL is set', () => {
   assert.deepEqual(resolveTrackerApiBase('', true), {
@@ -64,4 +69,90 @@ test('parseNativeOAuthCallbackUrl parses MAL code+state and AniList hash access_
   });
 
   assert.equal(parseNativeOAuthCallbackUrl('https://example.com/auth/callback/mal?code=1'), null);
+});
+
+test('normalizeMalListPayload maps completed, watching, plan_to_watch and skips dropped', () => {
+  const entries = normalizeMalListPayload({
+    data: [
+      {
+        node: {
+          id: 34572,
+          title: 'Black Clover',
+          media_type: 'tv',
+          num_episodes: 170,
+          start_season: { year: 2017 },
+          mean: 8.15,
+          genres: [{ name: 'Action' }],
+          main_picture: { large: 'https://cdn.example/bc.jpg' },
+        },
+        list_status: {
+          status: 'completed',
+          num_episodes_watched: 170,
+          score: 10,
+          updated_at: '2026-12-01T10:00:00Z',
+        },
+      },
+      {
+        node: { id: 99, title: 'Dropped Show' },
+        list_status: { status: 'dropped', num_episodes_watched: 2 },
+      },
+    ],
+  });
+
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0]?.malId, 34572);
+  assert.equal(entries[0]?.status, 'completed');
+  assert.equal(entries[0]?.episodesWatched, 170);
+  assert.equal(entries[0]?.imdbRating, 10);
+});
+
+test('normalizeAniListPayload and normalizeKitsuListPayload convert statuses and IDs cleanly', () => {
+  const aniEntries = normalizeAniListPayload({
+    data: {
+      MediaListCollection: {
+        lists: [
+          {
+            entries: [
+              {
+                status: 'CURRENT',
+                progress: 5,
+                media: {
+                  id: 21,
+                  idMal: 21,
+                  format: 'TV',
+                  title: { userPreferred: 'One Piece' },
+                  coverImage: { extraLarge: 'https://cdn.example/op.jpg' },
+                },
+              },
+            ],
+          },
+        ],
+      },
+    },
+  });
+  assert.equal(aniEntries[0]?.remoteId, 'anilist:21');
+  assert.equal(aniEntries[0]?.status, 'watching');
+
+  const kitsuEntries = normalizeKitsuListPayload({
+    data: [
+      {
+        id: '1',
+        attributes: { status: 'planned', progress: 0 },
+        relationships: { anime: { data: { id: '7442' } } },
+      },
+    ],
+    included: [
+      {
+        id: '7442',
+        type: 'anime',
+        attributes: {
+          canonicalTitle: 'Attack on Titan',
+          subtype: 'TV',
+          posterImage: { large: 'https://cdn.example/aot.jpg' },
+        },
+      },
+    ],
+  });
+  assert.equal(kitsuEntries[0]?.remoteId, 'kitsu:7442');
+  assert.equal(kitsuEntries[0]?.status, 'plan_to_watch');
 });

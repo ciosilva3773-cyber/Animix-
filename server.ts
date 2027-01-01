@@ -30,6 +30,18 @@ import {
   attachWatchPartyWebSocket,
   registerWatchPartyRoutes,
 } from './server/watchPartyServer.ts';
+import {
+  ANILIST_LIST_GRAPHQL,
+  enrichMalEntriesWithAniList,
+  mapLibraryStatusToRemote,
+  normalizeAniListPayload,
+  normalizeKitsuListPayload,
+  normalizeMalListPayload,
+  type AniListCollectionEntryRaw,
+  type KitsuLibraryPayloadRaw,
+  type MalAnimelistItemRaw,
+} from './src/services/trackerLibraryNormalizer.ts';
+import type { LibraryStatus, SyncedTrackerEntry } from './src/types/nuvio.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -448,7 +460,72 @@ app.post('/api/trackers/:provider/disconnect', (req, res) => {
   res.json({ ok: true });
 });
 
-// Valida e sincroniza metadados básicos da sessão real conectada
+async function fetchMalLibraryServer(accessToken: string): Promise<SyncedTrackerEntry[]> {
+  const resp = await fetch(
+    'https://api.myanimelist.net/v2/users/@me/animelist?fields=list_status,media_type,num_episodes,start_season,mean,genres,main_picture&limit=500&nsfw=true',
+    {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        Accept: 'application/json',
+      },
+      signal: AbortSignal.timeout(12000),
+    },
+  );
+  if (!resp.ok) throw new Error('Falha ao buscar lista do MyAnimeList.');
+  const payload = (await resp.json()) as { data?: MalAnimelistItemRaw[] };
+  const normalized = normalizeMalListPayload(payload);
+  return enrichMalEntriesWithAniList(normalized);
+}
+
+async function fetchAniListLibraryServer(
+  accessToken: string,
+  userId?: string,
+  username?: string,
+): Promise<SyncedTrackerEntry[]> {
+  const variables: Record<string, unknown> = {};
+  if (userId && /^\d+$/.test(userId)) {
+    variables.userId = Number(userId);
+  } else if (username) {
+    variables.userName = username;
+  }
+  const resp = await fetch('https://graphql.anilist.co', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      Authorization: `Bearer ${accessToken}`,
+    },
+    body: JSON.stringify({ query: ANILIST_LIST_GRAPHQL, variables }),
+    signal: AbortSignal.timeout(12000),
+  });
+  if (!resp.ok) throw new Error('Falha ao buscar lista do AniList.');
+  const payload = (await resp.json()) as {
+    data?: { MediaListCollection?: { lists?: Array<{ entries?: AniListCollectionEntryRaw[] }> } };
+  };
+  return normalizeAniListPayload(payload);
+}
+
+async function fetchKitsuLibraryServer(
+  accessToken: string,
+  userId?: string,
+): Promise<SyncedTrackerEntry[]> {
+  if (!userId) return [];
+  const resp = await fetch(
+    `https://kitsu.io/api/edge/library-entries?filter[userId]=${encodeURIComponent(userId)}&filter[kind]=anime&include=anime&page[limit]=200&sort=-progressed_at`,
+    {
+      headers: {
+        Accept: 'application/vnd.api+json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+      signal: AbortSignal.timeout(12000),
+    },
+  );
+  if (!resp.ok) throw new Error('Falha ao buscar biblioteca do Kitsu.');
+  const payload = (await resp.json()) as KitsuLibraryPayloadRaw;
+  return normalizeKitsuListPayload(payload);
+}
+
+// Sincroniza perfil + biblioteca real de animes do provedor conectado
 app.post('/api/trackers/:provider/sync', async (req, res) => {
   if (!isAllowedRequestOrigin(req.headers.origin)) {
     res.status(403).json({ error: 'Origem não autorizada.' });
@@ -478,15 +555,177 @@ app.post('/api/trackers/:provider/sync', async (req, res) => {
           : await fetchKitsuProfile(entry.accessToken);
 
     const username = profile.username || entry.username;
+    const userId = profile.userId || entry.userId;
     upsertProviderToken(sid, rawProvider, {
       ...entry,
       username,
-      userId: profile.userId || entry.userId,
+      userId,
     });
-    res.json({ ok: true, username, syncedAt: Date.now() });
+
+    const entries =
+      rawProvider === 'mal'
+        ? await fetchMalLibraryServer(entry.accessToken)
+        : rawProvider === 'anilist'
+          ? await fetchAniListLibraryServer(entry.accessToken, userId, username)
+          : await fetchKitsuLibraryServer(entry.accessToken, userId);
+
+    res.json({ ok: true, username, syncedAt: Date.now(), entries });
   } catch (err) {
     res.status(400).json({
       error: err instanceof Error ? err.message : 'Falha ao sincronizar com o serviço.',
+    });
+  }
+});
+
+// Envia atualização de status/episódio do Animix para o provedor conectado
+app.post('/api/trackers/:provider/push-status', async (req, res) => {
+  if (!isAllowedRequestOrigin(req.headers.origin)) {
+    res.status(403).json({ error: 'Origem não autorizada.' });
+    return;
+  }
+
+  const rawProvider = String(req.params['provider'] || '').toLowerCase();
+  if (!isTrackerProvider(rawProvider)) {
+    res.status(400).json({ error: 'Provedor inválido.' });
+    return;
+  }
+
+  const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+  const session = getSession(sid);
+  const entry = session?.providers[rawProvider];
+  if (!entry) {
+    res.status(401).json({ error: 'Serviço não conectado.' });
+    return;
+  }
+
+  const body = (req.body ?? {}) as {
+    malId?: unknown;
+    anilistId?: unknown;
+    kitsuId?: unknown;
+    status?: unknown;
+    progress?: unknown;
+  };
+  const statusStr = typeof body.status === 'string' ? body.status : '';
+  if (statusStr !== 'plan_to_watch' && statusStr !== 'watching' && statusStr !== 'completed') {
+    res.status(400).json({ error: 'Status inválido.' });
+    return;
+  }
+  const status = statusStr as LibraryStatus;
+  const progress =
+    typeof body.progress === 'number' && Number.isFinite(body.progress) && body.progress >= 0
+      ? Math.floor(body.progress)
+      : undefined;
+
+  try {
+    if (rawProvider === 'mal') {
+      const malId = Number(body.malId);
+      if (!Number.isFinite(malId) || malId <= 0) {
+        res.status(400).json({ error: 'ID do MyAnimeList não disponível.' });
+        return;
+      }
+      const params = new URLSearchParams({
+        status: mapLibraryStatusToRemote('mal', status),
+      });
+      if (progress !== undefined) params.set('num_watched_episodes', String(progress));
+      const malResp = await fetch(`https://api.myanimelist.net/v2/anime/${malId}/my_list_status`, {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bearer ${entry.accessToken}`,
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: params,
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!malResp.ok) throw new Error('Falha ao atualizar lista no MyAnimeList.');
+      res.json({ ok: true });
+      return;
+    }
+
+    if (rawProvider === 'anilist') {
+      const mediaId = Number(body.anilistId);
+      if (!Number.isFinite(mediaId) || mediaId <= 0) {
+        res.status(400).json({ error: 'ID do AniList não disponível.' });
+        return;
+      }
+      const aniResp = await fetch('https://graphql.anilist.co', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          Authorization: `Bearer ${entry.accessToken}`,
+        },
+        body: JSON.stringify({
+          query:
+            'mutation ($mediaId: Int, $status: MediaListStatus, $progress: Int) { SaveMediaListEntry(mediaId: $mediaId, status: $status, progress: $progress) { id status progress } }',
+          variables: {
+            mediaId,
+            status: mapLibraryStatusToRemote('anilist', status),
+            ...(progress !== undefined ? { progress } : {}),
+          },
+        }),
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!aniResp.ok) throw new Error('Falha ao atualizar lista no AniList.');
+      res.json({ ok: true });
+      return;
+    }
+
+    const kitsuAnimeId = typeof body.kitsuId === 'string' ? body.kitsuId.trim() : '';
+    const userId = entry.userId;
+    if (!kitsuAnimeId || !userId) {
+      res.status(400).json({ error: 'ID do Kitsu não disponível.' });
+      return;
+    }
+    const existingResp = await fetch(
+      `https://kitsu.io/api/edge/library-entries?filter[userId]=${encodeURIComponent(userId)}&filter[animeId]=${encodeURIComponent(kitsuAnimeId)}`,
+      {
+        headers: {
+          Accept: 'application/vnd.api+json',
+          Authorization: `Bearer ${entry.accessToken}`,
+        },
+        signal: AbortSignal.timeout(10000),
+      },
+    );
+    const existingJson = (await existingResp.json()) as { data?: Array<{ id?: string }> };
+    const existingEntryId = existingJson.data?.[0]?.id;
+    const attrs: Record<string, unknown> = {
+      status: mapLibraryStatusToRemote('kitsu', status),
+    };
+    if (progress !== undefined) attrs.progress = progress;
+
+    const writeResp = await fetch(
+      existingEntryId
+        ? `https://kitsu.io/api/edge/library-entries/${encodeURIComponent(existingEntryId)}`
+        : 'https://kitsu.io/api/edge/library-entries',
+      {
+        method: existingEntryId ? 'PATCH' : 'POST',
+        headers: {
+          'Content-Type': 'application/vnd.api+json',
+          Accept: 'application/vnd.api+json',
+          Authorization: `Bearer ${entry.accessToken}`,
+        },
+        body: JSON.stringify(
+          existingEntryId
+            ? { data: { id: existingEntryId, type: 'libraryEntries', attributes: attrs } }
+            : {
+                data: {
+                  type: 'libraryEntries',
+                  attributes: attrs,
+                  relationships: {
+                    anime: { data: { type: 'anime', id: kitsuAnimeId } },
+                    user: { data: { type: 'users', id: userId } },
+                  },
+                },
+              },
+        ),
+        signal: AbortSignal.timeout(10000),
+      },
+    );
+    if (!writeResp.ok) throw new Error('Falha ao atualizar biblioteca no Kitsu.');
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Falha ao enviar atualização ao serviço.',
     });
   }
 });

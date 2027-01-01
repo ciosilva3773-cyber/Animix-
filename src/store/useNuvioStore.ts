@@ -85,8 +85,10 @@ import {
   PersonProfile,
   ProfileWatchStats,
   StreamItem,
+  SyncedTrackerEntry,
 } from '../types/nuvio';
 import { formatClockHHMM } from '../utils/endsAt';
+import { pushTrackerStatusUpdate } from '../services/trackerClient';
 
 // Chaves v4 garantem a remoção completa de qualquer título fictício salvo localmente;
 // Chaves v5 armazenam listas e históricos isolados por subperfil
@@ -355,6 +357,8 @@ export function useNuvioStore() {
       },
     };
   });
+  const integrationsRef = useRef(settings.integrations);
+  integrationsRef.current = settings.integrations;
   const [addons, setAddons] = useState<InstalledAddon[]>(() => {
     const stored = readJson<InstalledAddon[]>(STORAGE_KEYS.addons, []);
     return mergeDefaultAddons(stored);
@@ -1236,10 +1240,63 @@ export function useNuvioStore() {
     [continueWatching],
   );
 
+  const pushStatusToConfiguredTracker = useCallback(
+    (meta: MetaPreview, status: LibraryStatus) => {
+      const integ = integrationsRef.current;
+      const source = integ.librarySource;
+      if (source !== 'mal' && source !== 'anilist' && source !== 'kitsu') return;
+      if (source === 'mal' && !integ.malConnected) return;
+      if (source === 'anilist' && !integ.anilistConnected) return;
+      if (source === 'kitsu' && !integ.kitsuConnected) return;
+
+      const anilistMatch = /^anilist:(\d+)$/.exec(meta.id);
+      const malMatch = /^mal:(\d+)$/.exec(meta.id);
+      const kitsuMatch = /^kitsu:(\d+)$/.exec(meta.id);
+      const knownAnilistId = meta.anilistId || (anilistMatch ? Number(anilistMatch[1]) : undefined);
+      const knownMalId = meta.idMal || (malMatch ? Number(malMatch[1]) : undefined);
+      const knownKitsuId = meta.kitsuId || (kitsuMatch ? kitsuMatch[1] : undefined);
+
+      void (async () => {
+        let malId = knownMalId;
+        let anilistId = knownAnilistId;
+        let kitsuId: string | undefined =
+          knownKitsuId !== undefined ? String(knownKitsuId) : undefined;
+
+        if (
+          (source === 'mal' && !malId) ||
+          (source === 'anilist' && !anilistId) ||
+          (source === 'kitsu' && !kitsuId)
+        ) {
+          const mappings = await resolveAnimeMappings({
+            metaId: meta.id,
+            idMal: malId,
+            kitsuId,
+          }).catch(() => null);
+          if (mappings) {
+            malId = malId || mappings.malId;
+            anilistId = anilistId || mappings.anilistId;
+            kitsuId =
+              kitsuId || (mappings.kitsuId !== undefined ? String(mappings.kitsuId) : undefined);
+          }
+        }
+
+        await pushTrackerStatusUpdate({
+          provider: source,
+          malId,
+          anilistId,
+          kitsuId,
+          status,
+        });
+      })();
+    },
+    [],
+  );
+
   const toggleLibrary = useCallback(
     (meta: MetaPreview, status: LibraryStatus = 'plan_to_watch') => {
       const pid = activeProfileIdRef.current;
       const key = String(pid);
+      let added = false;
       setLibraryByProfile((prev) => {
         const current = prev[key] ?? [];
         const exists = current.some((item) => item.metaId === meta.id);
@@ -1249,6 +1306,7 @@ export function useNuvioStore() {
           showToast('Removido de Minha lista');
           return { ...prev, [key]: current.filter((item) => item.metaId !== meta.id) };
         }
+        added = true;
         const entry: LibraryItem = {
           metaId: meta.id,
           type: meta.type,
@@ -1265,8 +1323,11 @@ export function useNuvioStore() {
         showToast('Adicionado à Minha lista');
         return { ...prev, [key]: [entry, ...current] };
       });
+      if (added) {
+        pushStatusToConfiguredTracker(meta, status);
+      }
     },
-    [showToast],
+    [pushStatusToConfiguredTracker, showToast],
   );
 
   const removeFromLibrary = useCallback(
@@ -1320,9 +1381,95 @@ export function useNuvioStore() {
           : [entry, ...current];
         return { ...prev, [key]: nextList };
       });
+      pushStatusToConfiguredTracker(meta, status);
       showToast(`Movido para ${STATUS_LABELS[status]}`);
     },
-    [showToast],
+    [pushStatusToConfiguredTracker, showToast],
+  );
+
+  const importTrackerLibrary = useCallback(
+    (entries: SyncedTrackerEntry[]): number => {
+      if (!Array.isArray(entries) || entries.length === 0) return 0;
+      const pid = activeProfileIdRef.current;
+      const key = String(pid);
+      const uid = cloudUidRef.current;
+
+      setLibraryByProfile((prev) => {
+        const current = [...(prev[key] ?? [])];
+        const byMetaId = new Map<string, number>();
+        const byStem = new Map<string, number>();
+        current.forEach((item, idx) => {
+          byMetaId.set(item.metaId, idx);
+          const stem = normalizeSeriesKey(item.name);
+          if (stem.length >= 2 && !byStem.has(stem)) {
+            byStem.set(stem, idx);
+          }
+        });
+
+        for (const remote of entries) {
+          const canonicalId = remote.anilistId
+            ? `anilist:${remote.anilistId}`
+            : remote.malId
+              ? `mal:${remote.malId}`
+              : remote.remoteId;
+          const stem = normalizeSeriesKey(remote.name);
+
+          let existingIdx = byMetaId.get(canonicalId);
+          if (existingIdx === undefined) {
+            existingIdx = byMetaId.get(remote.remoteId);
+          }
+          if (existingIdx === undefined && stem.length >= 2) {
+            existingIdx = byStem.get(stem);
+          }
+
+          const remoteYearStr = remote.year !== undefined ? String(remote.year) : '';
+          if (existingIdx !== undefined) {
+            const cur = current[existingIdx]!;
+            const merged: LibraryItem = {
+              ...cur,
+              metaId: cur.metaId.startsWith('anilist:') ? cur.metaId : canonicalId,
+              poster: cur.poster || remote.poster,
+              background: cur.background || remote.background,
+              imdbRating: cur.imdbRating ?? remote.imdbRating,
+              genres: cur.genres.length > 0 ? cur.genres : remote.genres,
+              year: cur.year || remoteYearStr,
+              status: remote.status,
+            };
+            current[existingIdx] = merged;
+            byMetaId.set(merged.metaId, existingIdx);
+            if (uid) syncLibraryUpsert(uid, pid, merged).catch(console.error);
+          } else {
+            const created: LibraryItem = {
+              metaId: canonicalId,
+              type: remote.type,
+              name: remote.name,
+              year: remoteYearStr,
+              poster: remote.poster,
+              background: remote.background,
+              imdbRating: remote.imdbRating,
+              genres: remote.genres,
+              status: remote.status,
+              addedAt: remote.updatedAt || Date.now(),
+            };
+            const newIdx = current.length;
+            current.push(created);
+            byMetaId.set(canonicalId, newIdx);
+            if (remote.remoteId !== canonicalId) {
+              byMetaId.set(remote.remoteId, newIdx);
+            }
+            if (stem.length >= 2 && !byStem.has(stem)) {
+              byStem.set(stem, newIdx);
+            }
+            if (uid) syncLibraryUpsert(uid, pid, created).catch(console.error);
+          }
+        }
+
+        return { ...prev, [key]: current };
+      });
+
+      return entries.length;
+    },
+    [],
   );
 
   const isWatched = useCallback((id: string) => watchedIds.includes(id), [watchedIds]);
@@ -2360,6 +2507,7 @@ export function useNuvioStore() {
     toggleLibrary,
     removeFromLibrary,
     setLibraryStatus,
+    importTrackerLibrary,
     isWatched,
     toggleWatched,
     recordRealWatchTime,

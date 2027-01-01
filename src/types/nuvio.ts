@@ -343,6 +343,25 @@ export interface PlayerSettings {
 
 export type SyncSourceId = 'animix' | 'mal' | 'anilist' | 'kitsu';
 
+export interface SyncedTrackerEntry {
+  provider: 'mal' | 'anilist' | 'kitsu';
+  remoteId: string;
+  malId?: number;
+  anilistId?: number;
+  kitsuId?: string;
+  name: string;
+  type: MediaType;
+  status: LibraryStatus;
+  episodesWatched: number;
+  totalEpisodes?: number;
+  year?: number;
+  poster: string;
+  background?: string;
+  imdbRating?: number;
+  genres: string[];
+  updatedAt: number;
+}
+
 export interface IntegrationState {
   malConnected: boolean;
   malUsername?: string;

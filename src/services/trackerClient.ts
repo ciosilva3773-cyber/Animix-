@@ -3,6 +3,18 @@ import {
   nativeMalOAuthRequest,
   openExternalBrowserNative,
 } from '../utils/nativeBridge';
+import type { LibraryStatus, SyncedTrackerEntry } from '../types/nuvio';
+import {
+  ANILIST_LIST_GRAPHQL,
+  enrichMalEntriesWithAniList,
+  mapLibraryStatusToRemote,
+  normalizeAniListPayload,
+  normalizeKitsuListPayload,
+  normalizeMalListPayload,
+  type AniListCollectionEntryRaw,
+  type KitsuLibraryPayloadRaw,
+  type MalAnimelistItemRaw,
+} from './trackerLibraryNormalizer';
 
 export type ProviderId = 'mal' | 'anilist' | 'kitsu';
 
@@ -559,21 +571,105 @@ export async function completeNativeOAuthCallback(
   return { provider: 'mal', session };
 }
 
-export async function syncMalDirect(): Promise<NativeTrackerSession> {
+async function fetchMalLibraryDirect(accessToken: string): Promise<SyncedTrackerEntry[]> {
+  const res = await nativeMalOAuthRequest({
+    url: 'https://api.myanimelist.net/v2/users/@me/animelist?fields=list_status,media_type,num_episodes,start_season,mean,genres,main_picture&limit=500&nsfw=true',
+    method: 'GET',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      Accept: 'application/json',
+    },
+  });
+  if (res.status === 401 || res.status === 403) {
+    throw new Error('MAL_EXPIRED');
+  }
+  if (!res.ok) {
+    throw new Error(res.error || 'Falha ao buscar lista do MyAnimeList.');
+  }
+  const payload = JSON.parse(res.body || '{}') as { data?: MalAnimelistItemRaw[] };
+  const normalized = normalizeMalListPayload(payload);
+  return enrichMalEntriesWithAniList(normalized);
+}
+
+async function fetchAniListLibraryDirect(
+  accessToken: string,
+  userId?: string,
+  username?: string,
+): Promise<SyncedTrackerEntry[]> {
+  const variables: Record<string, unknown> = {};
+  if (userId && /^\d+$/.test(userId)) {
+    variables.userId = Number(userId);
+  } else if (username) {
+    variables.userName = username;
+  }
+  const resp = await fetch('https://graphql.anilist.co', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      Authorization: `Bearer ${accessToken}`,
+    },
+    body: JSON.stringify({ query: ANILIST_LIST_GRAPHQL, variables }),
+  });
+  if (resp.status === 401 || resp.status === 403) {
+    throw new Error('ANILIST_EXPIRED');
+  }
+  if (!resp.ok) {
+    throw new Error('Falha ao buscar biblioteca do AniList.');
+  }
+  const payload = (await resp.json()) as {
+    data?: { MediaListCollection?: { lists?: Array<{ entries?: AniListCollectionEntryRaw[] }> } };
+  };
+  return normalizeAniListPayload(payload);
+}
+
+async function fetchKitsuLibraryDirect(
+  accessToken: string,
+  userId?: string,
+): Promise<SyncedTrackerEntry[]> {
+  if (!userId) return [];
+  const resp = await fetch(
+    `https://kitsu.io/api/edge/library-entries?filter[userId]=${encodeURIComponent(userId)}&filter[kind]=anime&include=anime&page[limit]=200&sort=-progressed_at`,
+    {
+      headers: {
+        Accept: 'application/vnd.api+json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+    },
+  );
+  if (resp.status === 401 || resp.status === 403) {
+    throw new Error('KITSU_EXPIRED');
+  }
+  if (!resp.ok) {
+    throw new Error('Falha ao buscar biblioteca do Kitsu.');
+  }
+  const payload = (await resp.json()) as KitsuLibraryPayloadRaw;
+  return normalizeKitsuListPayload(payload);
+}
+
+export async function syncMalDirect(): Promise<{
+  session: NativeTrackerSession;
+  entries: SyncedTrackerEntry[];
+}> {
   const existing = readNativeSession('mal');
   if (!existing) {
     throw new Error('Sessão do MyAnimeList não conectada.');
   }
-  try {
-    const profile = await fetchMalProfileDirect(existing.accessToken);
+  const runWithToken = async (tokenSession: NativeTrackerSession) => {
+    const profile = await fetchMalProfileDirect(tokenSession.accessToken);
+    const entries = await fetchMalLibraryDirect(tokenSession.accessToken);
     const updated: NativeTrackerSession = {
-      ...existing,
-      username: profile.username || existing.username,
-      userId: profile.userId || existing.userId,
+      ...tokenSession,
+      username: profile.username || tokenSession.username,
+      userId: profile.userId || tokenSession.userId,
       connectedAt: Date.now(),
     };
     writeNativeSession('mal', updated);
-    return updated;
+    return { session: updated, entries };
+  };
+
+  try {
+    return await runWithToken(existing);
   } catch (err) {
     if (err instanceof Error && err.message === 'MAL_EXPIRED') {
       if (existing.refreshToken && existing.clientId) {
@@ -598,20 +694,15 @@ export async function syncMalDirect(): Promise<NativeTrackerSession> {
               expires_in?: number;
             };
             if (refreshed.access_token) {
-              const profile = await fetchMalProfileDirect(refreshed.access_token);
-              const updated: NativeTrackerSession = {
+              const refreshedSession: NativeTrackerSession = {
                 ...existing,
                 accessToken: refreshed.access_token,
                 refreshToken: refreshed.refresh_token || existing.refreshToken,
-                username: profile.username || existing.username,
-                userId: profile.userId || existing.userId,
                 expiresAt: refreshed.expires_in
                   ? Date.now() + refreshed.expires_in * 1000
                   : existing.expiresAt,
-                connectedAt: Date.now(),
               };
-              writeNativeSession('mal', updated);
-              return updated;
+              return await runWithToken(refreshedSession);
             }
           }
         } catch {
@@ -625,21 +716,27 @@ export async function syncMalDirect(): Promise<NativeTrackerSession> {
   }
 }
 
-export async function syncAniListDirect(): Promise<NativeTrackerSession> {
+export async function syncAniListDirect(): Promise<{
+  session: NativeTrackerSession;
+  entries: SyncedTrackerEntry[];
+}> {
   const existing = readNativeSession('anilist');
   if (!existing) {
     throw new Error('Sessão do AniList não conectada.');
   }
   try {
     const profile = await fetchAniListProfileDirect(existing.accessToken);
+    const userId = profile.userId || existing.userId;
+    const username = profile.username || existing.username;
+    const entries = await fetchAniListLibraryDirect(existing.accessToken, userId, username);
     const updated: NativeTrackerSession = {
       ...existing,
-      username: profile.username || existing.username,
-      userId: profile.userId || existing.userId,
+      username,
+      userId,
       connectedAt: Date.now(),
     };
     writeNativeSession('anilist', updated);
-    return updated;
+    return { session: updated, entries };
   } catch (err) {
     if (err instanceof Error && err.message === 'ANILIST_EXPIRED') {
       writeNativeSession('anilist', null);
@@ -729,21 +826,26 @@ export async function connectKitsuDirect(
   return session;
 }
 
-export async function syncKitsuDirect(): Promise<NativeTrackerSession> {
+export async function syncKitsuDirect(): Promise<{
+  session: NativeTrackerSession;
+  entries: SyncedTrackerEntry[];
+}> {
   const existing = readNativeKitsuSession();
   if (!existing) {
     throw new Error('Sessão do Kitsu não conectada.');
   }
   try {
     const profile = await fetchKitsuProfileDirect(existing.accessToken);
+    const userId = profile.userId || existing.userId;
+    const entries = await fetchKitsuLibraryDirect(existing.accessToken, userId);
     const updated: NativeTrackerSession = {
       ...existing,
       username: profile.username || existing.username,
-      userId: profile.userId || existing.userId,
+      userId,
       connectedAt: Date.now(),
     };
     writeNativeKitsuSession(updated);
-    return updated;
+    return { session: updated, entries };
   } catch (err) {
     if (err instanceof Error && err.message === 'KITSU_EXPIRED') {
       writeNativeKitsuSession(null);
@@ -751,4 +853,133 @@ export async function syncKitsuDirect(): Promise<NativeTrackerSession> {
     }
     throw err;
   }
+}
+
+export async function pushTrackerStatusUpdate(options: {
+  provider: ProviderId;
+  malId?: number;
+  anilistId?: number;
+  kitsuId?: string;
+  status: LibraryStatus;
+  progress?: number;
+}): Promise<boolean> {
+  const metaEnv = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
+  const { apiBase, hasBackend } = resolveTrackerApiBase(metaEnv?.['VITE_API_BASE_URL']);
+
+  if (hasBackend) {
+    try {
+      const resp = await fetch(`${apiBase}/api/trackers/${options.provider}/push-status`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          malId: options.malId,
+          anilistId: options.anilistId,
+          kitsuId: options.kitsuId,
+          status: options.status,
+          progress: options.progress,
+        }),
+      });
+      if (isJsonContentType(resp.headers?.get?.('content-type') ?? null)) {
+        return resp.ok;
+      }
+    } catch {
+      return false;
+    }
+  }
+
+  const session = readNativeSession(options.provider);
+  if (!session) return false;
+
+  try {
+    if (options.provider === 'mal' && options.malId) {
+      const params = new URLSearchParams({
+        status: mapLibraryStatusToRemote('mal', options.status),
+      });
+      if (options.progress !== undefined) {
+        params.set('num_watched_episodes', String(Math.floor(options.progress)));
+      }
+      const res = await nativeMalOAuthRequest({
+        url: `https://api.myanimelist.net/v2/anime/${options.malId}/my_list_status`,
+        method: 'PUT',
+        headers: {
+          Authorization: `Bearer ${session.accessToken}`,
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: params.toString(),
+      });
+      return res.ok;
+    }
+
+    if (options.provider === 'anilist' && options.anilistId) {
+      const resp = await fetch('https://graphql.anilist.co', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          Authorization: `Bearer ${session.accessToken}`,
+        },
+        body: JSON.stringify({
+          query:
+            'mutation ($mediaId: Int, $status: MediaListStatus, $progress: Int) { SaveMediaListEntry(mediaId: $mediaId, status: $status, progress: $progress) { id status } }',
+          variables: {
+            mediaId: options.anilistId,
+            status: mapLibraryStatusToRemote('anilist', options.status),
+            ...(options.progress !== undefined ? { progress: Math.floor(options.progress) } : {}),
+          },
+        }),
+      });
+      return resp.ok;
+    }
+
+    if (options.provider === 'kitsu' && options.kitsuId && session.userId) {
+      const existingResp = await fetch(
+        `https://kitsu.io/api/edge/library-entries?filter[userId]=${encodeURIComponent(session.userId)}&filter[animeId]=${encodeURIComponent(options.kitsuId)}`,
+        {
+          headers: {
+            Accept: 'application/vnd.api+json',
+            Authorization: `Bearer ${session.accessToken}`,
+          },
+        },
+      );
+      const existingJson = (await existingResp.json()) as { data?: Array<{ id?: string }> };
+      const existingId = existingJson.data?.[0]?.id;
+      const attrs: Record<string, unknown> = {
+        status: mapLibraryStatusToRemote('kitsu', options.status),
+      };
+      if (options.progress !== undefined) attrs.progress = Math.floor(options.progress);
+      const writeResp = await fetch(
+        existingId
+          ? `https://kitsu.io/api/edge/library-entries/${encodeURIComponent(existingId)}`
+          : 'https://kitsu.io/api/edge/library-entries',
+        {
+          method: existingId ? 'PATCH' : 'POST',
+          headers: {
+            'Content-Type': 'application/vnd.api+json',
+            Accept: 'application/vnd.api+json',
+            Authorization: `Bearer ${session.accessToken}`,
+          },
+          body: JSON.stringify(
+            existingId
+              ? { data: { id: existingId, type: 'libraryEntries', attributes: attrs } }
+              : {
+                  data: {
+                    type: 'libraryEntries',
+                    attributes: attrs,
+                    relationships: {
+                      anime: { data: { type: 'anime', id: options.kitsuId } },
+                      user: { data: { type: 'users', id: session.userId } },
+                    },
+                  },
+                },
+          ),
+        },
+      );
+      return writeResp.ok;
+    }
+  } catch {
+    return false;
+  }
+
+  return false;
 }

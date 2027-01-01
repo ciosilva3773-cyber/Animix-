@@ -94,12 +94,12 @@ define(['./workbox-7b16fee0'], (function (workbox) { 'use strict';
     "revision": "4983ea1d9914771503d1e94288af2969"
   }, {
     "url": "index.html",
-    "revision": "1734bbed1f3699b598dbed072de95388"
+    "revision": "eaca57107e5d7c54056cca6f823b295f"
   }, {
     "url": "apple-touch-icon.png",
     "revision": "dd77463cb28ee2b0a66edac6eccfa72f"
   }, {
-    "url": "assets/web-D_Yg0647.js",
+    "url": "assets/web-BhNceiZ1.js",
     "revision": null
   }, {
     "url": "assets/sticker_anime_shock_1798452910039-BowYGfE7.jpg",
@@ -120,7 +120,7 @@ define(['./workbox-7b16fee0'], (function (workbox) { 'use strict';
     "url": "assets/sticker_anime_cinema_1798452910848-DeWw36Sw.jpg",
     "revision": null
   }, {
-    "url": "assets/index-C5BpWtU5.js",
+    "url": "assets/index-Cq08C3Hc.js",
     "revision": null
   }, {
     "url": "assets/index-8xMVlKi_.css",

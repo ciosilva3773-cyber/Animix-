@@ -55,6 +55,7 @@ interface SettingsViewProps {
   onSignOutCloud: () => void;
   onUpdatePlayerSettings: (patch: Partial<NuvioSettingsState['player']>) => void;
   onUpdateIntegrations: (patch: Partial<NuvioSettingsState['integrations']>) => void;
+  onImportTrackerEntries?: (entries: import('../types/nuvio').SyncedTrackerEntry[]) => number;
   onAddAddon: (url: string) => Promise<{ ok: boolean; message: string }>;
   onToggleAddon: (addonId: string) => void;
   onRemoveAddon: (addonId: string) => void;
@@ -144,6 +145,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
   onSignOutCloud,
   onUpdatePlayerSettings,
   onUpdateIntegrations,
+  onImportTrackerEntries,
   onAddAddon,
   onToggleAddon,
   onRemoveAddon,
@@ -536,6 +538,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
           <TrackingView
             integrations={settings.integrations}
             onUpdateIntegrations={onUpdateIntegrations}
+            onImportTrackerEntries={onImportTrackerEntries}
           />
         </div>
       )}

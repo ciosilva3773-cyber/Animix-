@@ -290,7 +290,7 @@ export interface NativeHttpResult {
 
 export function nativeMalOAuthRequest(options: {
   url: string;
-  method: 'GET' | 'POST';
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH';
   headers?: Record<string, string>;
   body?: string;
 }): Promise<NativeHttpResult> {

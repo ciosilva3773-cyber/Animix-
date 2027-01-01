@@ -509,7 +509,7 @@ public class MainActivity extends BridgeActivity {
         if (rawUrl == null) return false;
         return (
             rawUrl.equals("https://myanimelist.net/v1/oauth2/token") ||
-            rawUrl.equals("https://api.myanimelist.net/v2/users/@me")
+            rawUrl.startsWith("https://api.myanimelist.net/v2/")
         );
     }
 
@@ -760,7 +760,11 @@ public class MainActivity extends BridgeActivity {
                 return false;
             }
             final String cleanId = requestId.trim();
-            final String cleanMethod = "POST".equalsIgnoreCase(method) ? "POST" : "GET";
+            final String upperMethod = method != null ? method.trim().toUpperCase(Locale.US) : "GET";
+            final String cleanMethod =
+                ("POST".equals(upperMethod) || "PUT".equals(upperMethod) || "PATCH".equals(upperMethod))
+                    ? upperMethod
+                    : "GET";
 
             downloadExecutor.execute(() -> {
                 HttpURLConnection conn = null;
@@ -784,7 +788,10 @@ public class MainActivity extends BridgeActivity {
                         }
                     }
 
-                    if ("POST".equals(cleanMethod) && body != null) {
+                    if (
+                        ("POST".equals(cleanMethod) || "PUT".equals(cleanMethod) || "PATCH".equals(cleanMethod)) &&
+                        body != null
+                    ) {
                         conn.setDoOutput(true);
                         byte[] payload = body.getBytes(StandardCharsets.UTF_8);
                         conn.setFixedLengthStreamingMode(payload.length);
