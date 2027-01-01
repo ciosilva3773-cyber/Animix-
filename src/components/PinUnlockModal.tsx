@@ -14,27 +14,10 @@ const MAX_ATTEMPTS = 3;
 const LOCKOUT_SECONDS = 30;
 const PIN_LENGTH = 4;
 
-interface KeypadKey {
-  digit: string;
-  letters: string;
-}
-
-const KEYPAD_ROWS: KeypadKey[][] = [
-  [
-    { digit: '1', letters: '' },
-    { digit: '2', letters: 'ABC' },
-    { digit: '3', letters: 'DEF' },
-  ],
-  [
-    { digit: '4', letters: 'GHI' },
-    { digit: '5', letters: 'JKL' },
-    { digit: '6', letters: 'MNO' },
-  ],
-  [
-    { digit: '7', letters: 'PQRS' },
-    { digit: '8', letters: 'TUV' },
-    { digit: '9', letters: 'WXYZ' },
-  ],
+const KEYPAD_ROWS: string[][] = [
+  ['1', '2', '3'],
+  ['4', '5', '6'],
+  ['7', '8', '9'],
 ];
 
 export const PinUnlockModal: React.FC<PinUnlockModalProps> = ({
@@ -313,29 +296,24 @@ export const PinUnlockModal: React.FC<PinUnlockModalProps> = ({
       <div className="max-w-[300px] w-full mx-auto space-y-3.5 pb-2">
         {KEYPAD_ROWS.map((row, rowIdx) => (
           <div key={rowIdx} className="grid grid-cols-3 gap-x-5 justify-items-center">
-            {row.map((key) => (
+            {row.map((digit) => (
               <button
-                key={key.digit}
+                key={digit}
                 type="button"
                 disabled={lockoutLeft > 0}
-                onClick={() => handleDigit(key.digit)}
-                aria-label={key.digit}
-                className="w-[74px] h-[74px] sm:w-[78px] sm:h-[78px] rounded-full bg-white/[0.11] hover:bg-white/[0.18] active:bg-white/[0.26] active:scale-95 border border-white/[0.07] text-white flex flex-col items-center justify-center transition cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                onClick={() => handleDigit(digit)}
+                aria-label={digit}
+                className="w-[74px] h-[74px] sm:w-[78px] sm:h-[78px] rounded-full bg-white/[0.11] hover:bg-white/[0.18] active:bg-white/[0.26] active:scale-95 border border-white/[0.07] text-white flex items-center justify-center transition cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
               >
                 <span className="font-display text-[28px] font-medium leading-none tabular-nums">
-                  {key.digit}
+                  {digit}
                 </span>
-                {key.letters && (
-                  <span className="text-[9.5px] font-semibold tracking-[0.16em] text-white/55 mt-1 leading-none">
-                    {key.letters}
-                  </span>
-                )}
               </button>
             ))}
           </div>
         ))}
 
-        {/* Última linha: espaço | 0 + | Apagar */}
+        {/* Última linha: espaço | 0 | Apagar */}
         <div className="grid grid-cols-3 gap-x-5 justify-items-center items-center">
           <div className="w-[74px] h-[74px]" aria-hidden="true" />
           <button
@@ -343,12 +321,11 @@ export const PinUnlockModal: React.FC<PinUnlockModalProps> = ({
             disabled={lockoutLeft > 0}
             onClick={() => handleDigit('0')}
             aria-label="0"
-            className="w-[74px] h-[74px] sm:w-[78px] sm:h-[78px] rounded-full bg-white/[0.11] hover:bg-white/[0.18] active:bg-white/[0.26] active:scale-95 border border-white/[0.07] text-white flex flex-col items-center justify-center transition cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+            className="w-[74px] h-[74px] sm:w-[78px] sm:h-[78px] rounded-full bg-white/[0.11] hover:bg-white/[0.18] active:bg-white/[0.26] active:scale-95 border border-white/[0.07] text-white flex items-center justify-center transition cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
           >
             <span className="font-display text-[28px] font-medium leading-none tabular-nums">
               0
             </span>
-            <span className="text-[10px] font-semibold text-white/50 mt-0.5 leading-none">+</span>
           </button>
           <button
             type="button"
