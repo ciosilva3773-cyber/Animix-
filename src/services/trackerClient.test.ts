@@ -7,6 +7,7 @@ import {
   resolveTrackerApiBase,
 } from './trackerClient.ts';
 import {
+  findMatchingRemoteEntry,
   normalizeAniListPayload,
   normalizeKitsuListPayload,
   normalizeMalListPayload,
@@ -156,3 +157,22 @@ test('normalizeAniListPayload and normalizeKitsuListPayload convert statuses and
   assert.equal(kitsuEntries[0]?.remoteId, 'kitsu:7442');
   assert.equal(kitsuEntries[0]?.status, 'plan_to_watch');
 });
+
+test('findMatchingRemoteEntry matches by ID and normalized title while ignoring missing items', () => {
+  const remote = normalizeMalListPayload({
+    data: [
+      {
+        node: { id: 34572, title: 'Black Clover' },
+        list_status: { status: 'completed', num_episodes_watched: 170 },
+      },
+    ],
+  });
+
+  assert.ok(findMatchingRemoteEntry({ metaId: 'mal:34572', name: 'Black Clover' }, remote));
+  assert.ok(findMatchingRemoteEntry({ metaId: 'tt7441658', name: 'Black Clover' }, remote));
+  assert.equal(
+    findMatchingRemoteEntry({ metaId: 'anilist:1735', name: 'Naruto: Shippuden' }, remote),
+    undefined,
+  );
+});
+

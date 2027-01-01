@@ -1064,7 +1064,7 @@ export default function App() {
                 onSignOutCloud={handleSignOutCloud}
                 onUpdatePlayerSettings={store.updatePlayerSettings}
                 onUpdateIntegrations={store.updateIntegrations}
-                onImportTrackerEntries={store.importTrackerLibrary}
+                onSyncTrackerEntries={store.syncTrackerEntries}
                 onAddAddon={store.addAddon}
                 onToggleAddon={store.toggleAddon}
                 onRemoveAddon={store.removeAddon}

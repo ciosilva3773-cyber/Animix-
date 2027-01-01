@@ -398,3 +398,92 @@ query ($userId: Int, $userName: String) {
   }
 }
 `;
+
+export function normalizeTrackerTitleForMatch(raw: string): string {
+  return raw
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+export function findMatchingRemoteEntry(
+  localItem: { metaId: string; name: string },
+  remoteEntries: SyncedTrackerEntry[],
+): SyncedTrackerEntry | undefined {
+  const aniMatch = /^anilist:(\d+)$/.exec(localItem.metaId);
+  const malMatch = /^mal:(\d+)$/.exec(localItem.metaId);
+  const kitsuMatch = /^kitsu:(\d+)$/.exec(localItem.metaId);
+
+  const localAniId = aniMatch ? Number(aniMatch[1]) : undefined;
+  const localMalId = malMatch ? Number(malMatch[1]) : undefined;
+  const localKitsuId = kitsuMatch ? kitsuMatch[1] : undefined;
+  const localTitle = normalizeTrackerTitleForMatch(localItem.name);
+
+  for (const remote of remoteEntries) {
+    if (localAniId && remote.anilistId === localAniId) return remote;
+    if (localMalId && remote.malId === localMalId) return remote;
+    if (localKitsuId && remote.kitsuId === localKitsuId) return remote;
+    if (remote.remoteId === localItem.metaId) return remote;
+  }
+
+  if (localTitle.length >= 2) {
+    return remoteEntries.find(
+      (remote) => normalizeTrackerTitleForMatch(remote.name) === localTitle,
+    );
+  }
+  return undefined;
+}
+
+const titleIdsCache = new Map<string, { anilistId?: number; malId?: number } | null>();
+
+export async function searchAnimeIdsByTitle(
+  title: string,
+): Promise<{ anilistId?: number; malId?: number } | null> {
+  const clean = title.trim();
+  const key = normalizeTrackerTitleForMatch(clean);
+  if (key.length < 2) return null;
+  if (titleIdsCache.has(key)) return titleIdsCache.get(key) ?? null;
+
+  try {
+    const resp = await fetch('https://graphql.anilist.co', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        query:
+          'query ($search: String) { Media(search: $search, type: ANIME) { id idMal title { romaji english userPreferred } } }',
+        variables: { search: clean },
+      }),
+    });
+    if (!resp.ok) {
+      titleIdsCache.set(key, null);
+      return null;
+    }
+    const json = (await resp.json()) as {
+      data?: {
+        Media?: {
+          id?: number;
+          idMal?: number;
+        } | null;
+      };
+    };
+    const m = json.data?.Media;
+    if (!m?.id && !m?.idMal) {
+      titleIdsCache.set(key, null);
+      return null;
+    }
+    const result = {
+      anilistId: typeof m.id === 'number' ? m.id : undefined,
+      malId: typeof m.idMal === 'number' ? m.idMal : undefined,
+    };
+    titleIdsCache.set(key, result);
+    return result;
+  } catch {
+    return null;
+  }
+}
+

@@ -74,6 +74,7 @@ import {
   EpisodeVideo,
   HomeCatalogSection,
   InstalledAddon,
+  IntegrationState,
   LibraryItem,
   LibraryStatus,
   MediaType,
@@ -88,7 +89,11 @@ import {
   SyncedTrackerEntry,
 } from '../types/nuvio';
 import { formatClockHHMM } from '../utils/endsAt';
-import { pushTrackerStatusUpdate } from '../services/trackerClient';
+import { pushTrackerStatusUpdate, type ProviderId } from '../services/trackerClient';
+import {
+  findMatchingRemoteEntry,
+  searchAnimeIdsByTitle,
+} from '../services/trackerLibraryNormalizer';
 
 // Chaves v4 garantem a remoção completa de qualquer título fictício salvo localmente;
 // Chaves v5 armazenam listas e históricos isolados por subperfil
@@ -378,6 +383,8 @@ export function useNuvioStore() {
     );
     return reconcileLibraryWithContinueWatching(rawLib, rawCw).nextLib;
   });
+  const libraryByProfileRef = useRef(libraryByProfile);
+  libraryByProfileRef.current = libraryByProfile;
   const [continueWatchingByProfile, setContinueWatchingByProfile] = useState<
     Record<string, ContinueWatchingItem[]>
   >(() =>
@@ -388,6 +395,8 @@ export function useNuvioStore() {
       INITIAL_CONTINUE_WATCHING,
     ),
   );
+  const continueWatchingByProfileRef = useRef(continueWatchingByProfile);
+  continueWatchingByProfileRef.current = continueWatchingByProfile;
   const [watchedIdsByProfile, setWatchedIdsByProfile] = useState<Record<string, string[]>>(() =>
     readPerProfileMap(
       STORAGE_KEYS.watchedIdsByProfile,
@@ -396,6 +405,11 @@ export function useNuvioStore() {
       [],
     ),
   );
+  const watchedIdsByProfileRef = useRef(watchedIdsByProfile);
+  watchedIdsByProfileRef.current = watchedIdsByProfile;
+  const lastTrackerPushRef = useRef<
+    Record<string, { status: LibraryStatus; progress?: number; ts: number }>
+  >({});
   const [profiles, setProfiles] = useState<NuvioProfile[]>(() =>
     pruneUnusedSampleProfiles(
       readJson(STORAGE_KEYS.profiles, DEFAULT_PROFILES),
@@ -1240,56 +1254,152 @@ export function useNuvioStore() {
     [continueWatching],
   );
 
-  const pushStatusToConfiguredTracker = useCallback(
-    (meta: MetaPreview, status: LibraryStatus) => {
-      const integ = integrationsRef.current;
-      const source = integ.librarySource;
-      if (source !== 'mal' && source !== 'anilist' && source !== 'kitsu') return;
-      if (source === 'mal' && !integ.malConnected) return;
-      if (source === 'anilist' && !integ.anilistConnected) return;
-      if (source === 'kitsu' && !integ.kitsuConnected) return;
+  const getConnectedTargetProviders = useCallback((integ: IntegrationState): ProviderId[] => {
+    const isConnected = (p: ProviderId): boolean =>
+      p === 'mal'
+        ? integ.malConnected
+        : p === 'anilist'
+          ? integ.anilistConnected
+          : integ.kitsuConnected;
 
+    const targets = new Set<ProviderId>();
+    if (
+      (integ.librarySource === 'mal' ||
+        integ.librarySource === 'anilist' ||
+        integ.librarySource === 'kitsu') &&
+      isConnected(integ.librarySource)
+    ) {
+      targets.add(integ.librarySource);
+    }
+    if (
+      (integ.progressSource === 'mal' ||
+        integ.progressSource === 'anilist' ||
+        integ.progressSource === 'kitsu') &&
+      isConnected(integ.progressSource)
+    ) {
+      targets.add(integ.progressSource);
+    }
+    if (
+      targets.size === 0 &&
+      integ.librarySource === 'animix' &&
+      integ.progressSource === 'animix'
+    ) {
+      if (integ.malConnected) targets.add('mal');
+      if (integ.anilistConnected) targets.add('anilist');
+      if (integ.kitsuConnected) targets.add('kitsu');
+    }
+    return Array.from(targets);
+  }, []);
+
+  const resolveIdsForMeta = useCallback(
+    async (
+      meta: {
+        id: string;
+        name?: string;
+        anilistId?: number;
+        idMal?: number;
+        kitsuId?: string | number;
+      },
+      provider: ProviderId,
+    ): Promise<{ malId?: number; anilistId?: number; kitsuId?: string }> => {
       const anilistMatch = /^anilist:(\d+)$/.exec(meta.id);
       const malMatch = /^mal:(\d+)$/.exec(meta.id);
       const kitsuMatch = /^kitsu:(\d+)$/.exec(meta.id);
-      const knownAnilistId = meta.anilistId || (anilistMatch ? Number(anilistMatch[1]) : undefined);
-      const knownMalId = meta.idMal || (malMatch ? Number(malMatch[1]) : undefined);
-      const knownKitsuId = meta.kitsuId || (kitsuMatch ? kitsuMatch[1] : undefined);
 
-      void (async () => {
-        let malId = knownMalId;
-        let anilistId = knownAnilistId;
-        let kitsuId: string | undefined =
-          knownKitsuId !== undefined ? String(knownKitsuId) : undefined;
+      let anilistId = meta.anilistId || (anilistMatch ? Number(anilistMatch[1]) : undefined);
+      let malId = meta.idMal || (malMatch ? Number(malMatch[1]) : undefined);
+      let kitsuId: string | undefined =
+        meta.kitsuId !== undefined
+          ? String(meta.kitsuId)
+          : kitsuMatch
+            ? kitsuMatch[1]
+            : undefined;
 
-        if (
-          (source === 'mal' && !malId) ||
-          (source === 'anilist' && !anilistId) ||
-          (source === 'kitsu' && !kitsuId)
-        ) {
-          const mappings = await resolveAnimeMappings({
-            metaId: meta.id,
-            idMal: malId,
-            kitsuId,
-          }).catch(() => null);
-          if (mappings) {
-            malId = malId || mappings.malId;
-            anilistId = anilistId || mappings.anilistId;
-            kitsuId =
-              kitsuId || (mappings.kitsuId !== undefined ? String(mappings.kitsuId) : undefined);
+      if (
+        (provider === 'mal' && !malId) ||
+        (provider === 'anilist' && !anilistId) ||
+        (provider === 'kitsu' && !kitsuId)
+      ) {
+        const mappings = await resolveAnimeMappings({
+          metaId: meta.id,
+          anilistId,
+          idMal: malId,
+          kitsuId,
+        }).catch(() => null);
+        if (mappings) {
+          malId = malId || mappings.malId;
+          anilistId = anilistId || mappings.anilistId;
+          kitsuId =
+            kitsuId || (mappings.kitsuId !== undefined ? String(mappings.kitsuId) : undefined);
+        }
+      }
+
+      if (
+        meta.name &&
+        ((provider === 'mal' && !malId) ||
+          (provider === 'anilist' && !anilistId) ||
+          (provider === 'kitsu' && !kitsuId))
+      ) {
+        const byTitle = await searchAnimeIdsByTitle(meta.name).catch(() => null);
+        if (byTitle) {
+          malId = malId || byTitle.malId;
+          anilistId = anilistId || byTitle.anilistId;
+        }
+        if (provider === 'kitsu' && !kitsuId && anilistId) {
+          const kitsuMap = await resolveAnimeMappings({ anilistId }).catch(() => null);
+          if (kitsuMap?.kitsuId !== undefined) {
+            kitsuId = String(kitsuMap.kitsuId);
           }
         }
+      }
 
-        await pushTrackerStatusUpdate({
-          provider: source,
-          malId,
-          anilistId,
-          kitsuId,
-          status,
-        });
-      })();
+      return { malId, anilistId, kitsuId };
     },
     [],
+  );
+
+  const pushStatusToConfiguredTracker = useCallback(
+    (
+      meta: MetaPreview,
+      status: LibraryStatus,
+      progress?: number,
+      options?: { force?: boolean; providers?: ProviderId[] },
+    ) => {
+      const targetProviders =
+        options?.providers ?? getConnectedTargetProviders(integrationsRef.current);
+      if (targetProviders.length === 0) return;
+
+      const now = Date.now();
+      const providersToPush = targetProviders.filter((provider) => {
+        if (options?.force) return true;
+        const key = `${provider}:${meta.id}`;
+        const prev = lastTrackerPushRef.current[key];
+        if (prev && prev.status === status && prev.progress === progress && now - prev.ts < 15000) {
+          return false;
+        }
+        return true;
+      });
+      if (providersToPush.length === 0) return;
+
+      for (const provider of providersToPush) {
+        lastTrackerPushRef.current[`${provider}:${meta.id}`] = { status, progress, ts: now };
+      }
+
+      void (async () => {
+        for (const provider of providersToPush) {
+          const { malId, anilistId, kitsuId } = await resolveIdsForMeta(meta, provider);
+          await pushTrackerStatusUpdate({
+            provider,
+            malId,
+            anilistId,
+            kitsuId,
+            status,
+            progress,
+          });
+        }
+      })();
+    },
+    [getConnectedTargetProviders, resolveIdsForMeta],
   );
 
   const toggleLibrary = useCallback(
@@ -1393,6 +1503,9 @@ export function useNuvioStore() {
       const pid = activeProfileIdRef.current;
       const key = String(pid);
       const uid = cloudUidRef.current;
+      const activeCwSet = new Set(
+        (continueWatchingByProfileRef.current[key] ?? []).map((c) => c.metaId),
+      );
 
       setLibraryByProfile((prev) => {
         const current = [...(prev[key] ?? [])];
@@ -1425,6 +1538,9 @@ export function useNuvioStore() {
           const remoteYearStr = remote.year !== undefined ? String(remote.year) : '';
           if (existingIdx !== undefined) {
             const cur = current[existingIdx]!;
+            const keepWatchingStatus =
+              (cur.status === 'watching' || activeCwSet.has(cur.metaId)) &&
+              remote.status === 'plan_to_watch';
             const merged: LibraryItem = {
               ...cur,
               metaId: cur.metaId.startsWith('anilist:') ? cur.metaId : canonicalId,
@@ -1433,7 +1549,7 @@ export function useNuvioStore() {
               imdbRating: cur.imdbRating ?? remote.imdbRating,
               genres: cur.genres.length > 0 ? cur.genres : remote.genres,
               year: cur.year || remoteYearStr,
-              status: remote.status,
+              status: keepWatchingStatus ? 'watching' : remote.status,
             };
             current[existingIdx] = merged;
             byMetaId.set(merged.metaId, existingIdx);
@@ -1472,12 +1588,86 @@ export function useNuvioStore() {
     [],
   );
 
+  const syncTrackerEntries = useCallback(
+    async (
+      provider: ProviderId,
+      remoteEntries: SyncedTrackerEntry[],
+    ): Promise<{ importedCount: number; pushedCount: number }> => {
+      const pid = activeProfileIdRef.current;
+      const key = String(pid);
+      const localLib = [...(libraryByProfileRef.current[key] ?? [])];
+      const localCw = [...(continueWatchingByProfileRef.current[key] ?? [])];
+      const cwByMetaId = new Map(localCw.map((c) => [c.metaId, c]));
+
+      // Garante que itens em Continuar assistindo também sejam considerados na subida mesmo se faltarem na biblioteca
+      const existingIds = new Set(localLib.map((i) => i.metaId));
+      for (const cw of localCw) {
+        if (!existingIds.has(cw.metaId)) {
+          localLib.push({
+            metaId: cw.metaId,
+            type: cw.type,
+            name: cw.name,
+            year: '',
+            poster: cw.poster,
+            background: cw.background,
+            genres: [],
+            status: 'watching',
+            addedAt: cw.lastUpdated,
+          });
+        }
+      }
+
+      const toPush = localLib.filter((item) => {
+        const remoteMatch = findMatchingRemoteEntry(item, remoteEntries);
+        if (!remoteMatch) return true;
+        if (item.status === 'watching' && remoteMatch.status === 'plan_to_watch') {
+          return true;
+        }
+        return false;
+      });
+
+      const importedCount = importTrackerLibrary(remoteEntries);
+
+      let pushedCount = 0;
+      for (const item of toPush) {
+        const { malId, anilistId, kitsuId } = await resolveIdsForMeta(
+          { id: item.metaId, name: item.name },
+          provider,
+        );
+        const cw = cwByMetaId.get(item.metaId);
+        let progress: number | undefined;
+        if (item.status === 'watching' && cw) {
+          const epNum = cw.absoluteEpisodeNumber ?? cw.episodeNumber;
+          if (typeof epNum === 'number' && epNum > 0) {
+            const ratio = cw.durationSeconds > 0 ? cw.positionSeconds / cw.durationSeconds : 0;
+            progress = ratio >= 0.94 ? epNum : Math.max(0, epNum - 1);
+          }
+        }
+        const ok = await pushTrackerStatusUpdate({
+          provider,
+          malId,
+          anilistId,
+          kitsuId,
+          status: item.status,
+          progress,
+        });
+        if (ok) pushedCount += 1;
+      }
+
+      return { importedCount, pushedCount };
+    },
+    [importTrackerLibrary, resolveIdsForMeta],
+  );
+
   const isWatched = useCallback((id: string) => watchedIds.includes(id), [watchedIds]);
 
   const toggleWatched = useCallback(
-    (id: string, label?: string) => {
+    (id: string, label?: string, context?: { meta: MetaPreview; episode?: EpisodeVideo }) => {
       const pid = activeProfileIdRef.current;
       const key = String(pid);
+      const existingWatched = watchedIdsByProfileRef.current[key] ?? [];
+      const markingWatched = !existingWatched.includes(id);
+
       setWatchedIdsByProfile((prev) => {
         const current = prev[key] ?? [];
         let next: string[];
@@ -1491,8 +1681,18 @@ export function useNuvioStore() {
         scheduleProfileStateSync(pid, { watchedIds: next });
         return { ...prev, [key]: next };
       });
+
+      if (markingWatched && context?.meta) {
+        const videos = context.meta.videos ?? [];
+        const ep = context.episode;
+        const epNum = ep?.absoluteEpisode ?? ep?.episode;
+        const isLastEp = videos.length > 0 && ep?.id === videos[videos.length - 1]?.id;
+        pushStatusToConfiguredTracker(context.meta, isLastEp ? 'completed' : 'watching', epNum, {
+          force: true,
+        });
+      }
     },
-    [scheduleProfileStateSync, showToast],
+    [pushStatusToConfiguredTracker, scheduleProfileStateSync, showToast],
   );
 
   // Acumula apenas segundos REAIS reproduzidos no player (ignora seeks/saltos e apenas dar play)
@@ -1589,6 +1789,10 @@ export function useNuvioStore() {
         });
       };
 
+      const wasAlreadyWatching = (libraryByProfileRef.current[profileKey] ?? []).some(
+        (item) => item.metaId === meta.id && item.status === 'watching',
+      );
+
       if (progressRatio >= 0.94) {
         const targetId = episode ? episode.id : meta.id;
         setWatchedIdsByProfile((prev) => {
@@ -1598,6 +1802,8 @@ export function useNuvioStore() {
           scheduleProfileStateSync(pid, { watchedIds: next });
           return { ...prev, [profileKey]: next };
         });
+
+        const finishedEpNum = episode?.absoluteEpisode ?? episode?.episode;
 
         // Se for filme ou último episódio, move para Assistidos e limpa de Continuar assistindo
         if (meta.type === 'movie' || !episode || !meta.videos || meta.videos.length === 0) {
@@ -1609,6 +1815,7 @@ export function useNuvioStore() {
           });
           if (uid) syncContinueWatchingDelete(uid, pid, meta.id).catch(console.error);
           upsertLibraryStatus('completed', true);
+          pushStatusToConfiguredTracker(meta, 'completed', finishedEpNum, { force: true });
           return;
         }
 
@@ -1623,6 +1830,7 @@ export function useNuvioStore() {
           });
           if (uid) syncContinueWatchingDelete(uid, pid, meta.id).catch(console.error);
           upsertLibraryStatus('completed', true);
+          pushStatusToConfiguredTracker(meta, 'completed', finishedEpNum, { force: true });
           return;
         }
 
@@ -1653,6 +1861,7 @@ export function useNuvioStore() {
           return { ...prev, [profileKey]: [nextEntry, ...filtered].slice(0, 12) };
         });
         upsertLibraryStatus('watching', true);
+        pushStatusToConfiguredTracker(meta, 'watching', finishedEpNum, { force: true });
         scheduleCwSync(pid, nextEntry, true);
         return;
       }
@@ -1683,11 +1892,17 @@ export function useNuvioStore() {
         const filtered = current.filter((item) => item.metaId !== meta.id);
         return { ...prev, [profileKey]: [entry, ...filtered].slice(0, 12) };
       });
-      // Garante sincronização imediata com a aba "Assistindo" de Minha lista
+      // Garante sincronização imediata com a aba "Assistindo" de Minha lista e com o tracker conectado
       upsertLibraryStatus('watching', false);
+      const currentEpNum = episode?.absoluteEpisode ?? episode?.episode;
+      const progressBeforeCurrent =
+        !wasAlreadyWatching && typeof currentEpNum === 'number' && currentEpNum > 1
+          ? currentEpNum - 1
+          : undefined;
+      pushStatusToConfiguredTracker(meta, 'watching', progressBeforeCurrent);
       scheduleCwSync(pid, entry, immediate);
     },
-    [cancelCwSync, scheduleCwSync, scheduleProfileStateSync],
+    [cancelCwSync, pushStatusToConfiguredTracker, scheduleCwSync, scheduleProfileStateSync],
   );
 
   const removeContinueWatching = useCallback(
@@ -2508,6 +2723,7 @@ export function useNuvioStore() {
     removeFromLibrary,
     setLibraryStatus,
     importTrackerLibrary,
+    syncTrackerEntries,
     isWatched,
     toggleWatched,
     recordRealWatchTime,

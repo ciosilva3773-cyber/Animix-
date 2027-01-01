@@ -62,7 +62,11 @@ interface DetailsViewProps {
   onSelectSource: (meta: MetaPreview, episode?: EpisodeVideo) => void;
   onSetLibraryStatus: (meta: MetaPreview, status: LibraryStatus) => void;
   onToggleLibrary: (meta: MetaPreview) => void;
-  onToggleWatched: (id: string, label?: string) => void;
+  onToggleWatched: (
+    id: string,
+    label?: string,
+    context?: { meta: MetaPreview; episode?: EpisodeVideo },
+  ) => void;
   onOpenMeta: (meta: MetaPreview) => void;
   onOpenPerson: (personId: string) => void;
   onOpenParty: (meta: MetaPreview) => void;
@@ -838,6 +842,7 @@ export const DetailsView: React.FC<DetailsViewProps> = React.memo(({
                                 seasonSubLabel
                                   ? `Ep. ${displayEpisodeNum} (${seasonSubLabel})`
                                   : `T${ep.season} E${ep.episode}`,
+                                { meta, episode: ep },
                               );
                             }}
                             className="text-[12px] font-medium text-white/85 hover:text-white inline-flex items-center gap-1.5 cursor-pointer min-h-[32px] px-1 rounded-lg hover:bg-white/5 transition whitespace-nowrap"

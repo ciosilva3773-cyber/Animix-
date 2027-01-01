@@ -34,7 +34,10 @@ import {
 interface TrackingViewProps {
   integrations: IntegrationState;
   onUpdateIntegrations: (patch: Partial<IntegrationState>) => void;
-  onImportTrackerEntries?: (entries: SyncedTrackerEntry[]) => number;
+  onSyncTrackerEntries?: (
+    provider: ProviderId,
+    entries: SyncedTrackerEntry[],
+  ) => Promise<{ importedCount: number; pushedCount: number }>;
 }
 
 const SOURCE_OPTIONS: Array<{ id: SyncSourceId; libLabel: string; progLabel: string }> = [
@@ -60,7 +63,7 @@ function sanitizeSource(value?: string): SyncSourceId {
 export const TrackingView: React.FC<TrackingViewProps> = ({
   integrations,
   onUpdateIntegrations,
-  onImportTrackerEntries,
+  onSyncTrackerEntries,
 }) => {
   const configuredApiBase = (import.meta.env.VITE_API_BASE_URL || '').trim();
   const initialResolution = resolveTrackerApiBase(configuredApiBase);
@@ -171,10 +174,44 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
     };
   }, [fetchStatuses, stopPopupPolling]);
 
+  const activateDefaultSourcesForProvider = useCallback(
+    (provider: ProviderId) => {
+      const patch: Partial<IntegrationState> = {};
+      if (sanitizeSource(integrations.librarySource) === 'animix') {
+        patch.librarySource = provider;
+      }
+      if (sanitizeSource(integrations.progressSource) === 'animix') {
+        patch.progressSource = provider;
+      }
+      if (Object.keys(patch).length > 0) {
+        onUpdateIntegrations(patch);
+      }
+    },
+    [integrations.librarySource, integrations.progressSource, onUpdateIntegrations],
+  );
+
+  const formatSyncSuccessText = (
+    provider: ProviderId,
+    importedCount: number,
+    pushedCount: number,
+  ): string => {
+    if (importedCount > 0 && pushedCount > 0) {
+      return `Sincronizado! ${importedCount} da conta e ${pushedCount} enviados do Animix.`;
+    }
+    if (pushedCount > 0) {
+      return `Sincronizado! ${pushedCount} animes enviados para ${PROVIDER_LABEL[provider]}.`;
+    }
+    if (importedCount > 0) {
+      return `Sincronizado! ${importedCount} animes atualizados na Minha lista.`;
+    }
+    return 'Sincronizado! Tudo já estava atualizado.';
+  };
+
   const handleSyncNow = useCallback(
     async (provider: ProviderId, opts?: { forceNative?: boolean }) => {
       setBusyProvider(provider);
       setNotice(null);
+      activateDefaultSourcesForProvider(provider);
       const useNative = opts?.forceNative || !backendAvailable;
       try {
         if (useNative) {
@@ -184,18 +221,16 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
               : provider === 'mal'
                 ? await syncMalDirect()
                 : await syncAniListDirect();
-          const importedCount =
-            onImportTrackerEntries?.(syncResult.entries) ?? syncResult.entries.length;
+          const summary = onSyncTrackerEntries
+            ? await onSyncTrackerEntries(provider, syncResult.entries)
+            : { importedCount: syncResult.entries.length, pushedCount: 0 };
           const nativeStatuses = buildStandaloneNativeStatuses();
           setStatuses(nativeStatuses);
           syncIntoStore(nativeStatuses);
           setNotice({
             provider,
             kind: 'success',
-            text:
-              importedCount > 0
-                ? `Sincronizado! ${importedCount} animes atualizados na Minha lista.`
-                : 'Sincronizado! Nenhum anime encontrado na conta.',
+            text: formatSyncSuccessText(provider, summary.importedCount, summary.pushedCount),
           });
           return;
         }
@@ -219,14 +254,13 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
           return;
         }
         const entries = Array.isArray(data.entries) ? data.entries : [];
-        const importedCount = onImportTrackerEntries?.(entries) ?? entries.length;
+        const summary = onSyncTrackerEntries
+          ? await onSyncTrackerEntries(provider, entries)
+          : { importedCount: entries.length, pushedCount: 0 };
         setNotice({
           provider,
           kind: 'success',
-          text:
-            importedCount > 0
-              ? `Sincronizado! ${importedCount} animes atualizados na Minha lista.`
-              : 'Sincronizado! Nenhum anime encontrado na conta.',
+          text: formatSyncSuccessText(provider, summary.importedCount, summary.pushedCount),
         });
       } catch (err) {
         await fetchStatuses();
@@ -242,7 +276,14 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
         setBusyProvider(null);
       }
     },
-    [apiBase, backendAvailable, fetchStatuses, onImportTrackerEntries, syncIntoStore],
+    [
+      activateDefaultSourcesForProvider,
+      apiBase,
+      backendAvailable,
+      fetchStatuses,
+      onSyncTrackerEntries,
+      syncIntoStore,
+    ],
   );
 
   // Escuta mensagem same-origin estrita do popup OAuth (MAL / AniList)
@@ -258,6 +299,7 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
         stopPopupPolling();
         popupRef.current = null;
         setBusyProvider(null);
+        activateDefaultSourcesForProvider(data.provider);
         setNotice({
           provider: data.provider,
           kind: 'success',
@@ -281,7 +323,7 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
       window.removeEventListener('message', onMessage);
       stopPopupPolling();
     };
-  }, [expectedOAuthOrigin, fetchStatuses, handleSyncNow, stopPopupPolling]);
+  }, [activateDefaultSourcesForProvider, expectedOAuthOrigin, fetchStatuses, handleSyncNow, stopPopupPolling]);
 
   const processedCallbackUrlsRef = useRef<Set<string>>(new Set());
 
@@ -525,6 +567,12 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
           method: 'POST',
           credentials: 'include',
         });
+      }
+      const sourceReset: Partial<IntegrationState> = {};
+      if (integrations.librarySource === provider) sourceReset.librarySource = 'animix';
+      if (integrations.progressSource === provider) sourceReset.progressSource = 'animix';
+      if (Object.keys(sourceReset).length > 0) {
+        onUpdateIntegrations(sourceReset);
       }
       await fetchStatuses();
       setNotice({ provider, kind: 'info', text: 'Conta desconectada.' });
