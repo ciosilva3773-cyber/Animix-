@@ -30,9 +30,14 @@ import android.widget.Toast;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.Manifest;
 import android.content.pm.PackageManager;
 import androidx.core.app.ActivityCompat;
+import androidx.core.app.NotificationCompat;
+import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
@@ -76,8 +81,12 @@ public class MainActivity extends BridgeActivity {
     private volatile boolean apkDownloadInProgress = false;
     private volatile boolean waitingForInstallPermission = false;
     private volatile String pendingOAuthCallbackUrl = null;
+    private volatile String pendingNotificationPayload = null;
 
     private static final int REQ_STORAGE_PERMISSION = 4201;
+    private static final int REQ_NOTIFICATION_PERMISSION = 4202;
+    private static final String ANIMIX_NOTIFY_CHANNEL_ID = "animix_alerts";
+    private static final String EXTRA_ANIMIX_NOTIFY_PAYLOAD = "animix_notify_payload";
     private final ExecutorService downloadExecutor = Executors.newFixedThreadPool(2);
     private final ConcurrentHashMap<String, AtomicBoolean> downloadPauseFlags = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, AtomicBoolean> downloadCancelFlags = new ConcurrentHashMap<>();
@@ -90,7 +99,9 @@ public class MainActivity extends BridgeActivity {
 
         configureSystemBars(false);
         setupWindowInsetsListener();
+        createAnimixNotificationChannel();
         handleOAuthDeepLinkIntent(getIntent());
+        handleNotificationIntent(getIntent());
 
         if (this.bridge != null && this.bridge.getWebView() != null) {
             configureWebView(this.bridge.getWebView());
@@ -100,6 +111,7 @@ public class MainActivity extends BridgeActivity {
                     public void onPageLoaded(WebView webView) {
                         pushInsetsToWebView();
                         dispatchPendingOAuthCallback();
+                        dispatchPendingNotificationTap();
                     }
                 }
             );
@@ -111,6 +123,7 @@ public class MainActivity extends BridgeActivity {
         super.onNewIntent(intent);
         setIntent(intent);
         handleOAuthDeepLinkIntent(intent);
+        handleNotificationIntent(intent);
     }
 
     @Override
@@ -142,6 +155,9 @@ public class MainActivity extends BridgeActivity {
         if (requestCode == REQ_STORAGE_PERMISSION) {
             boolean granted = hasStoragePermissionInternal();
             emitStoragePermissionEvent(granted);
+        } else if (requestCode == REQ_NOTIFICATION_PERMISSION) {
+            boolean granted = hasNotificationPermissionInternal();
+            emitNotificationPermissionEvent(granted);
         }
     }
 
@@ -505,6 +521,66 @@ public class MainActivity extends BridgeActivity {
         webView.post(() -> webView.evaluateJavascript(js, null));
     }
 
+    private void createAnimixNotificationChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        try {
+            NotificationManager manager = getSystemService(NotificationManager.class);
+            if (manager == null) return;
+            NotificationChannel channel = new NotificationChannel(
+                ANIMIX_NOTIFY_CHANNEL_ID,
+                "Alertas Animix",
+                NotificationManager.IMPORTANCE_HIGH
+            );
+            channel.setDescription("Novos episódios, calendário e atualizações do aplicativo.");
+            channel.enableVibration(true);
+            manager.createNotificationChannel(channel);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private boolean hasNotificationPermissionInternal() {
+        boolean channelEnabled = NotificationManagerCompat.from(this).areNotificationsEnabled();
+        if (Build.VERSION.SDK_INT >= 33) {
+            return (
+                channelEnabled &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
+                    PackageManager.PERMISSION_GRANTED
+            );
+        }
+        return channelEnabled;
+    }
+
+    private void emitNotificationPermissionEvent(final boolean granted) {
+        if (this.bridge == null || this.bridge.getWebView() == null) return;
+        final WebView webView = this.bridge.getWebView();
+        final String js =
+            "(function(){window.dispatchEvent(new CustomEvent('animix-notification-permission',{detail:{granted:" +
+            granted +
+            "}}));})();";
+        webView.post(() -> webView.evaluateJavascript(js, null));
+    }
+
+    private void handleNotificationIntent(Intent intent) {
+        if (intent == null) return;
+        String payload = intent.getStringExtra(EXTRA_ANIMIX_NOTIFY_PAYLOAD);
+        if (payload == null || payload.trim().isEmpty()) return;
+        pendingNotificationPayload = payload;
+        intent.removeExtra(EXTRA_ANIMIX_NOTIFY_PAYLOAD);
+        dispatchPendingNotificationTap();
+    }
+
+    private void dispatchPendingNotificationTap() {
+        final String payload = pendingNotificationPayload;
+        if (payload == null || payload.isEmpty()) return;
+        if (this.bridge == null || this.bridge.getWebView() == null) return;
+        final WebView webView = this.bridge.getWebView();
+        final String js =
+            "(function(){window.dispatchEvent(new CustomEvent('animix-notification-tap',{detail:{payload:" +
+            JSONObject.quote(payload) +
+            "}}));})();";
+        webView.post(() -> webView.evaluateJavascript(js, null));
+    }
+
     private boolean isAllowedNativeOAuthHttpUrl(String rawUrl) {
         if (rawUrl == null) return false;
         return (
@@ -797,6 +873,107 @@ public class MainActivity extends BridgeActivity {
             String url = pendingOAuthCallbackUrl;
             pendingOAuthCallbackUrl = null;
             return url != null ? url : "";
+        }
+
+        @JavascriptInterface
+        public boolean hasNotificationPermission() {
+            return hasNotificationPermissionInternal();
+        }
+
+        @JavascriptInterface
+        public void requestNotificationPermission() {
+            if (hasNotificationPermissionInternal()) {
+                emitNotificationPermissionEvent(true);
+                return;
+            }
+            if (Build.VERSION.SDK_INT >= 33) {
+                if (
+                    ContextCompat.checkSelfPermission(
+                        MainActivity.this,
+                        Manifest.permission.POST_NOTIFICATIONS
+                    ) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    ActivityCompat.requestPermissions(
+                        MainActivity.this,
+                        new String[] { Manifest.permission.POST_NOTIFICATIONS },
+                        REQ_NOTIFICATION_PERMISSION
+                    );
+                    return;
+                }
+            }
+            runOnUiThread(() -> {
+                try {
+                    Intent intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+                    intent.putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(intent);
+                } catch (Exception ignored) {
+                    emitNotificationPermissionEvent(false);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public boolean showSystemNotification(
+            final String notifKey,
+            final String title,
+            final String body,
+            final String payloadJson
+        ) {
+            if (!hasNotificationPermissionInternal()) {
+                return false;
+            }
+            final String cleanTitle = (title != null && !title.trim().isEmpty()) ? title.trim() : "Animix";
+            final String cleanBody = body != null ? body.trim() : "";
+            final String cleanKey = (notifKey != null && !notifKey.trim().isEmpty()) ? notifKey.trim() : cleanTitle;
+            final int notifId = cleanKey.hashCode();
+
+            try {
+                createAnimixNotificationChannel();
+                Intent tapIntent = new Intent(MainActivity.this, MainActivity.class);
+                tapIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                if (payloadJson != null && !payloadJson.trim().isEmpty()) {
+                    tapIntent.putExtra(EXTRA_ANIMIX_NOTIFY_PAYLOAD, payloadJson);
+                }
+
+                PendingIntent pendingIntent = PendingIntent.getActivity(
+                    MainActivity.this,
+                    notifId,
+                    tapIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                );
+
+                int iconRes = getApplicationInfo().icon;
+                if (iconRes == 0) {
+                    iconRes = android.R.drawable.ic_dialog_info;
+                }
+
+                NotificationCompat.Builder builder = new NotificationCompat.Builder(
+                    MainActivity.this,
+                    ANIMIX_NOTIFY_CHANNEL_ID
+                )
+                    .setSmallIcon(iconRes)
+                    .setContentTitle(cleanTitle)
+                    .setContentText(cleanBody)
+                    .setStyle(new NotificationCompat.BigTextStyle().bigText(cleanBody))
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setAutoCancel(true)
+                    .setContentIntent(pendingIntent);
+
+                NotificationManagerCompat.from(MainActivity.this).notify(notifId, builder.build());
+                return true;
+            } catch (SecurityException ignored) {
+                return false;
+            } catch (Exception ignored) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public String consumePendingNotificationTap() {
+            String payload = pendingNotificationPayload;
+            pendingNotificationPayload = null;
+            return payload != null ? payload : "";
         }
 
         @JavascriptInterface

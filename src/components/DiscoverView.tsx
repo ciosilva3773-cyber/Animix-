@@ -636,12 +636,12 @@ export const DiscoverView: React.FC<DiscoverViewProps> = React.memo(({
       key={`${section}-${selectedRankingId}-${selectedDecadeId}-${item.id}`}
       type="button"
       onClick={() => onOpenMeta(item)}
-      className="w-full min-w-0 flex flex-col items-stretch cursor-pointer group text-left animix-card-press"
+      className="animix-grid-card w-full min-w-0 flex flex-col items-stretch cursor-pointer group text-left animix-card-press"
     >
       <PosterCover
         item={item}
         className="aspect-[2/3] rounded-xl"
-        imageClassName="transition-transform duration-300 group-hover:scale-[1.03]"
+        imageClassName="md:transition-transform md:duration-300 md:group-hover:scale-[1.03]"
       />
       <div className="w-full mt-1 px-0.5 text-[12px] font-semibold text-white leading-tight truncate">
         {item.name}

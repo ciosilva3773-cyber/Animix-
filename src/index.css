@@ -134,6 +134,12 @@
   .animix-section-row .backdrop-blur-md,
   .animix-section-row .backdrop-blur-lg,
   .animix-section-row .backdrop-blur-xl,
+  .animix-grid-card .backdrop-blur,
+  .animix-grid-card .backdrop-blur-sm,
+  .animix-grid-card .backdrop-blur-md,
+  .animix-route-push .backdrop-blur,
+  .animix-route-push .backdrop-blur-sm,
+  .animix-route-push .backdrop-blur-md,
   .nv-card .backdrop-blur,
   .nv-card .backdrop-blur-sm,
   .nv-card .backdrop-blur-md {
@@ -367,7 +373,20 @@
 
 .animix-section-row {
   content-visibility: auto;
-  contain-intrinsic-size: auto 260px;
+  contain-intrinsic-size: auto 248px;
+  contain: layout style;
+}
+
+.animix-grid-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 220px;
+  contain: layout style;
+}
+
+.animix-episode-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 116px;
+  contain: layout style;
 }
 
 .preview-zoom {
@@ -520,12 +539,10 @@
 
 @keyframes animixTabCrossfade {
   0% {
-    opacity: 0.4;
-    transform: translate3d(0, 11px, 0) scale(0.986);
+    opacity: 0.72;
   }
   100% {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 
@@ -550,64 +567,60 @@
 }
 
 .animate-nuvio-fade {
-  animation: nuvioFadeIn 240ms var(--animix-spring-soft) both;
+  animation: nuvioFadeIn 190ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .animate-nuvio-sheet {
-  animation: nuvioSheetUp 320ms var(--animix-spring-soft) both;
+  animation: nuvioSheetUp 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .animate-nuvio-tab {
-  animation: nuvioTabIn 220ms var(--animix-spring-soft) both;
+  animation: nuvioTabIn 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .animate-animix-page {
-  animation: animixPageEnter 290ms var(--animix-spring-soft) both;
-  will-change: transform, opacity;
+  animation: animixPageEnter 190ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .animate-animix-backdrop {
-  animation: animixBackdropIn 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: animixBackdropIn 150ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .animate-animix-hero {
-  animation: animixHeroCrossfade 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: animixHeroCrossfade 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .animix-card-press {
   transition:
-    transform 280ms var(--animix-spring),
-    opacity 160ms ease,
-    border-color 180ms ease;
-  will-change: transform;
+    transform 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 140ms ease;
 }
 
 .animix-card-press:active {
-  transform: scale(0.958);
-  transition-duration: 115ms;
+  transform: scale(0.965);
+  transition-duration: 90ms;
   transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .animix-nav-tap {
-  transition: transform 240ms var(--animix-spring), color 150ms ease;
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1), color 120ms ease;
 }
 
 .animix-nav-tap:active {
-  transform: scale(0.9);
-  transition-duration: 100ms;
+  transform: scale(0.92);
+  transition-duration: 85ms;
   transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .animix-tab-panel {
-  animation: animixTabCrossfade 310ms var(--animix-spring) both;
-  will-change: transform, opacity;
+  animation: animixTabCrossfade 110ms ease-out both;
 }
 
 .animix-route-stage {
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
   transform: translate3d(0, 0, 0);
-  transition: transform 310ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 250ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .animix-route-stage[data-pushed='true'] {
@@ -622,8 +635,7 @@
   background-color: rgba(0, 0, 0, 0.52);
   pointer-events: none;
   opacity: 0;
-  will-change: opacity;
-  transition: opacity 290ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: opacity 230ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .animix-route-scrim[data-open='true'] {
@@ -641,11 +653,15 @@
   -webkit-overflow-scrolling: touch;
   background-color: var(--nuvio-bg);
   border: none;
-  will-change: transform;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
   transform: translate3d(100%, 0, 0);
-  transition: transform 310ms var(--animix-spring-soft);
+  transition: transform 250ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.animix-route-push[data-open='true'],
+.animix-route-push[data-closing='true'] {
+  will-change: transform;
 }
 
 .animix-route-push[data-open='true'] {
@@ -654,11 +670,11 @@
 
 .animix-route-push[data-closing='true'] {
   transform: translate3d(100%, 0, 0);
-  transition: transform 230ms cubic-bezier(0.32, 0, 0.67, 0);
+  transition: transform 200ms cubic-bezier(0.32, 0, 0.67, 0);
 }
 
 .animix-detail-swap {
-  animation: animixTabCrossfade 220ms var(--animix-spring-soft) both;
+  animation: animixTabCrossfade 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 /* Pílula deslizante/arrastável estilo vidro líquido na barra de navegação */
@@ -681,12 +697,12 @@
   transform-origin: center center;
   will-change: transform;
   transition:
-    transform 380ms cubic-bezier(0.22, 1.22, 0.36, 1),
-    width 300ms var(--animix-spring-soft),
-    opacity 180ms ease,
-    background 180ms ease,
-    border-color 180ms ease,
-    box-shadow 180ms ease;
+    transform 290ms cubic-bezier(0.22, 1.18, 0.36, 1),
+    width 240ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 150ms ease,
+    background 150ms ease,
+    border-color 150ms ease,
+    box-shadow 150ms ease;
 }
 
 .animix-nav-pill[data-dragging='true'] {

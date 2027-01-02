@@ -307,27 +307,13 @@ export const INITIAL_PARTY_MESSAGES: PartyMessage[] = [];
 export function buildDemoStreamsForMeta(meta: MetaPreview): StreamItem[] {
   return [
     {
-      id: `ext-search-${meta.id}-1`,
-      addonId: 'nuvio-addons',
-      addonName: 'Fontes externas',
-      title: `${meta.name} · 1080p Legendado PT-BR`,
-      subtitle: 'Conecte um addon de stream (ex.: Torrentio, Comet) em Perfil → Addons',
-      quality: '1080p',
-      hdr: 'BD',
-      codec: 'HEVC',
-      audio: 'AAC · JP / PT-BR',
-      isDirectPlayable: true,
-    },
-    {
-      id: `ext-search-${meta.id}-2`,
-      addonId: 'nuvio-addons',
-      addonName: 'Fontes externas',
-      title: `${meta.name} · 720p Simulcast`,
-      subtitle: 'Conecte um addon de stream para reprodução direta',
-      quality: '720p',
-      codec: 'H.264',
-      audio: 'Stereo',
-      isDirectPlayable: true,
+      id: `searching-${meta.id}`,
+      addonId: 'searching',
+      addonName: 'Addons instalados',
+      title: meta.name,
+      subtitle: 'Buscando fontes nos addons instalados...',
+      quality: 'HD',
+      isDirectPlayable: false,
     },
   ];
 }

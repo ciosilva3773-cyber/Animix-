@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { ChevronDown, ChevronUp, Download, Play, X } from 'lucide-react';
+import { CalendarClock, ChevronDown, ChevronUp, Download, Play, X } from 'lucide-react';
 import { EpisodeVideo, InstalledAddon, MetaPreview, StreamItem } from '../types/nuvio';
 import { resolveStreamsDetailedForAnime } from '../services/stremio';
 import { canStreamBeDownloaded } from '../services/downloadService';
 import { isStreamDubbedInPortuguese, registerDubbedAnime } from '../utils/animeAudio';
+import { formatEpisodeReleaseHint, isUnreleasedEpisode } from '../utils/animeStatus';
 import { AnimixLoader, StreamRowsSkeleton } from './AnimixLoader';
 
 interface StreamsModalProps {
@@ -29,28 +30,46 @@ export const StreamsModal: React.FC<StreamsModalProps> = ({
   const [otherStreams, setOtherStreams] = useState<StreamItem[]>([]);
   const [showOtherStreams, setShowOtherStreams] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [pendingAddons, setPendingAddons] = useState<string[]>([]);
   const isDownloadMode = mode === 'download';
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    setPendingAddons([]);
     setMatchedStreams([]);
     setOtherStreams([]);
     setShowOtherStreams(false);
 
-    resolveStreamsDetailedForAnime(addons, meta, episode)
+    const applyResult = (
+      res: { matched: StreamItem[]; mismatched: StreamItem[] },
+      done: boolean,
+    ) => {
+      if (cancelled) return;
+      setMatchedStreams(res.matched);
+      setOtherStreams(res.mismatched);
+      const allStreams = [...res.matched, ...res.mismatched];
+      if (allStreams.some(isStreamDubbedInPortuguese)) {
+        registerDubbedAnime(meta.id, meta.name);
+      }
+      if (done && res.matched.length === 0 && res.mismatched.length > 0) {
+        setShowOtherStreams(true);
+      }
+    };
+
+    resolveStreamsDetailedForAnime(addons, meta, episode, {
+      onUpdate: (res, progress) => {
+        if (cancelled) return;
+        setPendingAddons(progress.pendingAddons);
+        applyResult(res, progress.done);
+        if (progress.done) {
+          setLoading(false);
+        }
+      },
+    })
       .then((res) => {
         if (!cancelled) {
-          setMatchedStreams(res.matched);
-          setOtherStreams(res.mismatched);
-          const allStreams = [...res.matched, ...res.mismatched];
-          if (allStreams.some(isStreamDubbedInPortuguese)) {
-            registerDubbedAnime(meta.id, meta.name);
-          }
-          // Se não houver nenhuma fonte estritamente compatível, exibe as outras com aviso claro
-          if (res.matched.length === 0 && res.mismatched.length > 0) {
-            setShowOtherStreams(true);
-          }
+          applyResult(res, true);
         }
       })
       .catch(() => {
@@ -60,7 +79,10 @@ export const StreamsModal: React.FC<StreamsModalProps> = ({
         }
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) {
+          setPendingAddons([]);
+          setLoading(false);
+        }
       });
 
     return () => {
@@ -97,6 +119,11 @@ export const StreamsModal: React.FC<StreamsModalProps> = ({
             {isOther && (
               <span className="px-1.5 py-0.5 rounded text-[9.5px] font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/25">
                 Outra temporada/ep
+              </span>
+            )}
+            {isStreamDubbedInPortuguese(stream) && (
+              <span className="px-1.5 py-0.5 rounded text-[9.5px] font-semibold bg-[#22c55e]/20 text-[#22c55e]">
+                {/\bdual\b/i.test(`${stream.title} ${stream.subtitle}`) ? 'Dual Áudio' : 'Dublado PT-BR'}
               </span>
             )}
             {isMagnet && (
@@ -191,9 +218,28 @@ export const StreamsModal: React.FC<StreamsModalProps> = ({
           </button>
         </div>
 
+        {episode && isUnreleasedEpisode(episode, meta) && (
+          <div
+            role="status"
+            className="mb-3 rounded-2xl bg-amber-500/12 border border-amber-400/35 px-3.5 py-2.5 flex items-start gap-2.5 text-[12px] text-amber-200 leading-snug"
+          >
+            <CalendarClock className="w-4 h-4 shrink-0 text-amber-300 mt-0.5" />
+            <span>
+              Episódio ainda não lançado ({formatEpisodeReleaseHint(episode)}). As fontes podem não estar disponíveis ainda.
+            </span>
+          </div>
+        )}
+
         {loading && (
           <div className="mb-3 space-y-2.5">
-            <AnimixLoader variant="inline" label="Consultando addons de anime..." />
+            <AnimixLoader
+              variant="inline"
+              label={
+                pendingAddons.length > 0
+                  ? `Consultando ${pendingAddons.join(', ')}...`
+                  : 'Consultando addons de anime...'
+              }
+            />
             {!hasAny && <StreamRowsSkeleton count={3} />}
           </div>
         )}

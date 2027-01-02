@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { Check, History, Play, Search, Star, X } from 'lucide-react';
 import { InstalledAddon, MetaPreview, PersonProfile } from '../types/nuvio';
 import { searchAddonCatalogs } from '../services/stremio';
@@ -24,6 +24,7 @@ interface SearchViewProps {
 }
 
 type SearchFilter = 'Todos' | 'Animes' | 'Filmes';
+const SEARCH_PAGE_SIZE = 36;
 
 export const SearchView: React.FC<SearchViewProps> = React.memo(({
   allKnownMeta,
@@ -40,13 +41,19 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
   onOpenPerson,
 }) => {
   const [query, setQuery] = useState(initialQuery);
+  const deferredQuery = useDeferredValue(query);
   const [filter, setFilter] = useState<SearchFilter>('Todos');
+  const [visibleLimit, setVisibleLimit] = useState(SEARCH_PAGE_SIZE);
   const [remoteResults, setRemoteResults] = useState<MetaPreview[]>([]);
   const [searching, setSearching] = useState(false);
 
   useEffect(() => {
     if (initialQuery) setQuery(initialQuery);
   }, [initialQuery]);
+
+  useEffect(() => {
+    setVisibleLimit(SEARCH_PAGE_SIZE);
+  }, [deferredQuery, filter]);
 
   useEffect(() => {
     const trimmed = query.trim();
@@ -95,12 +102,12 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
   const peopleList = useMemo(() => Object.values(people), [people]);
 
   const matchedPeople = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = deferredQuery.trim().toLowerCase();
     if (!q) return [];
     return peopleList.filter(
       (p) => p.name.toLowerCase().includes(q) || p.role.toLowerCase().includes(q),
     );
-  }, [query, peopleList]);
+  }, [deferredQuery, peopleList]);
 
   const filteredItems = useMemo(() => {
     const normalizeText = (value: string) =>
@@ -110,7 +117,7 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
         .toLowerCase()
         .trim();
 
-    const q = normalizeText(query);
+    const q = normalizeText(deferredQuery);
     const matchesFilter = (item: MetaPreview) =>
       filter === 'Todos' ||
       (filter === 'Filmes' && item.type === 'movie') ||
@@ -156,7 +163,13 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
     });
 
     return unifyAnimeSeriesList(Array.from(merged.values()));
-  }, [allKnownMeta, remoteResults, query, filter]);
+  }, [allKnownMeta, remoteResults, deferredQuery, filter]);
+
+  const visibleItems = useMemo(
+    () => filteredItems.slice(0, visibleLimit),
+    [filteredItems, visibleLimit],
+  );
+  const remainingItems = Math.max(0, filteredItems.length - visibleItems.length);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -358,40 +371,51 @@ export const SearchView: React.FC<SearchViewProps> = React.memo(({
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 items-start gap-x-2 gap-y-5 -mx-0.5 sm:mx-0 sm:gap-x-3 sm:gap-y-6">
-            {filteredItems.map((item) => {
-              const saved = isInLibrary(item.id);
-              const rating = item.ratings?.mal ?? item.imdbRating;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    if (query.trim()) onAddSearchHistory(query.trim());
-                    onOpenMeta(item);
-                  }}
-                  className="group w-full min-w-0 flex flex-col items-stretch text-left cursor-pointer focus:outline-none animix-card-press"
-                >
-                  <PosterCover
-                    item={item}
-                    className="aspect-[2/3] rounded-xl"
-                    imageClassName="object-center transition-transform duration-300 ease-out group-hover:scale-[1.03]"
-                  />
+          <>
+            <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 items-start gap-x-2 gap-y-5 -mx-0.5 sm:mx-0 sm:gap-x-3 sm:gap-y-6">
+              {visibleItems.map((item) => {
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      if (query.trim()) onAddSearchHistory(query.trim());
+                      onOpenMeta(item);
+                    }}
+                    className="animix-grid-card group w-full min-w-0 flex flex-col items-stretch text-left cursor-pointer focus:outline-none animix-card-press"
+                  >
+                    <PosterCover
+                      item={item}
+                      className="aspect-[2/3] rounded-xl"
+                      imageClassName="object-center md:transition-transform md:duration-300 md:ease-out md:group-hover:scale-[1.03]"
+                    />
 
-                  <div className="w-full mt-2 px-0.5">
-                    <div className="text-[12.5px] font-semibold text-white leading-snug line-clamp-2 group-hover:text-white/95">
-                      {item.name}
-                    </div>
-                    {item.year && (
-                      <div className="text-[11px] text-[#A3A3A8] mt-0.5 truncate tabular-nums">
-                        {item.year}
+                    <div className="w-full mt-2 px-0.5">
+                      <div className="text-[12.5px] font-semibold text-white leading-snug line-clamp-2 group-hover:text-white/95">
+                        {item.name}
                       </div>
-                    )}
-                  </div>
+                      {item.year && (
+                        <div className="text-[11px] text-[#A3A3A8] mt-0.5 truncate tabular-nums">
+                          {item.year}
+                        </div>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+            {remainingItems > 0 && (
+              <div className="pt-6 flex justify-center">
+                <button
+                  type="button"
+                  onClick={() => setVisibleLimit((prev) => prev + SEARCH_PAGE_SIZE)}
+                  className="h-10 px-5 rounded-full bg-[#171717] border border-white/12 text-[12.5px] font-semibold text-white hover:bg-[#222226] transition cursor-pointer active:scale-[0.98]"
+                >
+                  Mostrar mais ({remainingItems} restantes)
                 </button>
-              );
-            })}
-          </div>
+              </div>
+            )}
+          </>
         )}
       </section>
     </div>

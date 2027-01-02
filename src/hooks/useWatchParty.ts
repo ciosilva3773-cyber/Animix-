@@ -117,6 +117,16 @@ export function useWatchParty({ cloudUser, activeProfile, showToast }: UseWatchP
     };
   }, []);
 
+  useEffect(() => {
+    if (!cloudUser) {
+      clientRef.current?.leaveRoom();
+      setRoom(null);
+      setParticipants([]);
+      setMessages([]);
+      setRoomError(null);
+    }
+  }, [cloudUser]);
+
   const refreshServerHealth = useCallback(async () => {
     const health = await checkPartyServerHealth();
     setServerHealth(health);
@@ -182,6 +192,12 @@ export function useWatchParty({ cloudUser, activeProfile, showToast }: UseWatchP
       controlLock: PartyControlLock = 'host_only',
       initialPlayback?: PartyInitialPlayback,
     ) => {
+      if (!cloudUser) {
+        const msg = 'Faça login com sua conta Google para usar a Sessão em grupo.';
+        setRoomError(msg);
+        showToast(msg);
+        return null;
+      }
       const client = clientRef.current;
       if (!client) return null;
       setRoomBusy(true);
@@ -200,11 +216,17 @@ export function useWatchParty({ cloudUser, activeProfile, showToast }: UseWatchP
         setRoomBusy(false);
       }
     },
-    [memberIdentity, showToast],
+    [cloudUser, memberIdentity, showToast],
   );
 
   const joinRoom = useCallback(
     async (code: string) => {
+      if (!cloudUser) {
+        const msg = 'Faça login com sua conta Google para entrar em uma Sessão em grupo.';
+        setRoomError(msg);
+        showToast(msg);
+        return null;
+      }
       const client = clientRef.current;
       if (!client) return null;
       setRoomBusy(true);
@@ -232,7 +254,7 @@ export function useWatchParty({ cloudUser, activeProfile, showToast }: UseWatchP
         setRoomBusy(false);
       }
     },
-    [memberIdentity, showToast],
+    [cloudUser, memberIdentity, showToast],
   );
 
   const leaveRoom = useCallback(async () => {

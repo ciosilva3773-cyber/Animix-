@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AppNotificationItem,
   AppScreenTab,
   ContinueWatchingItem,
   DownloadItem,
@@ -19,7 +20,11 @@ import { buildDemoStreamsForMeta, HERO_IDS } from './data/seedCatalog';
 import { resolveStreamsForAnime } from './services/stremio';
 import { openMagnetLink, resolveOfflinePlaybackUrl } from './services/downloadService';
 import { fetchQuickEpisodesFromAniZip, normalizeSeriesKey } from './services/xperienceAnime';
-import { isUnreleasedAnime } from './utils/animeStatus';
+import {
+  formatEpisodeReleaseHint,
+  isUnreleasedAnime,
+  isUnreleasedEpisode,
+} from './utils/animeStatus';
 import { FloatingNav } from './components/FloatingNav';
 import { HomeView } from './components/HomeView';
 import { SearchView } from './components/SearchView';
@@ -34,11 +39,13 @@ import { SettingsView, type SettingsPanel } from './components/SettingsView';
 import { ProfileSwitcherModal } from './components/ProfileGate';
 import { CalendarModal } from './components/CalendarModal';
 import { DownloadsModal } from './components/DownloadsModal';
+import { NotificationsModal } from './components/NotificationsModal';
 import { XperienceFolderModal } from './components/XperienceFolderModal';
 import { ToastHost } from './components/ToastHost';
 import { AnimixLoader, TopProgressBar } from './components/AnimixLoader';
 import { OfflineIndicator, UpdateBanner } from './components/UpdateBanner';
 import { useAppUpdater } from './hooks/useAppUpdater';
+import { useNotifications } from './hooks/useNotifications';
 import { App as CapApp } from '@capacitor/app';
 
 export default function App() {
@@ -86,6 +93,7 @@ export default function App() {
   const [appRevealing, setAppRevealing] = useState(false);
   const [showCalendar, setShowCalendar] = useState(false);
   const [showDownloads, setShowDownloads] = useState(false);
+  const [showNotifications, setShowNotifications] = useState(false);
   const [activeFolder, setActiveFolder] = useState<XperienceFolder | null>(null);
   const [resolvingMeta, setResolvingMeta] = useState(false);
   const [settingsPanelRequest, setSettingsPanelRequest] = useState<SettingsPanel | undefined>(undefined);
@@ -115,6 +123,7 @@ export default function App() {
       activeFolder ||
       showCalendar ||
       showDownloads ||
+      showNotifications ||
       selectedPersonId ||
       partyMeta ||
       streamsTarget ||
@@ -368,6 +377,8 @@ export default function App() {
         setShowCalendar(false);
       } else if (showDownloads) {
         setShowDownloads(false);
+      } else if (showNotifications) {
+        setShowNotifications(false);
       } else if (showProfileSwitcher) {
         setShowProfileSwitcher(false);
       } else if (selectedPersonId) {
@@ -408,6 +419,7 @@ export default function App() {
     activeFolder,
     showCalendar,
     showDownloads,
+    showNotifications,
     showProfileSwitcher,
     selectedPersonId,
     selectedMeta,
@@ -586,6 +598,7 @@ export default function App() {
   const handleOpenFolder = useCallback((folder: XperienceFolder) => setActiveFolder(folder), []);
   const handleOpenCalendar = useCallback(() => setShowCalendar(true), []);
   const handleOpenDownloads = useCallback(() => setShowDownloads(true), []);
+  const handleOpenNotifications = useCallback(() => setShowNotifications(true), []);
   const handleOpenProfileSwitcher = useCallback(() => setShowProfileSwitcher(true), []);
   const handleOpenPerson = useCallback((personId: string) => setSelectedPersonId(personId), []);
   const handleOpenDiscover = useCallback(() => navigateToTab('discover'), [navigateToTab]);
@@ -596,6 +609,42 @@ export default function App() {
     },
     [navigateToTab],
   );
+  const handleToggleLibrary = useCallback((meta: MetaPreview) => {
+    if (!storeRef.current.cloudUser) {
+      storeRef.current.showToast('Faça login com sua conta Google para salvar na Minha lista.');
+      setShowProfileSwitcher(true);
+      return;
+    }
+    storeRef.current.toggleLibrary(meta);
+  }, []);
+  const handleNotificationTarget = useCallback(
+    (target: AppNotificationItem['target']) => {
+      setShowNotifications(false);
+      if (target.action === 'open_meta' && target.metaId) {
+        void openMetaById(target.mediaType || 'series', target.metaId);
+        return;
+      }
+      if (target.action === 'open_calendar') {
+        setShowCalendar(true);
+        return;
+      }
+      if (target.action === 'open_updates') {
+        setPartyMeta(null);
+        tabScrollRef.current.settings = 0;
+        setSettingsPanelRequest('updates');
+        navigateToTab('settings');
+      }
+    },
+    [openMetaById, navigateToTab],
+  );
+  const notificationsState = useNotifications({
+    profileId: store.activeProfile.id,
+    calendar: store.calendar,
+    library: store.library,
+    episodeNotificationsEnabled: store.settings.integrations.episodeNotificationsEnabled,
+    updater,
+    onNotificationTarget: handleNotificationTarget,
+  });
   const handleBackDetails = useCallback(() => closeDetails(), [closeDetails]);
   const handleSelectSource = useCallback(
     (meta: MetaPreview, episode?: EpisodeVideo) => setStreamsTarget({ meta, episode, mode: 'play' }),
@@ -619,6 +668,16 @@ export default function App() {
   const quickPlay = useCallback(
     async (meta: MetaPreview, episode?: EpisodeVideo, initialPos = 0) => {
       const targetEpisode = episode ?? meta.videos?.[0];
+      if (targetEpisode && isUnreleasedEpisode(targetEpisode, meta)) {
+        storeRef.current.showToast(
+          `Episódio ainda não lançado · ${formatEpisodeReleaseHint(targetEpisode)}`,
+        );
+        return;
+      }
+      if (!targetEpisode && isUnreleasedAnime(meta)) {
+        storeRef.current.showToast('Estreia em breve · Título ainda não lançado.');
+        return;
+      }
       setPartyMeta(null);
       const placeholder = buildDemoStreamsForMeta(meta)[0];
       setPlayerLaunch({
@@ -785,14 +844,25 @@ export default function App() {
   const handleHomeQuickPlay = useCallback(
     (meta: MetaPreview) => {
       const cw = storeRef.current.getContinueWatchingForMeta(meta.id);
-      if (cw) void resumeItem(cw);
-      else void quickPlay(meta, meta.videos?.[0], 0);
+      if (cw) {
+        void resumeItem(cw);
+        return;
+      }
+      const playableEp =
+        meta.videos?.find((v) => !isUnreleasedEpisode(v, meta)) ?? meta.videos?.[0];
+      void quickPlay(meta, playableEp, 0);
     },
     [resumeItem, quickPlay],
   );
 
   const handleDetailsPlay = useCallback(
     (meta: MetaPreview, ep?: EpisodeVideo) => {
+      if (ep && isUnreleasedEpisode(ep, meta)) {
+        storeRef.current.showToast(
+          `Episódio ainda não lançado · ${formatEpisodeReleaseHint(ep)}`,
+        );
+        return;
+      }
       const cw = storeRef.current.getContinueWatchingForMeta(meta.id);
       const matchesSavedEpisode =
         cw &&
@@ -902,7 +972,7 @@ export default function App() {
           partyIsHost={watchParty.isHost}
           partyCanControl={watchParty.canControlPlayback}
           currentUserUid={watchParty.currentUserUid}
-          signedIn
+          signedIn={Boolean(store.cloudUser)}
           activeProfile={store.activeProfile}
           partyRoomBusy={watchParty.roomBusy}
           partyRoomError={watchParty.roomError}
@@ -949,10 +1019,16 @@ export default function App() {
             store.recordRealWatchTime(playerLaunch.meta, elapsedSeconds)
           }
           onNextEpisode={(nextEp) => {
+            if (isUnreleasedEpisode(nextEp, playerLaunch.meta)) {
+              storeRef.current.showToast(
+                `Próximo episódio ainda não lançado · ${formatEpisodeReleaseHint(nextEp)}`,
+              );
+              return;
+            }
             if (watchParty.isHost && watchParty.activeRoomCode) {
               void watchParty.changeRoomMedia(playerLaunch.meta, nextEp);
             }
-            quickPlay(playerLaunch.meta, nextEp, 0);
+            void quickPlay(playerLaunch.meta, nextEp, 0);
           }}
           onOpenFullParty={() => {
             const m = playerLaunch.meta;
@@ -1011,11 +1087,12 @@ export default function App() {
               onQuickPlay={handleHomeQuickPlay}
               onResumeItem={resumeItem}
               onRemoveContinueWatching={store.removeContinueWatching}
-              onToggleLibrary={store.toggleLibrary}
+              onToggleLibrary={handleToggleLibrary}
               onOpenDiscover={handleOpenDiscover}
               onOpenLibrary={handleOpenLibrary}
               onSearchGenre={openSearchWithGenre}
               revealAnimating={appRevealing}
+              isActiveTab={selectedTab === 'home' && !detailsOpen && !playerLaunch}
             />
           </div>
 
@@ -1070,6 +1147,10 @@ export default function App() {
                 activeProfile={store.activeProfile}
                 upcomingCount={upcomingCount}
                 showRatingsOnPosters={store.settings.showRatingsOnPosters}
+                signedIn={Boolean(store.cloudUser)}
+                authReady={store.authReady}
+                cloudSyncing={store.cloudSyncing}
+                onSignInCloud={store.signInCloud}
                 onOpenMetaById={openMetaById}
                 onResumeItem={resumeItem}
                 onSetLibraryStatus={store.setLibraryStatus}
@@ -1140,6 +1221,8 @@ export default function App() {
           activeProfile={store.activeProfile}
           showBrandLogo={selectedTab === 'home'}
           revealAnimating={appRevealing}
+          unreadNotificationsCount={notificationsState.unreadCount}
+          onOpenNotifications={handleOpenNotifications}
         />
       </div>
 
@@ -1182,6 +1265,10 @@ export default function App() {
                 onOpenPerson={handleOpenPerson}
                 onOpenParty={handleOpenParty}
                 onDownloadEpisode={handleDownloadEpisode}
+                signedIn={Boolean(store.cloudUser)}
+                authReady={store.authReady}
+                cloudSyncing={store.cloudSyncing}
+                onSignInCloud={store.signInCloud}
               />
             </div>
           </div>
@@ -1201,7 +1288,7 @@ export default function App() {
         <PartyView
           meta={partyMeta}
           allKnownMeta={store.allKnownMeta}
-          signedIn
+          signedIn={Boolean(store.cloudUser)}
           activeProfile={store.activeProfile}
           currentUserUid={watchParty.currentUserUid}
           room={watchParty.room}
@@ -1349,6 +1436,22 @@ export default function App() {
           onTogglePause={store.toggleDownloadPause}
           onRetry={store.retryDownload}
           onRemove={store.removeDownload}
+        />
+      )}
+
+      {showNotifications && (
+        <NotificationsModal
+          notifications={notificationsState.notifications}
+          unreadCount={notificationsState.unreadCount}
+          systemPermission={notificationsState.systemPermission}
+          episodeNotificationsEnabled={store.settings.integrations.episodeNotificationsEnabled}
+          onRequestSystemPermission={notificationsState.requestSystemPermission}
+          onMarkAsRead={notificationsState.markAsRead}
+          onMarkAllAsRead={notificationsState.markAllAsRead}
+          onClearRead={notificationsState.clearReadNotifications}
+          onRemove={notificationsState.removeNotification}
+          onSelectNotification={(item) => handleNotificationTarget(item.target)}
+          onClose={() => setShowNotifications(false)}
         />
       )}
 

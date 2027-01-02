@@ -62,6 +62,8 @@ export interface EpisodeVideo {
   title: string;
   overview: string;
   released: string;
+  airingAt?: number;
+  notYetAired?: boolean;
   runtimeMinutes?: number;
   thumbnail?: string;
   rating?: number;
@@ -390,6 +392,7 @@ export interface CalendarEntry {
   episodeNumber: number;
   airDate: string; // YYYY-MM-DD
   airTime?: string;
+  airingAt?: number;
   poster?: string;
   background?: string;
   watched: boolean;
@@ -493,3 +496,27 @@ export interface PlayerLaunchData {
   availableStreams?: StreamItem[];
   initialPositionSeconds?: number;
 }
+
+export type AppNotificationKind = 'calendar_release' | 'watching_new_episode' | 'app_update';
+
+export interface AppNotificationTarget {
+  action: 'open_meta' | 'open_calendar' | 'open_updates';
+  metaId?: string;
+  mediaType?: MediaType;
+  episodeNumber?: number;
+  seasonNumber?: number;
+}
+
+export interface AppNotificationItem {
+  id: string;
+  key: string;
+  kind: AppNotificationKind;
+  title: string;
+  body: string;
+  createdAt: number;
+  read: boolean;
+  image?: string;
+  metaLabel?: string;
+  target: AppNotificationTarget;
+}
+

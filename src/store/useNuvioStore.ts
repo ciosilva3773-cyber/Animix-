@@ -457,9 +457,14 @@ export function useNuvioStore() {
   const activeProfileIdRef = useRef<number>(activeProfile.id);
   activeProfileIdRef.current = activeProfile.id;
 
+  const [cloudUser, setCloudUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [cloudSyncing, setCloudSyncing] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
+
   const library = useMemo(
-    () => libraryByProfile[activeProfileKey] ?? INITIAL_LIBRARY,
-    [libraryByProfile, activeProfileKey],
+    () => (cloudUser ? (libraryByProfile[activeProfileKey] ?? INITIAL_LIBRARY) : []),
+    [cloudUser, libraryByProfile, activeProfileKey],
   );
   const continueWatching = useMemo(
     () => continueWatchingByProfile[activeProfileKey] ?? INITIAL_CONTINUE_WATCHING,
@@ -512,11 +517,6 @@ export function useNuvioStore() {
   const showToast = useCallback((message: string) => {
     setToast(message);
   }, []);
-
-  const [cloudUser, setCloudUser] = useState<User | null>(null);
-  const [authReady, setAuthReady] = useState(false);
-  const [cloudSyncing, setCloudSyncing] = useState(false);
-  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
 
   const cloudUidRef = useRef<string | null>(null);
   const rootSyncTimerRef = useRef<number | null>(null);
@@ -1421,15 +1421,19 @@ export function useNuvioStore() {
 
   const toggleLibrary = useCallback(
     (meta: MetaPreview, status: LibraryStatus = 'plan_to_watch') => {
+      const uid = cloudUidRef.current;
+      if (!uid) {
+        showToast('Faça login com sua conta Google para usar Minha lista.');
+        return;
+      }
       const pid = activeProfileIdRef.current;
       const key = String(pid);
       let added = false;
       setLibraryByProfile((prev) => {
         const current = prev[key] ?? [];
         const exists = current.some((item) => item.metaId === meta.id);
-        const uid = cloudUidRef.current;
         if (exists) {
-          if (uid) syncLibraryDelete(uid, pid, meta.id).catch(console.error);
+          syncLibraryDelete(uid, pid, meta.id).catch(console.error);
           showToast('Removido de Minha lista');
           return { ...prev, [key]: current.filter((item) => item.metaId !== meta.id) };
         }
@@ -1446,7 +1450,7 @@ export function useNuvioStore() {
           status,
           addedAt: Date.now(),
         };
-        if (uid) syncLibraryUpsert(uid, pid, entry).catch(console.error);
+        syncLibraryUpsert(uid, pid, entry).catch(console.error);
         showToast('Adicionado à Minha lista');
         return { ...prev, [key]: [entry, ...current] };
       });
@@ -1459,9 +1463,13 @@ export function useNuvioStore() {
 
   const removeFromLibrary = useCallback(
     (metaId: string) => {
+      const uid = cloudUidRef.current;
+      if (!uid) {
+        showToast('Faça login com sua conta Google para usar Minha lista.');
+        return;
+      }
       const pid = activeProfileIdRef.current;
       const key = String(pid);
-      const uid = cloudUidRef.current;
       setLibraryByProfile((prev) => ({
         ...prev,
         [key]: (prev[key] ?? []).filter((item) => item.metaId !== metaId),
@@ -1471,10 +1479,10 @@ export function useNuvioStore() {
         const hasCw = current.some((item) => item.metaId === metaId);
         if (!hasCw) return prev;
         cancelCwSync(pid, metaId);
-        if (uid) syncContinueWatchingDelete(uid, pid, metaId).catch(console.error);
+        syncContinueWatchingDelete(uid, pid, metaId).catch(console.error);
         return { ...prev, [key]: current.filter((item) => item.metaId !== metaId) };
       });
-      if (uid) syncLibraryDelete(uid, pid, metaId).catch(console.error);
+      syncLibraryDelete(uid, pid, metaId).catch(console.error);
       showToast('Removido de Minha lista');
     },
     [cancelCwSync, showToast],
@@ -1482,12 +1490,16 @@ export function useNuvioStore() {
 
   const setLibraryStatus = useCallback(
     (meta: MetaPreview, status: LibraryStatus) => {
+      const uid = cloudUidRef.current;
+      if (!uid) {
+        showToast('Faça login com sua conta Google para usar Minha lista.');
+        return;
+      }
       const pid = activeProfileIdRef.current;
       const key = String(pid);
       setLibraryByProfile((prev) => {
         const current = prev[key] ?? [];
         const existing = current.find((item) => item.metaId === meta.id);
-        const uid = cloudUidRef.current;
         const entry: LibraryItem = existing
           ? { ...existing, status }
           : {
@@ -1502,7 +1514,7 @@ export function useNuvioStore() {
               status,
               addedAt: Date.now(),
             };
-        if (uid) syncLibraryUpsert(uid, pid, entry).catch(console.error);
+        syncLibraryUpsert(uid, pid, entry).catch(console.error);
         const nextList = existing
           ? current.map((item) => (item.metaId === meta.id ? entry : item))
           : [entry, ...current];
@@ -1768,6 +1780,7 @@ export function useNuvioStore() {
       const immediate = Boolean(options?.immediate);
 
       const upsertLibraryStatus = (nextStatus: LibraryStatus, forceTimestamp = false) => {
+        if (!uid) return;
         setLibraryByProfile((prev) => {
           const current = prev[profileKey] ?? [];
           const existing = current.find((item) => item.metaId === meta.id);
@@ -2345,6 +2358,7 @@ export function useNuvioStore() {
         episodeNumber: anime.nextAiringEpisode,
         airDate: isoDate,
         airTime,
+        airingAt: anime.nextAiringAt,
         poster: sourceItem.poster || anime.poster,
         background: sourceItem.background || anime.background,
         watched: Boolean(calendarWatchedMap[id]),

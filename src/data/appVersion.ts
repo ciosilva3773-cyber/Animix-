@@ -14,18 +14,17 @@ export interface AppReleaseInfo {
 export const APP_RELEASE: AppReleaseInfo = {
   appId: 'app.animix.mobile',
   appName: 'Animix',
-  version: '1.0.7',
-  versionCode: 8,
+  version: '1.0.8',
+  versionCode: 9,
   channel: 'stable',
-  releaseDate: '2027-01-01',
-  releaseTitle: 'Animix v1.0.7 · Busca Cinemeta Anime, Temporadas IMDb/TVDB Exatas e UI Refinada',
+  releaseDate: '2027-01-02',
+  releaseTitle: 'Animix v1.0.8 · Acesso Exclusivo Logado, Fluidez Geral e Melhorias de UI',
   minAndroidSdk: 24,
   targetAndroidSdk: 35,
   changelog: [
-    'Busca via Cinemeta filtrada exclusivamente para animes e filmes principais',
-    'Episódios completos via Cinemeta/TVDB sem saltos de numeração ou redirecionamentos',
-    'Roteamento exato de fontes por temporada do IMDb/TVDB com filtro contra obras erradas',
-    'Limpeza visual do destaque na tela inicial sem selo de áudio duplicado',
+    'Minha lista e Sessão em grupo restritas a contas conectadas com Google',
+    'Rolagem elástica sem travamentos, busca otimizada e transições mais rápidas',
+    'Avisos claros para episódios não lançados e sino de notificações em Minha lista e Perfil',
   ],
 };
 

@@ -1,5 +1,5 @@
 import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Copy, Lock, LogOut, Plus, RefreshCw, Unlock } from 'lucide-react';
+import { Check, Copy, Lock, LogIn, LogOut, Plus, RefreshCw, Unlock } from 'lucide-react';
 import {
   MetaPreview,
   PartyControlLock,
@@ -51,7 +51,7 @@ interface PlayerPartyDrawerProps {
 
 export const PlayerPartyDrawer: React.FC<PlayerPartyDrawerProps> = memo(({
   meta,
-  signedIn: _signedIn,
+  signedIn,
   currentUserUid,
   activeProfile,
   partyRoom,
@@ -66,7 +66,7 @@ export const PlayerPartyDrawer: React.FC<PlayerPartyDrawerProps> = memo(({
   drawerVisible = true,
   activeTab: controlledActiveTab,
   onTabChange,
-  onSignIn: _onSignIn,
+  onSignIn,
   onCreateRoom,
   onJoinRoom,
   onLeaveRoom,
@@ -201,38 +201,40 @@ export const PlayerPartyDrawer: React.FC<PlayerPartyDrawerProps> = memo(({
       )}
 
       {/* Abas Sessão | Chat */}
-      <div className="relative mt-3 p-1 rounded-2xl player-glass-track grid grid-cols-2 gap-1 shrink-0">
-        <button
-          type="button"
-          onClick={() => setActiveTab('session')}
-          className={`h-9 rounded-xl text-[13px] font-semibold transition cursor-pointer whitespace-nowrap ${
-            activeTab === 'session'
-              ? 'bg-white/[0.18] border border-white/[0.22] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]'
-              : 'text-white/60 hover:text-white hover:bg-white/[0.06]'
-          }`}
-        >
-          Sessão
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            setActiveTab('chat');
-            setUnreadCount(0);
-          }}
-          className={`h-9 rounded-xl text-[13px] font-semibold transition cursor-pointer inline-flex items-center justify-center gap-1.5 whitespace-nowrap ${
-            activeTab === 'chat'
-              ? 'bg-white/[0.18] border border-white/[0.22] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]'
-              : 'text-white/60 hover:text-white hover:bg-white/[0.06]'
-          }`}
-        >
-          <span>Chat</span>
-          {unreadCount > 0 && (
-            <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--nuvio-accent)] text-[10.5px] font-bold text-white flex items-center justify-center tabular-nums">
-              {unreadCount > 9 ? '9+' : unreadCount}
-            </span>
-          )}
-        </button>
-      </div>
+      {signedIn && (
+        <div className="relative mt-3 p-1 rounded-2xl player-glass-track grid grid-cols-2 gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={() => setActiveTab('session')}
+            className={`h-9 rounded-xl text-[13px] font-semibold transition cursor-pointer whitespace-nowrap ${
+              activeTab === 'session'
+                ? 'bg-white/[0.18] border border-white/[0.22] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]'
+                : 'text-white/60 hover:text-white hover:bg-white/[0.06]'
+            }`}
+          >
+            Sessão
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('chat');
+              setUnreadCount(0);
+            }}
+            className={`h-9 rounded-xl text-[13px] font-semibold transition cursor-pointer inline-flex items-center justify-center gap-1.5 whitespace-nowrap ${
+              activeTab === 'chat'
+                ? 'bg-white/[0.18] border border-white/[0.22] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]'
+                : 'text-white/60 hover:text-white hover:bg-white/[0.06]'
+            }`}
+          >
+            <span>Chat</span>
+            {unreadCount > 0 && (
+              <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--nuvio-accent)] text-[10.5px] font-bold text-white flex items-center justify-center tabular-nums">
+                {unreadCount > 9 ? '9+' : unreadCount}
+              </span>
+            )}
+          </button>
+        </div>
+      )}
 
       {/* Conteúdo */}
       <div
@@ -240,7 +242,32 @@ export const PlayerPartyDrawer: React.FC<PlayerPartyDrawerProps> = memo(({
           activeTab === 'chat' && partyRoom?.active ? 'mt-3' : 'mt-4 sm:mt-5'
         }`}
       >
-        {!partyRoom || !partyRoom.active ? (
+        {!signedIn ? (
+          <div className="flex-1 flex items-center justify-center px-2">
+            <div className="w-full rounded-2xl player-glass-card p-5 text-center space-y-3.5">
+              <div className="w-12 h-12 rounded-2xl bg-[var(--nuvio-accent)]/20 border border-[var(--nuvio-accent)]/40 mx-auto flex items-center justify-center">
+                <Lock className="w-5 h-5 text-[var(--nuvio-accent)]" />
+              </div>
+              <div>
+                <h3 className="text-[15px] font-semibold text-white">
+                  Sessão em grupo requer login
+                </h3>
+                <p className="text-[12px] text-white/70 leading-relaxed mt-1">
+                  Entre com sua conta Google para criar salas, entrar por código e conversar no chat em tempo real.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onSignIn}
+                className="w-full h-11 rounded-xl text-[13px] font-semibold text-white inline-flex items-center justify-center gap-2 cursor-pointer transition hover:opacity-92 active:scale-[0.98]"
+                style={{ backgroundColor: 'var(--nuvio-accent)' }}
+              >
+                <LogIn className="w-4 h-4" />
+                <span>Entrar com Google</span>
+              </button>
+            </div>
+          </div>
+        ) : !partyRoom || !partyRoom.active ? (
           /* Criar ou entrar em sessão direto do player */
           <div className="flex-1 overflow-y-auto nuvio-scrollbar-hide space-y-5 pr-0.5 animate-nuvio-tab">
             <div className="space-y-3">

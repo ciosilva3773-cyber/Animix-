@@ -29,6 +29,35 @@ interface PosterCoverProps {
  * 4) Revela tudo de uma só vez e remove a onda imediatamente após carregar.
  */
 const successfullyLoadedPosterCache = new Set<string>();
+const sharedObserverCallbacks = new WeakMap<Element, () => void>();
+let sharedPosterObserver: IntersectionObserver | null = null;
+
+function observePosterVisibility(el: Element, onVisible: () => void): () => void {
+  if (typeof IntersectionObserver === 'undefined') {
+    onVisible();
+    return () => {};
+  }
+  if (!sharedPosterObserver) {
+    sharedPosterObserver = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const cb = sharedObserverCallbacks.get(entry.target);
+          sharedObserverCallbacks.delete(entry.target);
+          sharedPosterObserver?.unobserve(entry.target);
+          cb?.();
+        }
+      },
+      { rootMargin: '360px 0px' },
+    );
+  }
+  sharedObserverCallbacks.set(el, onVisible);
+  sharedPosterObserver.observe(el);
+  return () => {
+    sharedObserverCallbacks.delete(el);
+    sharedPosterObserver?.unobserve(el);
+  };
+}
 
 export const PosterCover: React.FC<PosterCoverProps> = React.memo(({
   item,
@@ -52,7 +81,7 @@ export const PosterCover: React.FC<PosterCoverProps> = React.memo(({
 
   const [enriched, setEnriched] = useState<ArtworkEnrichmentResult | null>(() => initialCache);
   const [resolved, setResolved] = useState<boolean>(() => !needsRemoteResolve);
-  const [isVisible, setIsVisible] = useState<boolean>(priority);
+  const [isVisible, setIsVisible] = useState<boolean>(priority || !needsRemoteResolve);
 
   useEffect(() => {
     const cached = peekCachedArtwork(item);
@@ -63,21 +92,11 @@ export const PosterCover: React.FC<PosterCoverProps> = React.memo(({
   useEffect(() => {
     if (priority || isVisible) return;
     const node = containerRef.current;
-    if (!node || typeof IntersectionObserver === 'undefined') {
+    if (!node) {
       setIsVisible(true);
       return;
     }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((e) => e.isIntersecting)) {
-          setIsVisible(true);
-          observer.disconnect();
-        }
-      },
-      { rootMargin: '320px 0px' },
-    );
-    observer.observe(node);
-    return () => observer.disconnect();
+    return observePosterVisibility(node, () => setIsVisible(true));
   }, [priority, isVisible]);
 
   // Resolve 1 única vez quando entra próximo da viewport (mantendo a onda até resolver)
@@ -145,19 +164,36 @@ export const PosterCover: React.FC<PosterCoverProps> = React.memo(({
   useEffect(() => {
     setCandidateIdx(0);
     setFailedAll(false);
+    const first = candidates[0];
+    if (first && successfullyLoadedPosterCache.has(first)) {
+      setLoadedSrc(first);
+    }
   }, [item.id, candidatesSignature]);
 
   useEffect(() => {
     setLogoFailed(false);
     setLogoTimedOut(false);
+    const nextLogo = enriched?.logo || item.logo;
+    if (nextLogo && successfullyLoadedPosterCache.has(nextLogo)) {
+      setLoadedLogoSrc(nextLogo);
+    }
   }, [item.id, enriched?.logo, item.logo]);
 
   const activeSrc = resolved ? candidates[candidateIdx] : undefined;
-  const posterReady = Boolean(activeSrc && loadedSrc === activeSrc);
+  const posterReady = Boolean(
+    activeSrc && (loadedSrc === activeSrc || successfullyLoadedPosterCache.has(activeSrc)),
+  );
   const activeIsMetahub = isMetahubPosterUrl(activeSrc);
   const rawLogoUrl = !logoFailed ? enriched?.logo || item.logo : undefined;
   const needsLogoOverlay = Boolean(resolved && activeSrc && !activeIsMetahub && rawLogoUrl);
-  const logoReady = !needsLogoOverlay || logoFailed || logoTimedOut || Boolean(rawLogoUrl && loadedLogoSrc === rawLogoUrl);
+  const logoReady =
+    !needsLogoOverlay ||
+    logoFailed ||
+    logoTimedOut ||
+    Boolean(
+      rawLogoUrl &&
+        (loadedLogoSrc === rawLogoUrl || successfullyLoadedPosterCache.has(rawLogoUrl)),
+    );
 
   // Timeout de segurança para logo externa lenta não segurar o pôster indefinidamente
   useEffect(() => {
@@ -173,9 +209,14 @@ export const PosterCover: React.FC<PosterCoverProps> = React.memo(({
       setFailedAll(true);
       return;
     }
+    if (successfullyLoadedPosterCache.has(activeSrc)) {
+      setLoadedSrc(activeSrc);
+      return;
+    }
     const img = imgRef.current;
     if (img && img.complete) {
       if (img.naturalWidth > 0) {
+        successfullyLoadedPosterCache.add(activeSrc);
         setLoadedSrc(activeSrc);
       } else if (candidateIdx + 1 < candidates.length) {
         setCandidateIdx((prev) => prev + 1);
@@ -187,9 +228,14 @@ export const PosterCover: React.FC<PosterCoverProps> = React.memo(({
 
   useEffect(() => {
     if (!needsLogoOverlay || !rawLogoUrl) return;
+    if (successfullyLoadedPosterCache.has(rawLogoUrl)) {
+      setLoadedLogoSrc(rawLogoUrl);
+      return;
+    }
     const img = logoImgRef.current;
     if (img && img.complete) {
       if (img.naturalWidth > 0) {
+        successfullyLoadedPosterCache.add(rawLogoUrl);
         setLoadedLogoSrc(rawLogoUrl);
       } else {
         setLogoFailed(true);
@@ -203,7 +249,7 @@ export const PosterCover: React.FC<PosterCoverProps> = React.memo(({
   return (
     <div
       ref={containerRef}
-      className={`relative w-full overflow-hidden bg-[#161619] border border-white/8 transition duration-200 group-hover:border-white/25 ${
+      className={`relative w-full overflow-hidden bg-[#161619] border border-white/8 transition-colors duration-150 group-hover:border-white/25 ${
         showShimmer ? 'animix-shimmer' : ''
       } ${className}`}
     >
@@ -238,7 +284,7 @@ export const PosterCover: React.FC<PosterCoverProps> = React.memo(({
                 setFailedAll(true);
               }
             }}
-            className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-200 ease-out ${
+            className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-150 ease-out ${
               bothReady ? 'opacity-100' : 'opacity-0'
             } ${imageClassName}`}
           />
@@ -247,12 +293,12 @@ export const PosterCover: React.FC<PosterCoverProps> = React.memo(({
             <>
               <div
                 aria-hidden="true"
-                className={`pointer-events-none absolute inset-x-0 bottom-0 h-[52%] bg-gradient-to-t from-black/85 via-black/35 to-transparent transition-opacity duration-200 ease-out ${
+                className={`pointer-events-none absolute inset-x-0 bottom-0 h-[52%] bg-gradient-to-t from-black/85 via-black/35 to-transparent transition-opacity duration-150 ease-out ${
                   bothReady ? 'opacity-100' : 'opacity-0'
                 }`}
               />
               <div
-                className={`pointer-events-none absolute inset-x-2 bottom-2 flex items-end justify-center transition-opacity duration-200 ease-out ${
+                className={`pointer-events-none absolute inset-x-2 bottom-2 flex items-end justify-center transition-opacity duration-150 ease-out ${
                   bothReady ? 'opacity-100' : 'opacity-0'
                 }`}
               >
@@ -264,7 +310,10 @@ export const PosterCover: React.FC<PosterCoverProps> = React.memo(({
                   loading={priority ? 'eager' : 'lazy'}
                   decoding="async"
                   referrerPolicy="no-referrer"
-                  onLoad={() => setLoadedLogoSrc(rawLogoUrl)}
+                  onLoad={() => {
+                    if (rawLogoUrl) successfullyLoadedPosterCache.add(rawLogoUrl);
+                    setLoadedLogoSrc(rawLogoUrl);
+                  }}
                   onError={() => setLogoFailed(true)}
                   className="max-h-[44px] sm:max-h-[52px] w-auto max-w-[92%] object-contain drop-shadow-[0_2px_6px_rgba(0,0,0,0.92)]"
                 />
@@ -278,12 +327,12 @@ export const PosterCover: React.FC<PosterCoverProps> = React.memo(({
         <>
           <div
             aria-hidden="true"
-            className={`pointer-events-none absolute top-0 left-0 w-12 h-12 z-10 bg-[radial-gradient(circle_at_14px_14px,rgba(0,0,0,0.34)_0%,rgba(0,0,0,0.1)_46%,transparent_74%)] transition-opacity duration-200 ease-out ${
+            className={`pointer-events-none absolute top-0 left-0 w-12 h-12 z-10 bg-[radial-gradient(circle_at_14px_14px,rgba(0,0,0,0.34)_0%,rgba(0,0,0,0.1)_46%,transparent_74%)] transition-opacity duration-150 ease-out ${
               bothReady || (resolved && (failedAll || !activeSrc)) ? 'opacity-100' : 'opacity-0'
             }`}
           />
           <div
-            className={`pointer-events-none absolute top-1.5 left-1.5 sm:top-2 sm:left-2 z-20 transition-opacity duration-200 ease-out ${
+            className={`pointer-events-none absolute top-1.5 left-1.5 sm:top-2 sm:left-2 z-20 transition-opacity duration-150 ease-out ${
               bothReady || (resolved && (failedAll || !activeSrc)) ? 'opacity-100' : 'opacity-0'
             }`}
           >
@@ -293,7 +342,7 @@ export const PosterCover: React.FC<PosterCoverProps> = React.memo(({
       )}
       {isUnreleasedAnime(item) && (
         <div
-          className={`pointer-events-none absolute top-1.5 right-1.5 sm:top-2 sm:right-2 z-20 px-1.5 py-0.5 rounded-md bg-black/80 backdrop-blur-sm border border-amber-400/55 text-[9.5px] sm:text-[10px] font-bold tracking-tight text-amber-300 shadow-sm transition-opacity duration-200 ease-out ${
+          className={`pointer-events-none absolute top-1.5 right-1.5 sm:top-2 sm:right-2 z-20 px-1.5 py-0.5 rounded-md bg-black/85 border border-amber-400/55 text-[9.5px] sm:text-[10px] font-bold tracking-tight text-amber-300 shadow-sm transition-opacity duration-150 ease-out ${
             bothReady || (resolved && (failedAll || !activeSrc)) ? 'opacity-100' : 'opacity-0'
           }`}
         >

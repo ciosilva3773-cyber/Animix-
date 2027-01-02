@@ -1035,6 +1035,37 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
         </div>
       </div>
 
+      {/* Preferência local: alertas de episódios e atualizações */}
+      <div className="rounded-2xl bg-[#171717] border border-white/10 p-4 flex items-center justify-between gap-4">
+        <div className="min-w-0">
+          <div className="text-[13.5px] font-medium text-white">
+            Alertas de novos episódios
+          </div>
+          <p className="text-[11.5px] text-[#A3A3A8] mt-0.5">
+            Notifica lançamentos do calendário e da lista Assistindo
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() =>
+            onUpdateIntegrations({
+              episodeNotificationsEnabled: !integrations.episodeNotificationsEnabled,
+            })
+          }
+          className={`w-11 h-6 rounded-full p-0.5 transition flex items-center shrink-0 cursor-pointer ${
+            integrations.episodeNotificationsEnabled ? 'justify-end' : 'justify-start'
+          }`}
+          style={{
+            backgroundColor: integrations.episodeNotificationsEnabled
+              ? 'var(--nuvio-accent)'
+              : '#323236',
+          }}
+          aria-pressed={integrations.episodeNotificationsEnabled}
+        >
+          <span className="w-5 h-5 rounded-full bg-white shadow" />
+        </button>
+      </div>
+
       {/* Preferência local: desfocar miniaturas não vistas */}
       <div className="rounded-2xl bg-[#171717] border border-white/10 p-4 flex items-center justify-between gap-4">
         <div className="min-w-0">

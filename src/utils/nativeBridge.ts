@@ -28,6 +28,10 @@ interface AnimixNativeBridge {
   openCastSettings?: () => boolean;
   castMediaIntent?: (url: string, title: string, mimeType: string) => boolean;
   consumePendingOAuthCallback?: () => string;
+  hasNotificationPermission?: () => boolean;
+  requestNotificationPermission?: () => void;
+  showSystemNotification?: (notifKey: string, title: string, body: string, payloadJson: string) => boolean;
+  consumePendingNotificationTap?: () => string;
   nativeOAuthHttpRequest?: (
     requestId: string,
     url: string,
@@ -365,4 +369,147 @@ export function nativeMalOAuthRequest(options: {
     }
   });
 }
+
+export type SystemNotificationPermission = 'granted' | 'denied' | 'default' | 'unsupported';
+
+export function getSystemNotificationPermission(): SystemNotificationPermission {
+  if (typeof window === 'undefined') return 'unsupported';
+  if (window.AnimixNative?.hasNotificationPermission) {
+    try {
+      return window.AnimixNative.hasNotificationPermission() ? 'granted' : 'default';
+    } catch {
+      return 'denied';
+    }
+  }
+  if (typeof Notification === 'undefined') return 'unsupported';
+  if (Notification.permission === 'granted') return 'granted';
+  if (Notification.permission === 'denied') return 'denied';
+  return 'default';
+}
+
+export async function requestSystemNotificationPermission(): Promise<SystemNotificationPermission> {
+  if (typeof window === 'undefined') return 'unsupported';
+  if (window.AnimixNative?.requestNotificationPermission) {
+    const current = getSystemNotificationPermission();
+    if (current === 'granted') return 'granted';
+    return new Promise((resolve) => {
+      const timer = window.setTimeout(() => {
+        window.removeEventListener('animix-notification-permission', handler);
+        resolve(getSystemNotificationPermission());
+      }, 15000);
+      const handler = (ev: Event) => {
+        window.clearTimeout(timer);
+        window.removeEventListener('animix-notification-permission', handler);
+        const detail = (ev as CustomEvent<{ granted?: boolean }>).detail;
+        resolve(detail?.granted ? 'granted' : getSystemNotificationPermission());
+      };
+      window.addEventListener('animix-notification-permission', handler);
+      try {
+        window.AnimixNative?.requestNotificationPermission?.();
+      } catch {
+        window.clearTimeout(timer);
+        window.removeEventListener('animix-notification-permission', handler);
+        resolve('denied');
+      }
+    });
+  }
+
+  if (typeof Notification === 'undefined') return 'unsupported';
+  try {
+    const res = await Notification.requestPermission();
+    return res === 'granted' ? 'granted' : res === 'denied' ? 'denied' : 'default';
+  } catch {
+    return 'denied';
+  }
+}
+
+export async function showSystemNotification(options: {
+  key: string;
+  title: string;
+  body: string;
+  icon?: string;
+  payloadJson?: string;
+  onClick?: () => void;
+}): Promise<boolean> {
+  if (typeof window === 'undefined') return false;
+
+  if (window.AnimixNative?.showSystemNotification) {
+    try {
+      return Boolean(
+        window.AnimixNative.showSystemNotification(
+          options.key,
+          options.title,
+          options.body,
+          options.payloadJson || '',
+        ),
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  if (typeof Notification === 'undefined' || Notification.permission !== 'granted') {
+    return false;
+  }
+
+  try {
+    if ('serviceWorker' in navigator) {
+      const reg = await navigator.serviceWorker.getRegistration().catch(() => undefined);
+      if (reg && 'showNotification' in reg) {
+        await reg.showNotification(options.title, {
+          body: options.body,
+          icon: options.icon || '/assets/brand/animix-icon-192.png',
+          tag: options.key,
+          data: options.payloadJson || null,
+        });
+        return true;
+      }
+    }
+
+    const n = new Notification(options.title, {
+      body: options.body,
+      icon: options.icon || '/assets/brand/animix-icon-192.png',
+      tag: options.key,
+    });
+    if (options.onClick) {
+      n.onclick = () => {
+        try {
+          window.focus();
+        } catch {
+          // noop
+        }
+        options.onClick?.();
+        n.close();
+      };
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function consumePendingNotificationTap(): string | null {
+  if (typeof window === 'undefined' || !window.AnimixNative?.consumePendingNotificationTap) {
+    return null;
+  }
+  try {
+    const payload = window.AnimixNative.consumePendingNotificationTap();
+    return payload ? payload : null;
+  } catch {
+    return null;
+  }
+}
+
+export function onNativeNotificationTap(listener: (payloadJson: string) => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  const handler = (ev: Event) => {
+    const detail = (ev as CustomEvent<{ payload?: string }>).detail;
+    if (detail?.payload) {
+      listener(detail.payload);
+    }
+  };
+  window.addEventListener('animix-notification-tap', handler);
+  return () => window.removeEventListener('animix-notification-tap', handler);
+}
+
 

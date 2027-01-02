@@ -546,3 +546,44 @@ export function selectStreamsForAutoPlay(
   return detailed.mismatched;
 }
 
+export interface StreamCacheEntryLike {
+  ts: number;
+  streams: StreamItem[];
+  incomplete: boolean;
+}
+
+/**
+ * Decide se um novo resultado de busca de fontes deve substituir uma entrada existente em cache.
+ * Impede que respostas parciais (ex.: quando um addon lento como FrostStream dá timeout)
+ * sobrescrevam um cache completo ainda válido.
+ */
+export function shouldReplaceStreamCacheEntry(
+  prev: StreamCacheEntryLike | undefined,
+  next: StreamCacheEntryLike,
+  now: number,
+  completeTtlMs = 5 * 60 * 1000,
+): boolean {
+  if (!prev) return true;
+  const prevFreshComplete = !prev.incomplete && prev.streams.length > 0 && now - prev.ts < completeTtlMs;
+  if (prevFreshComplete && next.incomplete) {
+    return false;
+  }
+  if (!next.incomplete && next.streams.length > 0) {
+    return true;
+  }
+  if (next.streams.length === 0) {
+    return false;
+  }
+  if (!prevFreshComplete) {
+    return next.streams.length >= prev.streams.length || now - prev.ts >= completeTtlMs;
+  }
+  return true;
+}
+
+/**
+ * Calcula o timeout apropriado por addon de stream (FrostStream pode levar ~10-20s em cold start).
+ */
+export function getAddonStreamTimeoutMs(addonId: string): number {
+  if (addonId === 'com.froststream') return 30000;
+  return 8500;
+}

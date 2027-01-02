@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Bookmark, Compass, Home, Search } from 'lucide-react';
+import { Bell, Bookmark, Compass, Home, Search } from 'lucide-react';
 import { AppScreenTab, NavBarStyle, NuvioProfile, ThemeId } from '../types/nuvio';
 import { ProfileAvatar } from './ProfileAvatar';
 
@@ -12,6 +12,8 @@ interface FloatingNavProps {
   activeProfile: NuvioProfile;
   showBrandLogo?: boolean;
   revealAnimating?: boolean;
+  unreadNotificationsCount?: number;
+  onOpenNotifications?: () => void;
 }
 
 const NAV_ITEMS: Array<{ id: AppScreenTab; label: string }> = [
@@ -447,6 +449,8 @@ export const FloatingNav: React.FC<FloatingNavProps> = React.memo(
     activeProfile,
     showBrandLogo = selectedTab === 'home',
     revealAnimating = false,
+    unreadNotificationsCount = 0,
+    onOpenNotifications,
   }) => {
     const isCompact = navBarStyle === 'compact';
     const isClassic = navBarStyle === 'classic';
@@ -496,8 +500,32 @@ export const FloatingNav: React.FC<FloatingNavProps> = React.memo(
               </nav>
             )}
 
-            {/* Acesso único a Perfil e Configurações */}
-            <div className="pointer-events-auto flex items-center">
+            {/* Acesso a Notificações (Minha lista e Configurações), Perfil e Configurações */}
+            <div className="pointer-events-auto flex items-center gap-2.5">
+              {onOpenNotifications && (selectedTab === 'library' || selectedTab === 'settings') && (
+                <button
+                  type="button"
+                  onClick={onOpenNotifications}
+                  className="relative w-9 h-9 rounded-full bg-[#171717]/88 backdrop-blur-md border border-white/15 flex items-center justify-center text-white hover:bg-white/12 transition cursor-pointer shadow-lg"
+                  title="Notificações"
+                  aria-label={
+                    unreadNotificationsCount > 0
+                      ? `Notificações (${unreadNotificationsCount} não lidas)`
+                      : 'Notificações'
+                  }
+                >
+                  <Bell className="w-[17px] h-[17px]" strokeWidth={2} />
+                  {unreadNotificationsCount > 0 && (
+                    <span
+                      className="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-full text-[10px] font-bold text-white flex items-center justify-center tabular-nums ring-2 ring-[#090909]"
+                      style={{ backgroundColor: 'var(--nuvio-accent)' }}
+                    >
+                      {unreadNotificationsCount > 9 ? '9+' : unreadNotificationsCount}
+                    </span>
+                  )}
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => onSelectTab('settings')}

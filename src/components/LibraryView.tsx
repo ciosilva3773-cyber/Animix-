@@ -6,6 +6,8 @@ import {
   CheckCircle2,
   Download,
   Eye,
+  Lock,
+  LogIn,
   MoreVertical,
   Play,
   Trash2,
@@ -32,6 +34,10 @@ interface LibraryViewProps {
   activeProfile: NuvioProfile;
   upcomingCount: number;
   showRatingsOnPosters: boolean;
+  signedIn: boolean;
+  authReady?: boolean;
+  cloudSyncing?: boolean;
+  onSignInCloud: () => void;
   onOpenMetaById: (type: MediaType, id: string) => void;
   onResumeItem?: (item: ContinueWatchingItem) => void;
   onSetLibraryStatus?: (meta: MetaPreview, status: LibraryStatus) => void;
@@ -51,6 +57,10 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
   activeProfile,
   upcomingCount,
   showRatingsOnPosters,
+  signedIn,
+  authReady = true,
+  cloudSyncing = false,
+  onSignInCloud,
   onOpenMetaById,
   onResumeItem,
   onSetLibraryStatus,
@@ -114,6 +124,43 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
       genres: item.genres ?? [],
     };
   };
+
+  if (!signedIn) {
+    return (
+      <div className="min-h-screen pt-[calc(4.75rem+var(--safe-top))] pb-[calc(7.5rem+var(--safe-bottom))] md:pb-16 px-4 sm:px-6 lg:px-10 max-w-[1440px] mx-auto animate-animix-page">
+        <div className="mb-6">
+          <h1 className="font-display text-[26px] sm:text-[34px] font-bold tracking-tight text-white">
+            Minha lista
+          </h1>
+          <p className="text-[13px] text-[#A3A3A8] mt-0.5">
+            Exclusiva para contas conectadas
+          </p>
+        </div>
+
+        <div className="max-w-md mx-auto mt-8 sm:mt-14 rounded-3xl bg-[#171717] border border-white/10 p-6 sm:p-8 text-center shadow-2xl">
+          <div className="w-14 h-14 rounded-2xl bg-[var(--nuvio-accent)]/15 border border-[var(--nuvio-accent)]/35 mx-auto flex items-center justify-center mb-4">
+            <Lock className="w-6 h-6 text-[var(--nuvio-accent)]" />
+          </div>
+          <h2 className="font-display text-[19px] sm:text-[21px] font-bold text-white tracking-tight">
+            Faça login para acessar Minha lista
+          </h2>
+          <p className="text-[13px] text-[#A3A3A8] leading-relaxed mt-2">
+            Entre com sua conta Google para salvar animes em Planejo ver, Assistindo ou Assistidos e manter sua lista sincronizada na nuvem.
+          </p>
+          <button
+            type="button"
+            disabled={!authReady || cloudSyncing}
+            onClick={onSignInCloud}
+            className="mt-6 w-full h-11 px-6 rounded-xl text-[13.5px] font-semibold text-white inline-flex items-center justify-center gap-2 cursor-pointer transition hover:opacity-92 active:scale-[0.98] disabled:opacity-50"
+            style={{ backgroundColor: 'var(--nuvio-accent)' }}
+          >
+            <LogIn className="w-4 h-4" />
+            <span>{cloudSyncing ? 'Conectando...' : 'Entrar com Google'}</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen pt-[calc(4.75rem+var(--safe-top))] pb-[calc(7.5rem+var(--safe-bottom))] md:pb-16 px-4 sm:px-6 lg:px-10 max-w-[1440px] mx-auto animate-animix-page">
@@ -219,7 +266,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
             const backdropSrc = cw?.background || item.background || posterMeta.background || item.poster;
 
             return (
-              <div key={item.metaId} className="relative group min-w-0">
+              <div key={item.metaId} className="relative group min-w-0 animix-grid-card">
                 <div
                   role="button"
                   tabIndex={0}
@@ -378,7 +425,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
             const isLeftColumn = idx % 3 === 0;
 
             return (
-              <div key={item.metaId} className="relative group min-w-0 flex flex-col">
+              <div key={item.metaId} className="relative group min-w-0 flex flex-col animix-grid-card">
                 <div
                   role="button"
                   tabIndex={0}

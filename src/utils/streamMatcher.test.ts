@@ -5,8 +5,10 @@ import {
   assessStreamEpisodeMatch,
   buildEpisodeStreamTargetIds,
   filterAndRankStreamsForEpisode,
+  getAddonStreamTimeoutMs,
   parseStreamEpisodeTags,
   selectStreamsForAutoPlay,
+  shouldReplaceStreamCacheEntry,
 } from './streamMatcher';
 import type { EpisodeVideo, InstalledAddon, StreamItem } from '../types/nuvio';
 
@@ -225,3 +227,35 @@ test('parseStreamEpisodeTags parses FrostStream middle-dot T01·E01 format clean
   assert.equal(parsed.hasExplicitSeason, true);
   assert.equal(parsed.hasExplicitEpisode, true);
 });
+
+test('shouldReplaceStreamCacheEntry prevents incomplete responses from overwriting fresh complete cache', () => {
+  const now = 1_000_000;
+  const full = {
+    ts: now - 10_000,
+    streams: [makeStream('a', 'FenixFlix 1080p'), makeStream('b', 'FrostStream 720p')],
+    incomplete: false,
+  };
+  const partialTimeout = {
+    ts: now,
+    streams: [makeStream('a', 'FenixFlix 1080p')],
+    incomplete: true,
+  };
+  assert.equal(shouldReplaceStreamCacheEntry(full, partialTimeout, now), false);
+
+  const empty = { ts: now, streams: [], incomplete: true };
+  assert.equal(shouldReplaceStreamCacheEntry(partialTimeout, empty, now), false);
+
+  const freshComplete = {
+    ts: now,
+    streams: [makeStream('a', 'FenixFlix 1080p'), makeStream('b', 'FrostStream 720p')],
+    incomplete: false,
+  };
+  assert.equal(shouldReplaceStreamCacheEntry(partialTimeout, freshComplete, now), true);
+  assert.equal(shouldReplaceStreamCacheEntry(undefined, partialTimeout, now), true);
+});
+
+test('getAddonStreamTimeoutMs grants generous timeout for FrostStream cold starts', () => {
+  assert.ok(getAddonStreamTimeoutMs('com.froststream') >= 25000);
+  assert.ok(getAddonStreamTimeoutMs('com.fenixflix') < getAddonStreamTimeoutMs('com.froststream'));
+});
+

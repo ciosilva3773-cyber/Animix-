@@ -292,7 +292,11 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
             {[
               {
                 title: 'Assistir juntos (Watch Party)',
-                sub: partyCode ? `Sala ativa · ${partyCode}` : 'Criar ou entrar em uma sala sincronizada',
+                sub: !cloudUser
+                  ? 'Exclusivo para contas logadas · Entre com Google'
+                  : partyCode
+                    ? `Sala ativa · ${partyCode}`
+                    : 'Criar ou entrar em uma sala sincronizada',
                 icon: Users,
                 action: onOpenParty,
               },

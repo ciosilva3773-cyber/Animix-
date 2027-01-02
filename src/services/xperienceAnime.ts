@@ -4,6 +4,7 @@ import {
   EpisodeVideo,
   HomeRowShape,
   LibraryItem,
+  MediaType,
   MetaPreview,
   PersonProfile,
   SeasonInfo,
@@ -968,6 +969,7 @@ function buildCalendarFromLists(lists: MetaPreview[][]): CalendarEntry[] {
       episodeNumber: anime.nextAiringEpisode,
       airDate: isoDate,
       airTime,
+      airingAt: anime.nextAiringAt,
       poster: anime.poster,
       background: anime.background,
       watched: false,
@@ -1391,6 +1393,7 @@ export async function fetchAiringCalendarForLibrary(
       episodeNumber: nextEp.episode,
       airDate: isoDate,
       airTime,
+      airingAt: nextEp.airingAt,
       poster: libItem.poster || targetMediaNode.coverImage?.extraLarge || targetMediaNode.coverImage?.large || undefined,
       background: libItem.background || targetMediaNode.bannerImage || libItem.poster || undefined,
       watched: false,
@@ -1402,6 +1405,172 @@ export async function fetchAiringCalendarForLibrary(
   const clean = entries.map(({ _airingAt: _, ...rest }) => rest);
   libraryCalendarCache.set(cacheKey, { fetchedAt: Date.now(), entries: clean });
   return clean;
+}
+
+export interface WatchingLatestAiredInfo {
+  metaId: string;
+  type: MediaType;
+  seriesName: string;
+  seasonNumber: number;
+  latestAiredEpisode: number;
+  latestAiredAt?: number;
+  poster?: string;
+  background?: string;
+}
+
+const watchingLatestCache = new Map<string, { fetchedAt: number; items: WatchingLatestAiredInfo[] }>();
+
+export async function fetchLatestAiredForWatching(
+  libraryItems: LibraryItem[],
+): Promise<WatchingLatestAiredInfo[]> {
+  if (!libraryItems || libraryItems.length === 0) return [];
+
+  const watchingOnly = libraryItems.filter((item) => item.status === 'watching').slice(0, 50);
+  if (watchingOnly.length === 0) return [];
+
+  const anilistPairs = watchingOnly
+    .map((item) => {
+      const m = /^anilist:(\d+)$/.exec(item.metaId);
+      return m ? { id: Number(m[1]), item } : null;
+    })
+    .filter((v): v is { id: number; item: LibraryItem } => Boolean(v && v.id > 0));
+
+  const malPairs = watchingOnly
+    .map((item) => {
+      const m = /^mal:(\d+)$/.exec(item.metaId);
+      return m ? { idMal: Number(m[1]), item } : null;
+    })
+    .filter((v): v is { idMal: number; item: LibraryItem } => Boolean(v && v.idMal > 0));
+
+  const anilistIds = Array.from(new Set(anilistPairs.map((p) => p.id))).slice(0, 50);
+  const malIds = Array.from(new Set(malPairs.map((p) => p.idMal))).slice(0, 50);
+
+  if (anilistIds.length === 0 && malIds.length === 0) return [];
+
+  const cacheKey = `w:${anilistIds.slice().sort((a, b) => a - b).join(',')}|${malIds.slice().sort((a, b) => a - b).join(',')}`;
+  const cached = watchingLatestCache.get(cacheKey);
+  if (cached && Date.now() - cached.fetchedAt < 5 * 60_000) {
+    return cached.items;
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const sinceSec = nowSec - 7 * 24 * 3600;
+
+  const mediaQuery = `
+    query WatchingMediaStatus($ids: [Int], $malIds: [Int], $nowSec: Int, $sinceSec: Int) {
+      byId: Page(perPage: 50) {
+        media(id_in: $ids, type: ANIME) {
+          id
+          idMal
+          status
+          episodes
+          title { english romaji native }
+          coverImage { extraLarge large }
+          bannerImage
+          nextAiringEpisode { episode airingAt }
+        }
+      }
+      byMal: Page(perPage: 50) {
+        media(idMal_in: $malIds, type: ANIME) {
+          id
+          idMal
+          status
+          episodes
+          title { english romaji native }
+          coverImage { extraLarge large }
+          bannerImage
+          nextAiringEpisode { episode airingAt }
+        }
+      }
+      recentSchedules: Page(perPage: 50) {
+        airingSchedules(mediaId_in: $ids, airingAt_greater: $sinceSec, airingAt_lesser: $nowSec, sort: TIME_DESC) {
+          mediaId
+          episode
+          airingAt
+        }
+      }
+    }
+  `;
+
+  type WatchingPayload = {
+    byId?: { media?: AniListMedia[] };
+    byMal?: { media?: AniListMedia[] };
+    recentSchedules?: {
+      airingSchedules?: Array<{ mediaId?: number; episode?: number; airingAt?: number }>;
+    };
+  };
+
+  const data = await queryAniList<WatchingPayload>(mediaQuery, {
+    ids: anilistIds.length > 0 ? anilistIds : [-1],
+    malIds: malIds.length > 0 ? malIds : [-1],
+    nowSec,
+    sinceSec,
+  });
+
+  const mediaById = new Map<number, AniListMedia>();
+  const mediaByMalId = new Map<number, AniListMedia>();
+  [...(data.byId?.media ?? []), ...(data.byMal?.media ?? [])].forEach((m) => {
+    if (!m?.id) return;
+    mediaById.set(m.id, m);
+    if (m.idMal) mediaByMalId.set(m.idMal, m);
+  });
+
+  const latestSchedByMediaId = new Map<number, { episode: number; airingAt: number }>();
+  (data.recentSchedules?.airingSchedules ?? []).forEach((s) => {
+    if (!s?.mediaId || !s?.episode || !s?.airingAt) return;
+    const prev = latestSchedByMediaId.get(s.mediaId);
+    if (!prev || s.episode > prev.episode) {
+      latestSchedByMediaId.set(s.mediaId, { episode: s.episode, airingAt: s.airingAt });
+    }
+  });
+
+  const results: WatchingLatestAiredInfo[] = [];
+  const seen = new Set<string>();
+
+  for (const libItem of watchingOnly) {
+    if (seen.has(libItem.metaId)) continue;
+    const aniMatch = /^anilist:(\d+)$/.exec(libItem.metaId);
+    const malMatch = /^mal:(\d+)$/.exec(libItem.metaId);
+    const media = aniMatch
+      ? mediaById.get(Number(aniMatch[1]))
+      : malMatch
+        ? mediaByMalId.get(Number(malMatch[1]))
+        : undefined;
+    if (!media?.id) continue;
+    seen.add(libItem.metaId);
+
+    const recent = latestSchedByMediaId.get(media.id);
+    const nextEp = media.nextAiringEpisode;
+    let latestEp = recent?.episode ?? 0;
+    const latestAiredAt = recent?.airingAt;
+
+    if (nextEp?.episode && nextEp.episode > 1) {
+      latestEp = Math.max(latestEp, nextEp.episode - 1);
+    } else if (media.status === 'FINISHED' && media.episodes && media.episodes > 0) {
+      latestEp = Math.max(latestEp, media.episodes);
+    }
+
+    if (latestEp <= 0) continue;
+
+    const seasonNumber =
+      parseAnimeSeasonFromTitle(libItem.name) ||
+      parseAnimeSeasonFromTitle(media.title?.english || media.title?.romaji || '') ||
+      1;
+
+    results.push({
+      metaId: libItem.metaId,
+      type: libItem.type,
+      seriesName: libItem.name || media.title?.english || media.title?.romaji || 'Anime',
+      seasonNumber,
+      latestAiredEpisode: latestEp,
+      latestAiredAt,
+      poster: libItem.poster || media.coverImage?.extraLarge || media.coverImage?.large || undefined,
+      background: libItem.background || media.bannerImage || libItem.poster || undefined,
+    });
+  }
+
+  watchingLatestCache.set(cacheKey, { fetchedAt: Date.now(), items: results });
+  return results;
 }
 
 export async function fetchXperienceFolderCatalog(slug: string): Promise<MetaPreview[]> {
@@ -1786,6 +1955,8 @@ export async function fetchQuickEpisodesFromAniZip(
   const videos: EpisodeVideo[] = [];
   const seasonsInfo: SeasonInfo[] = [];
 
+  const todayIso = new Date().toISOString().slice(0, 10);
+
   if (sortedKeys.length > 0) {
     const buckets = new Map<number, EpisodeVideo[]>();
     let lastSeason = 1;
@@ -1805,6 +1976,10 @@ export async function fetchQuickEpisodesFromAniZip(
       const rawTitle = pickAniZipTitle(az, `Episódio ${epNum}`);
       const rawOverview =
         (az.overview ? cleanSourceMetaText(stripPlainText(az.overview)) : '') || fallbackDesc;
+      const releasedDate = az.airDate?.slice(0, 10) || fallbackYear;
+      const notYetAired =
+        baseMeta.status === 'Em breve' ||
+        (/^\d{4}-\d{2}-\d{2}$/.test(releasedDate) && releasedDate > todayIso);
 
       const list = buckets.get(targetSeason) ?? [];
       if (!list.some((existing) => existing.episode === epNum)) {
@@ -1818,9 +1993,10 @@ export async function fetchQuickEpisodesFromAniZip(
           imdbEpisode: typeof az.episodeNumber === 'number' && az.episodeNumber > 0 ? az.episodeNumber : epNum,
           title: getCachedPt(rawTitle) || rawTitle,
           overview: getCachedPt(rawOverview) || rawOverview,
-          released: az.airDate?.slice(0, 10) || fallbackYear,
+          released: releasedDate,
           runtimeMinutes: az.length ?? defaultRuntime,
           thumbnail: az.image || fallbackThumb,
+          notYetAired,
         });
         buckets.set(targetSeason, list);
       }
@@ -2165,12 +2341,25 @@ async function fetchRealAnimeDetailsInternal(
             : prevMax + 1;
         maxKnownSeasonEp.set(targetSeason, Math.max(prevMax, epNum));
 
+        const nowSec = Math.floor(Date.now() / 1000);
+        const todayIso = new Date(nowSec * 1000).toISOString().slice(0, 10);
         const schedNode = sched.find((s) => s.episode === absKey);
+        const airingAt =
+          schedNode?.airingAt ??
+          (seasonNode.nextAiringEpisode?.episode === absKey
+            ? seasonNode.nextAiringEpisode.airingAt ?? undefined
+            : undefined);
         const released =
           az.airDate?.slice(0, 10) ||
-          (schedNode?.airingAt
-            ? new Date(schedNode.airingAt * 1000).toISOString().slice(0, 10)
+          (airingAt
+            ? new Date(airingAt * 1000).toISOString().slice(0, 10)
             : fallbackYear);
+        const notYetAired = Boolean(
+          (airingAt && airingAt > nowSec) ||
+            seasonNode.status === 'NOT_YET_RELEASED' ||
+            (seasonNode.nextAiringEpisode?.episode && absKey >= seasonNode.nextAiringEpisode.episode) ||
+            (/^\d{4}-\d{2}-\d{2}$/.test(released) && released > todayIso),
+        );
         const rawEpTitle = pickAniZipTitle(az, `Episódio ${epNum}`);
         const rawEpOverview =
           (az.overview ? cleanSourceMetaText(stripPlainText(az.overview)) : '') || fallbackDesc;
@@ -2191,6 +2380,8 @@ async function fetchRealAnimeDetailsInternal(
             released,
             runtimeMinutes: az.length ?? seasonNode.duration ?? rootMedia.duration ?? 24,
             thumbnail: az.image || fallbackThumb,
+            airingAt,
+            notYetAired,
           });
           buckets.set(targetSeason, list);
         }
@@ -2353,19 +2544,34 @@ async function fetchRealAnimeDetailsInternal(
           imdbSeason: dominantTvdbSeason,
         });
 
+        const nowSec = Math.floor(Date.now() / 1000);
+        const todayIso = new Date(nowSec * 1000).toISOString().slice(0, 10);
+
         for (let i = 0; i < safeCount; i++) {
           const epNum = i + 1;
           const az = epMap[epNum];
           const cinEp = cinemetaEps[epNum];
           const schedNode = sched.find((s) => s.episode === epNum);
+          const airingAt =
+            schedNode?.airingAt ??
+            (seasonNode.nextAiringEpisode?.episode === epNum
+              ? seasonNode.nextAiringEpisode.airingAt ?? undefined
+              : undefined);
 
           const released =
             (preferCinemetaEpisodes ? cinEp?.released : undefined) ||
             az?.airDate?.slice(0, 10) ||
             cinEp?.released ||
-            (schedNode?.airingAt
-              ? new Date(schedNode.airingAt * 1000).toISOString().slice(0, 10)
+            (airingAt
+              ? new Date(airingAt * 1000).toISOString().slice(0, 10)
               : seasonYear || base.year);
+
+          const notYetAired = Boolean(
+            (airingAt && airingAt > nowSec) ||
+              seasonNode.status === 'NOT_YET_RELEASED' ||
+              (seasonNode.nextAiringEpisode?.episode && epNum >= seasonNode.nextAiringEpisode.episode) ||
+              (/^\d{4}-\d{2}-\d{2}$/.test(released) && released > todayIso),
+          );
 
           const rawEpTitle =
             (preferCinemetaEpisodes && cinEp?.title ? cinEp.title : undefined) ||
@@ -2417,6 +2623,8 @@ async function fetchRealAnimeDetailsInternal(
               rootMedia.duration ??
               24,
             thumbnail: epThumb,
+            airingAt,
+            notYetAired,
           });
         }
 

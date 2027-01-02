@@ -71,7 +71,12 @@ export const MediaImage: React.FC<MediaImageProps> = React.memo(({
 
   useEffect(() => {
     if (!activeSrc) return;
+    if (successfullyLoadedCache.has(activeSrc)) {
+      setLoaded(true);
+      return;
+    }
     if (imgRef.current && imgRef.current.complete && imgRef.current.naturalWidth > 0) {
+      successfullyLoadedCache.add(activeSrc);
       setLoaded(true);
       return;
     }

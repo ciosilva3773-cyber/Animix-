@@ -8,6 +8,7 @@ import {
   Link2,
   Loader2,
   Lock,
+  LogIn,
   LogOut,
   Pause,
   Play,
@@ -16,6 +17,7 @@ import {
   Server,
   ShieldCheck,
   Unlock,
+  Users,
   X,
 } from 'lucide-react';
 import {
@@ -84,7 +86,7 @@ interface PartyViewProps {
 export const PartyView: React.FC<PartyViewProps> = ({
   meta,
   allKnownMeta = [],
-  signedIn: _signedIn,
+  signedIn,
   currentUserUid,
   activeProfile,
   room,
@@ -102,7 +104,7 @@ export const PartyView: React.FC<PartyViewProps> = ({
   onRefreshServerHealth,
   onResolveMeta,
   onChangeRoomMedia,
-  onSignIn: _onSignIn,
+  onSignIn,
   onClose,
   onCreateRoom,
   onJoinRoom,
@@ -292,7 +294,30 @@ export const PartyView: React.FC<PartyViewProps> = ({
 
       {/* Coluna única centralizada — preservando exatamente a posição do Nuvio */}
       <div className="max-w-3xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6 pb-[calc(3rem+var(--safe-bottom))]">
-        {!room ? (
+        {!signedIn ? (
+          <section className="rounded-3xl bg-[#171717] border border-white/10 p-6 sm:p-8 text-center max-w-md mx-auto mt-6 shadow-2xl">
+            <div className="w-14 h-14 rounded-2xl bg-[var(--nuvio-accent)]/15 border border-[var(--nuvio-accent)]/35 mx-auto flex items-center justify-center mb-4">
+              <Users className="w-6 h-6 text-[var(--nuvio-accent)]" />
+            </div>
+            <h2 className="font-display text-[19px] sm:text-[21px] font-bold text-white tracking-tight">
+              Sessão em grupo exclusiva para contas logadas
+            </h2>
+            <p className="text-[13px] text-[#A3A3A8] leading-relaxed mt-2">
+              {initialJoinCode
+                ? `Faça login com sua conta Google para entrar na sala ${initialJoinCode} e assistir sincronizado com amigos.`
+                : 'Entre com sua conta Google para criar salas sincronizadas, convidar amigos e conversar no chat em tempo real.'}
+            </p>
+            <button
+              type="button"
+              onClick={onSignIn}
+              className="mt-6 w-full h-11 px-6 rounded-xl text-[13.5px] font-semibold text-white inline-flex items-center justify-center gap-2 cursor-pointer transition hover:opacity-92 active:scale-[0.98]"
+              style={{ backgroundColor: 'var(--nuvio-accent)' }}
+            >
+              <LogIn className="w-4 h-4" />
+              <span>Entrar com Google</span>
+            </button>
+          </section>
+        ) : !room ? (
           <>
             {/* Criar sala */}
             <section className="rounded-2xl overflow-hidden border border-white/10 bg-[#171717]">

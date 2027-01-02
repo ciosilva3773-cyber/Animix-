@@ -1,14 +1,14 @@
 {
   "appId": "app.animix.mobile",
   "appName": "Animix",
-  "version": "1.0.7",
-  "versionCode": 8,
+  "version": "1.0.8",
+  "versionCode": 9,
   "channel": "stable",
-  "releaseDate": "2027-01-01",
+  "releaseDate": "2027-01-02",
   "apkUrl": null,
   "notes": [
-    "Busca via Cinemeta filtrada exclusivamente para animes e filmes principais",
-    "Episódios e fontes sincronizados com temporada exata do IMDb/TVDB sem trocas de anime",
-    "Correção da etiqueta duplicada no destaque da tela inicial"
+    "Minha lista e Sessão em grupo (Watch Party) exclusivas para contas conectadas com Google",
+    "Rolagem, busca e transições mais fluidas no aplicativo inteiro",
+    "Sino de notificações posicionado em Minha lista e Perfil, com alertas para episódios não lançados"
   ]
 }

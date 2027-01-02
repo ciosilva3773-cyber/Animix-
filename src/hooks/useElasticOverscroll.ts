@@ -50,7 +50,7 @@ function prefersReducedMotion(): boolean {
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
-const SPRING_RESET = 'transform 380ms cubic-bezier(0.22, 1.15, 0.36, 1)';
+const SPRING_RESET = 'transform 290ms cubic-bezier(0.22, 1.12, 0.36, 1)';
 
 /**
  * Attaches passive, zero-rerender vertical rubber-band elasticity to the main app scroll area.
@@ -71,6 +71,8 @@ export function useVerticalElasticScroll(
     let startY = 0;
     let pullStartY = 0;
     let lastPull = 0;
+    let cachedVh = window.innerHeight;
+    let cachedSh = document.documentElement.scrollHeight;
     let lockedAxis: 'none' | 'x' | 'y' = 'none';
     let pullingEdge: 'none' | 'top' | 'bottom' = 'none';
     let ignoredTarget = false;
@@ -79,7 +81,6 @@ export function useVerticalElasticScroll(
     const clearInline = () => {
       el.style.transition = '';
       el.style.transform = '';
-      el.style.willChange = '';
     };
 
     const resetTransform = () => {
@@ -94,7 +95,7 @@ export function useVerticalElasticScroll(
       clearTimer = window.setTimeout(() => {
         clearTimer = null;
         if (lastPull === 0) clearInline();
-      }, 410);
+      }, 320);
     };
 
     const onTouchStart = (e: TouchEvent) => {
@@ -112,6 +113,8 @@ export function useVerticalElasticScroll(
       startX = e.touches[0].clientX;
       startY = e.touches[0].clientY;
       pullStartY = startY;
+      cachedVh = window.innerHeight;
+      cachedSh = document.documentElement.scrollHeight;
       lockedAxis = 'none';
       pullingEdge = 'none';
       el.style.transition = '';
@@ -129,32 +132,30 @@ export function useVerticalElasticScroll(
       }
       if (lockedAxis !== 'y') return;
 
-      const { atTop, atBottom } = getVerticalScrollEdges(
-        window.scrollY,
-        window.innerHeight,
-        document.documentElement.scrollHeight,
-      );
+      const scrollTop = window.scrollY;
+      const atTop = scrollTop <= 2;
 
       if (pullingEdge === 'none') {
         if (atTop && dy > 0) {
           pullingEdge = 'top';
           pullStartY = t.clientY;
-          el.style.willChange = 'transform';
           return;
         }
-        if (atBottom && dy < 0) {
-          pullingEdge = 'bottom';
-          pullStartY = t.clientY;
-          el.style.willChange = 'transform';
-          return;
+        if (dy < 0) {
+          const { atBottom } = getVerticalScrollEdges(scrollTop, cachedVh, cachedSh);
+          if (atBottom) {
+            pullingEdge = 'bottom';
+            pullStartY = t.clientY;
+          }
         }
         return;
       }
 
       const edgeDelta = t.clientY - pullStartY;
       const validPull =
-        (pullingEdge === 'top' && atTop && edgeDelta > 0) ||
-        (pullingEdge === 'bottom' && atBottom && edgeDelta < 0);
+        pullingEdge === 'top'
+          ? atTop && edgeDelta > 0
+          : getVerticalScrollEdges(scrollTop, cachedVh, cachedSh).atBottom && edgeDelta < 0;
 
       if (!validPull) {
         if (lastPull !== 0) {
@@ -208,6 +209,7 @@ export function useHorizontalElasticScroll(
     let startX = 0;
     let startY = 0;
     let lastPull = 0;
+    let maxScrollX = 0;
     let lockedAxis: 'none' | 'x' | 'y' = 'none';
     let pullingEdge: 'none' | 'start' | 'end' = 'none';
     let clearTimer: number | null = null;
@@ -224,7 +226,7 @@ export function useHorizontalElasticScroll(
           el.style.transition = '';
           el.style.transform = '';
         }
-      }, 410);
+      }, 320);
     };
 
     const onTouchStart = (e: TouchEvent) => {
@@ -236,6 +238,7 @@ export function useHorizontalElasticScroll(
       const t = e.touches[0];
       startX = t.clientX;
       startY = t.clientY;
+      maxScrollX = Math.max(0, el.scrollWidth - el.clientWidth);
       lockedAxis = 'none';
       pullingEdge = 'none';
       el.style.transition = '';
@@ -253,8 +256,9 @@ export function useHorizontalElasticScroll(
       }
       if (lockedAxis !== 'x') return;
 
-      const atStart = el.scrollLeft <= 1;
-      const atEnd = el.scrollLeft + el.clientWidth >= el.scrollWidth - 1;
+      const scrollLeft = el.scrollLeft;
+      const atStart = scrollLeft <= 1;
+      const atEnd = scrollLeft >= maxScrollX - 1;
 
       if (pullingEdge === 'none') {
         if (atStart && dx > 0) {
@@ -327,14 +331,12 @@ export function useHeroElasticPull(
     if (prefersReducedMotion()) return;
 
     const scroller = root.closest('.animix-route-push') as HTMLElement | null;
-    const getScrollInfo = () =>
-      scroller
-        ? { top: scroller.scrollTop, vh: scroller.clientHeight, sh: scroller.scrollHeight }
-        : { top: window.scrollY, vh: window.innerHeight, sh: document.documentElement.scrollHeight };
 
     let startX = 0;
     let startY = 0;
     let pullStartY = 0;
+    let cachedVh = scroller ? scroller.clientHeight : window.innerHeight;
+    let cachedSh = scroller ? scroller.scrollHeight : document.documentElement.scrollHeight;
     let pullingEdge: 'none' | 'top' | 'bottom' = 'none';
     let lastPull = 0;
     let clearTimer: number | null = null;
@@ -364,7 +366,7 @@ export function useHeroElasticPull(
       clearTimer = window.setTimeout(() => {
         clearTimer = null;
         if (lastPull === 0) clearInline();
-      }, 410);
+      }, 320);
     };
 
     const onTouchStart = (e: TouchEvent) => {
@@ -376,6 +378,8 @@ export function useHeroElasticPull(
       startX = e.touches[0].clientX;
       startY = e.touches[0].clientY;
       pullStartY = startY;
+      cachedVh = scroller ? scroller.clientHeight : window.innerHeight;
+      cachedSh = scroller ? scroller.scrollHeight : document.documentElement.scrollHeight;
       pullingEdge = 'none';
       artwork.style.transition = '';
       root.style.transition = '';
@@ -387,8 +391,8 @@ export function useHeroElasticPull(
       const dx = t.clientX - startX;
       const dy = t.clientY - startY;
 
-      const info = getScrollInfo();
-      const { atTop, atBottom } = getVerticalScrollEdges(info.top, info.vh, info.sh);
+      const scrollTop = scroller ? scroller.scrollTop : window.scrollY;
+      const { atTop, atBottom } = getVerticalScrollEdges(scrollTop, cachedVh, cachedSh);
 
       if (pullingEdge === 'none') {
         if (Math.abs(dy) < 6 || Math.abs(dy) <= Math.abs(dx) * 1.1) return;

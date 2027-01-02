@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Bookmark,
   CalendarClock,
@@ -10,10 +11,13 @@ import {
   Download,
   Eye,
   Layers,
+  Lock,
+  LogIn,
   Play,
   Plus,
   Star,
   Trash2,
+  Users,
   X,
 } from 'lucide-react';
 import {
@@ -31,7 +35,11 @@ import {
   translateToPtBr,
 } from '../services/translatePt';
 import { useHeroElasticPull } from '../hooks/useElasticOverscroll';
-import { isUnreleasedAnime } from '../utils/animeStatus';
+import {
+  formatEpisodeReleaseHint,
+  isUnreleasedAnime,
+  isUnreleasedEpisode,
+} from '../utils/animeStatus';
 import { peekCachedArtwork } from '../services/artworkEnrichment';
 import {
   FORMAT_PT_MAP,
@@ -87,6 +95,10 @@ interface DetailsViewProps {
   onOpenPerson: (personId: string) => void;
   onOpenParty: (meta: MetaPreview) => void;
   onDownloadEpisode?: (meta: MetaPreview, episode?: EpisodeVideo) => void;
+  signedIn?: boolean;
+  authReady?: boolean;
+  cloudSyncing?: boolean;
+  onSignInCloud?: () => void;
 }
 
 export const DetailsView: React.FC<DetailsViewProps> = React.memo(({
@@ -107,6 +119,10 @@ export const DetailsView: React.FC<DetailsViewProps> = React.memo(({
   onOpenPerson,
   onOpenParty,
   onDownloadEpisode,
+  signedIn = true,
+  authReady = true,
+  cloudSyncing = false,
+  onSignInCloud,
 }) => {
   const [statusPickerOpen, setStatusPickerOpen] = useState(false);
   const detailsRootRef = useRef<HTMLDivElement | null>(null);
@@ -290,6 +306,15 @@ export const DetailsView: React.FC<DetailsViewProps> = React.memo(({
       (v) => v.season === continueWatchingItem.seasonNumber && v.episode === continueWatchingItem.episodeNumber,
     );
   }, [continueWatchingItem, meta.videos]);
+  const firstPlayableEpisode = useMemo(
+    () => seasonEpisodes.find((ep) => !isUnreleasedEpisode(ep, meta)),
+    [seasonEpisodes, meta],
+  );
+  const allSeasonUnreleased = seasonEpisodes.length > 0 && !firstPlayableEpisode;
+  const primaryEpisode =
+    resumeEpisode && !isUnreleasedEpisode(resumeEpisode, meta)
+      ? resumeEpisode
+      : (firstPlayableEpisode ?? seasonEpisodes[0]);
   const libraryButtonLabel =
     libraryStatus === 'watching'
       ? 'Assistindo'
@@ -476,22 +501,24 @@ export const DetailsView: React.FC<DetailsViewProps> = React.memo(({
         className="relative -mt-0.5 bg-[#090909] max-w-5xl w-full mx-auto px-4 sm:px-8 pt-3.5 space-y-3"
       >
         {/* Ação principal */}
-        {isUnreleasedAnime(meta) && seasonEpisodes.length === 0 ? (
+        {(isUnreleasedAnime(meta) && seasonEpisodes.length === 0) || allSeasonUnreleased ? (
           <div
             role="status"
-            className="w-full h-11 rounded-2xl bg-[#1a1a1d] border border-amber-400/35 text-amber-200 font-semibold text-[14px] flex items-center justify-center gap-2 select-none"
+            className="w-full min-h-[44px] px-4 py-2.5 rounded-2xl bg-[#1a1a1d] border border-amber-400/35 text-amber-200 font-semibold text-[13.5px] flex items-center justify-center gap-2 select-none text-center"
           >
             <CalendarClock className="w-4.5 h-4.5 shrink-0 text-amber-300" />
             <span>
-              {meta.year && Number(meta.year) > new Date().getFullYear()
-                ? `Estreia em breve · ${meta.year}`
-                : 'Estreia em breve · Ainda não lançado'}
+              {allSeasonUnreleased && seasonEpisodes[0]
+                ? `Episódios ainda não lançados · ${formatEpisodeReleaseHint(seasonEpisodes[0])}`
+                : meta.year && Number(meta.year) > new Date().getFullYear()
+                  ? `Estreia em breve · ${meta.year}`
+                  : 'Estreia em breve · Ainda não lançado'}
             </span>
           </div>
         ) : (
           <button
             type="button"
-            onClick={() => onPlay(meta, resumeEpisode ?? seasonEpisodes[0])}
+            onClick={() => onPlay(meta, primaryEpisode)}
             className="nv-btn-primary relative overflow-hidden w-full h-11 rounded-2xl font-semibold text-[14.5px] flex items-center justify-center gap-2 cursor-pointer shadow-lg"
           >
             <Play className="w-4.5 h-4.5 fill-current" />
@@ -550,7 +577,7 @@ export const DetailsView: React.FC<DetailsViewProps> = React.memo(({
 
           <button
             type="button"
-            onClick={() => onSelectSource(meta, resumeEpisode ?? seasonEpisodes[0])}
+            onClick={() => onSelectSource(meta, primaryEpisode)}
             className="py-2.5 rounded-xl bg-[#161619] border border-white/10 hover:bg-[#1f1f23] hover:border-white/20 text-[11.5px] font-medium flex flex-col items-center gap-1 cursor-pointer text-white transition active:scale-95"
           >
             <Layers className="w-4 h-4" />
@@ -562,8 +589,11 @@ export const DetailsView: React.FC<DetailsViewProps> = React.memo(({
             onClick={() => onOpenParty(meta)}
             className="py-2.5 rounded-xl bg-[#161619] border border-white/10 hover:bg-[#1f1f23] hover:border-white/20 text-[11.5px] font-medium flex flex-col items-center gap-1 cursor-pointer text-white transition active:scale-95"
           >
-            <span className="w-2 h-2 rounded-full bg-[#22c55e] my-1 pulse-dot" />
-            <span>Juntos</span>
+            <Users className="w-4 h-4" />
+            <span className="inline-flex items-center gap-1">
+              {!signedIn && <Lock className="w-3 h-3 text-[#A3A3A8]" />}
+              <span>Juntos</span>
+            </span>
           </button>
         </div>
 
@@ -651,109 +681,143 @@ export const DetailsView: React.FC<DetailsViewProps> = React.memo(({
       </div>
 
       {/* Sheet de seleção de status da lista (Planejo ver, Assistindo, Assistido, Remover) */}
-      {statusPickerOpen && (
-        <div
-          className="fixed inset-0 z-[80] bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-5 animate-animix-backdrop"
-          onClick={() => setStatusPickerOpen(false)}
-          role="dialog"
-          aria-modal="true"
-          aria-label="Organizar na lista"
-        >
+      {statusPickerOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
           <div
-            className="w-full sm:max-w-sm rounded-t-3xl sm:rounded-3xl bg-[#171717] border border-white/12 p-5 pb-[calc(1.5rem+var(--safe-bottom))] sm:p-6 animate-nuvio-sheet space-y-3"
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-[90] bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-5 animate-animix-backdrop"
+            onClick={() => setStatusPickerOpen(false)}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Organizar na lista"
           >
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <h3 className="text-[16px] font-semibold text-white truncate">Organizar na lista</h3>
-                <p className="text-[12px] text-[#A3A3A8] truncate mt-0.5">{meta.name}</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setStatusPickerOpen(false)}
-                className="w-9 h-9 rounded-full bg-white/10 text-white flex items-center justify-center hover:bg-white/15 cursor-pointer shrink-0"
-                aria-label="Fechar"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="space-y-2 pt-1">
-              {(
-                [
-                  {
-                    id: 'plan_to_watch' as LibraryStatus,
-                    label: 'Planejo ver',
-                    desc: 'Salvar na aba Salvos para assistir depois',
-                    icon: Bookmark,
-                  },
-                  {
-                    id: 'watching' as LibraryStatus,
-                    label: 'Assistindo',
-                    desc: 'Mover para a aba Assistindo agora',
-                    icon: Eye,
-                  },
-                  {
-                    id: 'completed' as LibraryStatus,
-                    label: 'Assistido',
-                    desc: 'Marcar como concluído na aba Assistidos',
-                    icon: CheckCircle2,
-                  },
-                ]
-              ).map((opt) => {
-                const Icon = opt.icon;
-                const active = libraryStatus === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => {
-                      onSetLibraryStatus(meta, opt.id);
-                      setStatusPickerOpen(false);
-                    }}
-                    className={`w-full min-h-[54px] px-3.5 py-2.5 rounded-2xl border flex items-center justify-between gap-3 text-left transition cursor-pointer active:scale-[0.99] ${
-                      active
-                        ? 'bg-[var(--nuvio-accent)]/14 border-[var(--nuvio-accent)]/55 text-white'
-                        : 'bg-[#202020] border-white/8 text-white hover:border-white/20'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <span
-                        className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
-                        style={{
-                          backgroundColor: active ? 'var(--nuvio-accent)' : 'rgba(255,255,255,0.08)',
-                          color: '#fff',
-                        }}
-                      >
-                        <Icon className="w-4 h-4" />
-                      </span>
-                      <div className="min-w-0">
-                        <div className="text-[13.5px] font-semibold truncate">{opt.label}</div>
-                        <div className="text-[11px] text-[#A3A3A8] truncate">{opt.desc}</div>
-                      </div>
-                    </div>
-                    {active && <Check className="w-4 h-4 shrink-0" style={{ color: 'var(--nuvio-accent)' }} />}
-                  </button>
-                );
-              })}
-
-              {inLibrary && (
+            <div
+              className="w-full sm:max-w-sm rounded-t-3xl sm:rounded-3xl bg-[#171717] border border-white/12 p-5 pb-[calc(1.5rem+var(--safe-bottom))] sm:p-6 animate-nuvio-sheet space-y-3"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h3 className="text-[16px] font-semibold text-white truncate">Organizar na lista</h3>
+                  <p className="text-[12px] text-[#A3A3A8] truncate mt-0.5">{meta.name}</p>
+                </div>
                 <button
                   type="button"
-                  onClick={() => {
-                    onToggleLibrary(meta);
-                    setStatusPickerOpen(false);
-                  }}
-                  className="w-full min-h-[46px] px-3.5 py-2.5 rounded-2xl bg-[#202020] border border-red-500/20 text-[#ff6b76] hover:bg-red-500/10 transition flex items-center gap-3 text-[13px] font-medium cursor-pointer"
+                  onClick={() => setStatusPickerOpen(false)}
+                  className="w-9 h-9 rounded-full bg-white/10 text-white flex items-center justify-center hover:bg-white/15 cursor-pointer shrink-0"
+                  aria-label="Fechar"
                 >
-                  <Trash2 className="w-4 h-4 shrink-0 ml-1" />
-                  <span>Remover da lista</span>
+                  <X className="w-4 h-4" />
                 </button>
+              </div>
+
+              {!signedIn ? (
+                <div className="pt-1 space-y-4">
+                  <div className="rounded-2xl bg-[#202020] border border-white/8 p-4 flex items-start gap-3">
+                    <span className="w-9 h-9 rounded-xl bg-[var(--nuvio-accent)]/15 border border-[var(--nuvio-accent)]/35 text-[var(--nuvio-accent)] flex items-center justify-center shrink-0">
+                      <Lock className="w-4 h-4" />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="text-[13.5px] font-semibold text-white">
+                        Faça login para salvar na Minha lista
+                      </div>
+                      <p className="text-[11.5px] text-[#A3A3A8] leading-relaxed mt-0.5">
+                        Entre com sua conta Google para organizar este anime em Planejo ver, Assistindo ou Assistidos.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!authReady || cloudSyncing}
+                    onClick={() => {
+                      setStatusPickerOpen(false);
+                      onSignInCloud?.();
+                    }}
+                    className="w-full h-11 px-5 rounded-xl text-[13.5px] font-semibold text-white inline-flex items-center justify-center gap-2 cursor-pointer transition hover:opacity-92 active:scale-[0.99] disabled:opacity-50"
+                    style={{ backgroundColor: 'var(--nuvio-accent)' }}
+                  >
+                    <LogIn className="w-4 h-4" />
+                    <span>{cloudSyncing ? 'Conectando...' : 'Entrar com Google'}</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-2 pt-1">
+                  {(
+                    [
+                      {
+                        id: 'plan_to_watch' as LibraryStatus,
+                        label: 'Planejo ver',
+                        desc: 'Salvar na aba Salvos para assistir depois',
+                        icon: Bookmark,
+                      },
+                      {
+                        id: 'watching' as LibraryStatus,
+                        label: 'Assistindo',
+                        desc: 'Mover para a aba Assistindo agora',
+                        icon: Eye,
+                      },
+                      {
+                        id: 'completed' as LibraryStatus,
+                        label: 'Assistido',
+                        desc: 'Marcar como concluído na aba Assistidos',
+                        icon: CheckCircle2,
+                      },
+                    ]
+                  ).map((opt) => {
+                    const Icon = opt.icon;
+                    const active = libraryStatus === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          onSetLibraryStatus(meta, opt.id);
+                          setStatusPickerOpen(false);
+                        }}
+                        className={`w-full min-h-[54px] px-3.5 py-2.5 rounded-2xl border flex items-center justify-between gap-3 text-left transition cursor-pointer active:scale-[0.99] ${
+                          active
+                            ? 'bg-[var(--nuvio-accent)]/14 border-[var(--nuvio-accent)]/55 text-white'
+                            : 'bg-[#202020] border-white/8 text-white hover:border-white/20'
+                        }`}
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span
+                            className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+                            style={{
+                              backgroundColor: active ? 'var(--nuvio-accent)' : 'rgba(255,255,255,0.08)',
+                              color: '#fff',
+                            }}
+                          >
+                            <Icon className="w-4 h-4" />
+                          </span>
+                          <div className="min-w-0">
+                            <div className="text-[13.5px] font-semibold truncate">{opt.label}</div>
+                            <div className="text-[11px] text-[#A3A3A8] truncate">{opt.desc}</div>
+                          </div>
+                        </div>
+                        {active && <Check className="w-4 h-4 shrink-0" style={{ color: 'var(--nuvio-accent)' }} />}
+                      </button>
+                    );
+                  })}
+
+                  {inLibrary && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onToggleLibrary(meta);
+                        setStatusPickerOpen(false);
+                      }}
+                      className="w-full min-h-[46px] px-3.5 py-2.5 rounded-2xl bg-[#202020] border border-red-500/20 text-[#ff6b76] hover:bg-red-500/10 transition flex items-center gap-3 text-[13px] font-medium cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4 shrink-0 ml-1" />
+                      <span>Remover da lista</span>
+                    </button>
+                  )}
+                </div>
               )}
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body,
+        )}
 
       {/* Episódios, Seiyuu e Relacionados em fundo sólido #090909 */}
       <div className="max-w-5xl w-full mx-auto px-4 sm:px-8 pt-1">
@@ -825,6 +889,8 @@ export const DetailsView: React.FC<DetailsViewProps> = React.memo(({
             <div className="space-y-3">
               {visibleEpisodes.map((ep) => {
                 const watched = isWatched(ep.id);
+                const episodeUnreleased = isUnreleasedEpisode(ep, meta);
+                const releaseHint = episodeUnreleased ? formatEpisodeReleaseHint(ep) : '';
                 const isCurrentCw = Boolean(
                   continueWatchingItem &&
                     continueWatchingItem.seasonNumber === ep.season &&
@@ -848,24 +914,35 @@ export const DetailsView: React.FC<DetailsViewProps> = React.memo(({
                   <div
                     key={ep.id}
                     onClick={() => onPlay(meta, ep)}
-                    className={`rounded-[22px] bg-[#141416] hover:bg-[#19191d] border border-white/[0.08] p-2.5 sm:p-3 flex items-stretch gap-3.5 sm:gap-4 cursor-pointer group transition-colors ${
-                      isCurrentCw ? 'ring-1 ring-[var(--nuvio-accent)]/60' : ''
-                    }`}
+                    className={`animix-episode-row rounded-[22px] bg-[#141416] hover:bg-[#19191d] border p-2.5 sm:p-3 flex items-stretch gap-3.5 sm:gap-4 cursor-pointer group transition-colors ${
+                      episodeUnreleased
+                        ? 'border-amber-400/20'
+                        : 'border-white/[0.08]'
+                    } ${isCurrentCw ? 'ring-1 ring-[var(--nuvio-accent)]/60' : ''}`}
                   >
                     <div className="relative w-[144px] sm:w-[196px] aspect-video rounded-[14px] overflow-hidden shrink-0 nuvio-grain bg-[#1b1b1f]">
                       <MediaImage
                         src={ep.thumbnail || meta.background || meta.poster}
                         alt={ep.title}
-                        className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                        className={`w-full h-full object-cover transition-transform duration-300 ${
+                          episodeUnreleased ? 'opacity-50' : 'group-hover:scale-[1.03]'
+                        }`}
                         fallbackLabel={`E${displayEpisodeNum}`}
                       />
-                      <div className="hidden sm:flex absolute inset-0 bg-black/30 items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-                        <Play className="w-6 h-6 text-white fill-white drop-shadow" />
-                      </div>
-                      <span className="absolute top-1.5 left-1.5 px-2 py-0.5 rounded-md bg-black/75 backdrop-blur-sm text-[11px] font-bold text-white leading-tight tabular-nums">
+                      {!episodeUnreleased && (
+                        <div className="hidden sm:flex absolute inset-0 bg-black/30 items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+                          <Play className="w-6 h-6 text-white fill-white drop-shadow" />
+                        </div>
+                      )}
+                      <span className="absolute top-1.5 left-1.5 px-2 py-0.5 rounded-md bg-black/80 text-[11px] font-bold text-white leading-tight tabular-nums">
                         E{displayEpisodeNum}
                       </span>
-                      <span className="absolute bottom-1.5 right-1.5 px-2 py-0.5 rounded-md bg-black/75 backdrop-blur-sm text-[11px] font-semibold text-white leading-tight tabular-nums">
+                      {episodeUnreleased && (
+                        <span className="absolute top-1.5 right-1.5 px-2 py-0.5 rounded-md bg-amber-500/90 text-[10.5px] font-bold text-[#090909] leading-tight">
+                          Em breve
+                        </span>
+                      )}
+                      <span className="absolute bottom-1.5 right-1.5 px-2 py-0.5 rounded-md bg-black/80 text-[11px] font-semibold text-white leading-tight tabular-nums">
                         {durationLabel}
                       </span>
                       {isCurrentCw && epPct > 0 && (
@@ -890,13 +967,24 @@ export const DetailsView: React.FC<DetailsViewProps> = React.memo(({
                             </span>
                           )}
                         </div>
-                        <p className="text-[12px] sm:text-[13px] text-[#A3A3A8] mt-1 line-clamp-1 leading-snug">
-                          {ptEpisodeMap[ep.id]?.overview || getCachedPt(ep.overview) || ep.overview}
-                        </p>
+                        {episodeUnreleased ? (
+                          <p className="text-[12px] sm:text-[12.5px] text-amber-300 mt-1 flex items-center gap-1.5 leading-snug">
+                            <CalendarClock className="w-3.5 h-3.5 shrink-0" />
+                            <span className="truncate">Episódio não lançado · {releaseHint}</span>
+                          </p>
+                        ) : (
+                          <p className="text-[12px] sm:text-[13px] text-[#A3A3A8] mt-1 line-clamp-1 leading-snug">
+                            {ptEpisodeMap[ep.id]?.overview || getCachedPt(ep.overview) || ep.overview}
+                          </p>
+                        )}
                       </div>
 
                       <div className="flex items-center justify-between gap-2 mt-2.5">
-                        {isCurrentCw && epPct > 0 ? (
+                        {episodeUnreleased ? (
+                          <span className="text-[11px] font-medium text-amber-300/85 truncate">
+                            Aguardando lançamento
+                          </span>
+                        ) : isCurrentCw && epPct > 0 ? (
                           <span
                             className="text-[11px] font-medium whitespace-nowrap tabular-nums"
                             style={{ color: 'var(--nuvio-accent)' }}
@@ -906,44 +994,46 @@ export const DetailsView: React.FC<DetailsViewProps> = React.memo(({
                         ) : (
                           <span />
                         )}
-                        <div className="flex items-center gap-2.5 shrink-0">
-                          {onDownloadEpisode && (
+                        {!episodeUnreleased && (
+                          <div className="flex items-center gap-2.5 shrink-0">
+                            {onDownloadEpisode && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onDownloadEpisode(meta, ep);
+                                }}
+                                className="text-[12px] font-medium text-white/85 hover:text-white inline-flex items-center gap-1.5 cursor-pointer min-h-[32px] px-1 rounded-lg hover:bg-white/5 transition whitespace-nowrap"
+                                title="Baixar este episódio"
+                              >
+                                <Download className="w-3.5 h-3.5 text-[var(--nuvio-accent)] shrink-0" />
+                                <span>Baixar</span>
+                              </button>
+                            )}
+                            {onDownloadEpisode && (
+                              <span className="h-3.5 w-px bg-white/15 shrink-0" aria-hidden="true" />
+                            )}
                             <button
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                onDownloadEpisode(meta, ep);
+                                onToggleWatched(
+                                  ep.id,
+                                  seasonSubLabel
+                                    ? `Ep. ${displayEpisodeNum} (${seasonSubLabel})`
+                                    : `T${ep.season} E${ep.episode}`,
+                                  { meta, episode: ep },
+                                );
                               }}
                               className="text-[12px] font-medium text-white/85 hover:text-white inline-flex items-center gap-1.5 cursor-pointer min-h-[32px] px-1 rounded-lg hover:bg-white/5 transition whitespace-nowrap"
-                              title="Baixar este episódio"
                             >
-                              <Download className="w-3.5 h-3.5 text-[var(--nuvio-accent)] shrink-0" />
-                              <span>Baixar</span>
+                              <Check className={`w-3.5 h-3.5 shrink-0 ${watched ? 'text-[#22c55e]' : 'text-white/75'}`} />
+                              <span className={watched ? 'text-[#22c55e]' : undefined}>
+                                {watched ? 'Assistido' : 'Marcar'}
+                              </span>
                             </button>
-                          )}
-                          {onDownloadEpisode && (
-                            <span className="h-3.5 w-px bg-white/15 shrink-0" aria-hidden="true" />
-                          )}
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onToggleWatched(
-                                ep.id,
-                                seasonSubLabel
-                                  ? `Ep. ${displayEpisodeNum} (${seasonSubLabel})`
-                                  : `T${ep.season} E${ep.episode}`,
-                                { meta, episode: ep },
-                              );
-                            }}
-                            className="text-[12px] font-medium text-white/85 hover:text-white inline-flex items-center gap-1.5 cursor-pointer min-h-[32px] px-1 rounded-lg hover:bg-white/5 transition whitespace-nowrap"
-                          >
-                            <Check className={`w-3.5 h-3.5 shrink-0 ${watched ? 'text-[#22c55e]' : 'text-white/75'}`} />
-                            <span className={watched ? 'text-[#22c55e]' : undefined}>
-                              {watched ? 'Assistido' : 'Marcar'}
-                            </span>
-                          </button>
-                        </div>
+                          </div>
+                        )}
                       </div>
                     </div>
                   </div>

@@ -160,6 +160,8 @@ import type { SendMessageInput } from '../services/watchParty';
 import { calcEndsAt } from '../utils/endsAt';
 import { resolveAnimeAgeRating } from '../utils/ageRating';
 import { resolveStreamsForAnime, resolveSubtitlesForAnime } from '../services/stremio';
+import { isStreamDubbedInPortuguese } from '../utils/animeAudio';
+import { formatEpisodeReleaseHint, isUnreleasedEpisode } from '../utils/animeStatus';
 import {
   EpisodeSkipSegments,
   fetchEpisodeSkipSegments,
@@ -269,6 +271,7 @@ function isHlsUrl(url: string): boolean {
 function isPlaceholderStream(stream: StreamItem): boolean {
   return (
     !stream.url ||
+    stream.addonId === 'searching' ||
     stream.addonId === 'nuvio-addons' ||
     stream.addonId === 'demo' ||
     stream.addonId === 'sample'
@@ -382,9 +385,13 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
 
   const [currentStream, setCurrentStream] = useState<StreamItem>(initialStream);
   const [allStreams, setAllStreams] = useState<StreamItem[]>(() =>
-    initialAvailable && initialAvailable.length > 0 ? initialAvailable : [initialStream],
+    (initialAvailable && initialAvailable.length > 0 ? initialAvailable : [initialStream]).filter(
+      (s) => !isPlaceholderStream(s),
+    ),
   );
-  const [loadingStreams, setLoadingStreams] = useState(false);
+  const [loadingStreams, setLoadingStreams] = useState(() => isPlaceholderStream(initialStream));
+  const [pendingStreamAddons, setPendingStreamAddons] = useState<string[]>([]);
+  const loadingStreamsRef = useRef(isPlaceholderStream(initialStream));
 
   const fallbackDurationSec = (episode?.runtimeMinutes ?? meta.runtimeMinutes ?? 24) * 60;
 
@@ -531,6 +538,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   durationRef.current = duration;
   currentStreamRef.current = currentStream;
   allStreamsRef.current = allStreams;
+  loadingStreamsRef.current = loadingStreams;
   speedRef.current = speed;
   initialPositionRef.current = initialPositionSeconds;
   streamErrorRef.current = streamError;
@@ -950,41 +958,103 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   }, [flushWatchTime]);
 
   // Busca fontes reais dos addons em segundo plano sem reiniciar o vídeo se já estiver reproduzindo uma fonte válida
+  const streamRefreshReqRef = useRef(0);
   const refreshStreams = useCallback(
     async (force = false) => {
       if (currentStreamRef.current.addonId === 'downloads' && !force) {
         return;
       }
-      if (!force && allStreamsRef.current.length > 1 && !isPlaceholderStream(currentStreamRef.current)) {
-        return;
+      const reqId = ++streamRefreshReqRef.current;
+      if (force) {
+        failedUrlsRef.current.clear();
+        hlsTriedFallbackRef.current.clear();
+        setStreamError(null);
+        setBuffering(true);
       }
+      loadingStreamsRef.current = true;
       setLoadingStreams(true);
-      try {
-        const resolved = await resolveStreamsForAnime(addons, meta, episode, force);
-        if (resolved.length > 0) {
-          const active = currentStreamRef.current;
-          const merged =
-            active.url && !isPlaceholderStream(active) && !resolved.some((r) => r.url === active.url)
-              ? [active, ...resolved]
-              : resolved;
-          setAllStreams(merged);
-          if (isPlaceholderStream(active) || streamErrorRef.current) {
-            setCurrentStream(resolved[0]);
+      setPendingStreamAddons([]);
+
+      const pickFirstPlayable = (list: StreamItem[]): StreamItem | undefined =>
+        list.find((r) => r.url && r.isDirectPlayable && !failedUrlsRef.current.has(r.url)) ??
+        list.find((r) => Boolean(r.url && !failedUrlsRef.current.has(r.url)));
+
+      const mergeResolvedStreams = (rawResolved: StreamItem[], isDone: boolean) => {
+        const resolved = rawResolved.filter((r) => !isPlaceholderStream(r));
+        if (resolved.length === 0) return;
+
+        const active = currentStreamRef.current;
+        const activeFailed = Boolean(active.url && failedUrlsRef.current.has(active.url));
+        const keepActive =
+          Boolean(active.url) &&
+          !isPlaceholderStream(active) &&
+          !activeFailed &&
+          !(active.addonId === 'resume-cache' && resolved.some((r) => r.url === active.url)) &&
+          !resolved.some((r) => r.url === active.url);
+
+        const merged = keepActive ? [active, ...resolved] : resolved;
+        setAllStreams(merged);
+
+        if (isPlaceholderStream(active) || activeFailed || streamErrorRef.current) {
+          const next = pickFirstPlayable(resolved);
+          if (next) {
             setStreamError(null);
+            setBuffering(true);
+            setVideoReady(false);
+            setCurrentStream(next);
+          } else if (isDone) {
+            setBuffering(false);
+            setStreamError(
+              'As fontes encontradas não puderam ser reproduzidas neste player. Abra "Fontes" para escolher outra opção.',
+            );
           }
-        } else if (isPlaceholderStream(currentStreamRef.current)) {
-          setBuffering(false);
-          setStreamError(
-            'Nenhuma fonte compatível foi encontrada para este episódio/temporada nos addons. Abra "Fontes" para conferir ou tente outro episódio.',
-          );
+        }
+      };
+
+      try {
+        const resolved = await resolveStreamsForAnime(addons, meta, episode, {
+          forceRefresh: force,
+          onUpdate: (partial, progress) => {
+            if (reqId !== streamRefreshReqRef.current) return;
+            setPendingStreamAddons(progress.pendingAddons);
+            mergeResolvedStreams(partial, progress.done);
+            if (progress.done) {
+              loadingStreamsRef.current = false;
+              setLoadingStreams(false);
+            }
+          },
+        });
+        if (reqId !== streamRefreshReqRef.current) return;
+        const realResolved = resolved.filter((r) => !isPlaceholderStream(r));
+        if (realResolved.length > 0) {
+          mergeResolvedStreams(realResolved, true);
+        } else {
+          const active = currentStreamRef.current;
+          const activeValid =
+            Boolean(active.url) &&
+            !isPlaceholderStream(active) &&
+            !failedUrlsRef.current.has(active.url!);
+          if (!activeValid) {
+            setAllStreams([]);
+            setBuffering(false);
+            setStreamError(
+              'Nenhuma fonte compatível foi encontrada para este episódio nos addons instalados.',
+            );
+          }
         }
       } catch {
-        if (isPlaceholderStream(currentStreamRef.current)) {
+        if (reqId !== streamRefreshReqRef.current) return;
+        const active = currentStreamRef.current;
+        if (isPlaceholderStream(active) || (active.url && failedUrlsRef.current.has(active.url))) {
           setBuffering(false);
-          setStreamError('Não foi possível consultar os addons de streaming no momento.');
+          setStreamError('Não foi possível consultar os addons instalados no momento.');
         }
       } finally {
-        setLoadingStreams(false);
+        if (reqId === streamRefreshReqRef.current) {
+          loadingStreamsRef.current = false;
+          setPendingStreamAddons([]);
+          setLoadingStreams(false);
+        }
       }
     },
     [addons, meta, episode],
@@ -992,6 +1062,9 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
 
   useEffect(() => {
     void refreshStreams(false);
+    return () => {
+      streamRefreshReqRef.current += 1;
+    };
   }, [refreshStreams]);
 
   // Busca legendas reais dos addons + OpenSubtitles para o título/episódio atual
@@ -1207,7 +1280,11 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   const tryNextAvailableStream = useCallback((failedUrl?: string): boolean => {
     if (failedUrl) failedUrlsRef.current.add(failedUrl);
     const next = allStreamsRef.current.find(
-      (st) => st.url && st.isDirectPlayable && !failedUrlsRef.current.has(st.url),
+      (st) =>
+        !isPlaceholderStream(st) &&
+        st.url &&
+        st.isDirectPlayable &&
+        !failedUrlsRef.current.has(st.url),
     );
     if (!next) return false;
     setStreamError(null);
@@ -1375,6 +1452,12 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
           hls.destroy();
           hlsRef.current = null;
           if (!tryNextAvailableStream(url)) {
+            if (loadingStreamsRef.current) {
+              setVideoReady(false);
+              setBuffering(true);
+              setStreamError(null);
+              return;
+            }
             setBuffering(false);
             setStreamError(
               'Esta transmissão HLS não pôde ser carregada. Escolha outra qualidade ou fonte em Reprodução.',
@@ -1423,6 +1506,11 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
 
     const stallTimer = window.setTimeout(() => {
       if (!tryNextAvailableStream(activeUrl)) {
+        if (loadingStreamsRef.current) {
+          setVideoReady(false);
+          setBuffering(true);
+          return;
+        }
         setBuffering(false);
         setStreamError(
           'O servidor desta transmissão demorou muito para responder. Escolha outra opção em Fontes ou toque em Buscar de novo.',
@@ -1782,7 +1870,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
       ) {
         const nextIndex = meta.videos.findIndex((v) => v.id === episode.id) + 1;
         const nextEp = meta.videos[nextIndex];
-        if (nextEp) {
+        if (nextEp && !isUnreleasedEpisode(nextEp, meta)) {
           flushWatchTime(true);
           commitProgress(true, durationRef.current);
           onNextEpisode(nextEp);
@@ -2425,7 +2513,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
             if (playerSettings.autoPlayNextEpisode && episode && meta.videos) {
               const nextIndex = meta.videos.findIndex((v) => v.id === episode.id) + 1;
               const nextEp = meta.videos[nextIndex];
-              if (nextEp) onNextEpisode(nextEp);
+              if (nextEp && !isUnreleasedEpisode(nextEp, meta)) onNextEpisode(nextEp);
             }
           }}
           onError={() => {
@@ -2446,6 +2534,12 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
               return;
             }
             if (tryNextAvailableStream(failedUrl)) return;
+            if (loadingStreamsRef.current) {
+              setVideoReady(false);
+              setBuffering(true);
+              setStreamError(null);
+              return;
+            }
             setBuffering(false);
             setStreamError(
               'Esta transmissão não pôde ser reproduzida no navegador. Escolha outra fonte em Fontes.',
@@ -2558,8 +2652,22 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
           <AnimixLoader
             variant="section"
             className="!py-0"
-            label={videoReady ? undefined : `Carregando ${currentStream.addonName || 'transmissão'}...`}
-            sublabel={videoReady ? undefined : `${activeQualityDisplay} · ${currentStream.title || meta.name}`}
+            label={
+              videoReady
+                ? undefined
+                : isPlaceholderStream(currentStream) || loadingStreams
+                  ? 'Buscando fontes nos addons...'
+                  : `Carregando ${currentStream.addonName || 'transmissão'}...`
+            }
+            sublabel={
+              videoReady
+                ? undefined
+                : isPlaceholderStream(currentStream)
+                  ? pendingStreamAddons.length > 0
+                    ? `Consultando ${pendingStreamAddons.join(', ')}...`
+                    : meta.name
+                  : `${activeQualityDisplay} · ${currentStream.title || meta.name}`
+            }
           />
         </div>
       )}
@@ -3756,23 +3864,37 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                 ) : (
                   <div className="space-y-2">
                     <div className="flex items-center justify-between gap-2 mb-1">
-                      <span className="text-[11.5px] text-[#A3A3A8]">
-                        Transmissões encontradas ({allStreams.length}):
-                      </span>
+                      <div className="min-w-0 flex flex-col">
+                        <span className="text-[11.5px] text-[#A3A3A8]">
+                          Transmissões encontradas ({allStreams.length}):
+                        </span>
+                        {loadingStreams && pendingStreamAddons.length > 0 && (
+                          <span className="text-[10.5px] text-white/60 truncate">
+                            Consultando {pendingStreamAddons.join(', ')}...
+                          </span>
+                        )}
+                      </div>
                       <button
                         type="button"
                         onClick={() => void refreshStreams(true)}
                         disabled={loadingStreams}
-                        className="min-h-[32px] px-3 rounded-full player-glass-pill text-[11.5px] text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition"
+                        className="min-h-[32px] px-3 rounded-full player-glass-pill text-[11.5px] text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition shrink-0"
                       >
                         <RefreshCw className={`w-3.5 h-3.5 ${loadingStreams ? 'animate-spin' : ''}`} />
                         <span>Atualizar</span>
                       </button>
                     </div>
+                    {allStreams.length === 0 && (
+                      <div className="p-4 rounded-2xl player-glass-card text-center text-[12px] text-[#A3A3A8]">
+                        {loadingStreams
+                          ? 'Buscando fontes nos addons instalados...'
+                          : 'Nenhuma fonte encontrada nos addons instalados para este episódio.'}
+                      </div>
+                    )}
                     {allStreams.map((st) => {
                       const isCurrent = currentStream.url === st.url && currentStream.id === st.id;
-                      const isDub = `${st.title} ${st.subtitle}`.toLowerCase().includes('dublado');
-                      const isDual = `${st.title} ${st.subtitle}`.toLowerCase().includes('dual');
+                      const isDual = /\bdual\b/i.test(`${st.title} ${st.subtitle}`);
+                      const isDub = !isDual && isStreamDubbedInPortuguese(st);
                       return (
                         <button
                           key={st.id || st.url}
@@ -3854,6 +3976,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                   <div className="space-y-2">
                     {activeSeasonEpisodes.map((ep) => {
                       const isCurrent = episode?.id === ep.id;
+                      const epUnreleased = isUnreleasedEpisode(ep, meta);
                       return (
                         <button
                           key={ep.id}
@@ -3865,16 +3988,29 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                           className={`w-full min-h-[48px] p-3.5 rounded-2xl text-left flex items-center justify-between gap-2 cursor-pointer transition ${
                             isCurrent
                               ? 'player-glass-card-active text-white'
-                              : 'player-glass-card text-white/80 hover:text-white'
+                              : epUnreleased
+                                ? 'player-glass-card text-amber-200/80 border border-amber-400/20'
+                                : 'player-glass-card text-white/80 hover:text-white'
                           }`}
                         >
-                          <span className="truncate font-medium">
-                            {ep.absoluteEpisode && ep.absoluteEpisode !== ep.episode
-                              ? `Ep. ${ep.absoluteEpisode} (T${ep.season} E${ep.episode}) · ${ep.title}`
-                              : `T${ep.season} E${ep.episode} · ${ep.title}`}
-                          </span>
-                          <span className="text-[11px] font-mono-num shrink-0 text-[#A3A3A8]">
-                            {ep.runtimeMinutes ?? 24}m
+                          <div className="min-w-0">
+                            <div className="truncate font-medium">
+                              {ep.absoluteEpisode && ep.absoluteEpisode !== ep.episode
+                                ? `Ep. ${ep.absoluteEpisode} (T${ep.season} E${ep.episode}) · ${ep.title}`
+                                : `T${ep.season} E${ep.episode} · ${ep.title}`}
+                            </div>
+                            {epUnreleased && (
+                              <div className="text-[11px] text-amber-300/90 truncate mt-0.5">
+                                Não lançado · {formatEpisodeReleaseHint(ep)}
+                              </div>
+                            )}
+                          </div>
+                          <span
+                            className={`text-[11px] font-mono-num shrink-0 ${
+                              epUnreleased ? 'text-amber-300 font-semibold' : 'text-[#A3A3A8]'
+                            }`}
+                          >
+                            {epUnreleased ? 'Em breve' : `${ep.runtimeMinutes ?? 24}m`}
                           </span>
                         </button>
                       );
