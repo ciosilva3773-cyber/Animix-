@@ -3,6 +3,7 @@ import { Capacitor } from '@capacitor/core';
 import { registerSW } from 'virtual:pwa-register';
 import {
   APP_RELEASE,
+  compareSemver,
   getBundledGithubRepo,
   isRemoteReleaseNewer,
   parseExplicitVersionCode,
@@ -81,18 +82,23 @@ async function fetchGithubLatestReleaseDirect(repo: string): Promise<VersionChec
       const explicitRemoteCode = parseExplicitVersionCode(rel.body || '');
       const remoteCode = resolveRemoteVersionCode(remoteVer, explicitRemoteCode);
       const hasUpdate = isRemoteReleaseNewer(remoteVer, explicitRemoteCode);
+      const isRemoteOlderOrEqual = compareSemver(remoteVer, APP_RELEASE.version) <= 0;
 
       return {
         ...basePayload,
-        remoteVersion: remoteVer,
-        remoteVersionCode: remoteCode,
+        remoteVersion: hasUpdate ? remoteVer : APP_RELEASE.version,
+        remoteVersionCode: hasUpdate ? remoteCode : APP_RELEASE.versionCode,
         hasUpdate,
-        apkUrl: apkAsset?.browser_download_url ?? fallbackApkUrl,
-        apkFileName: apkAsset?.name ?? `Animix-v${remoteVer}.apk`,
-        apkSizeBytes: typeof apkAsset?.size === 'number' ? apkAsset.size : null,
+        apkUrl: hasUpdate
+          ? apkAsset?.browser_download_url ?? fallbackApkUrl
+          : `https://github.com/${repo}/releases/download/v${APP_RELEASE.version}/Animix-v${APP_RELEASE.version}.apk`,
+        apkFileName: hasUpdate
+          ? apkAsset?.name ?? `Animix-v${remoteVer}.apk`
+          : `Animix-v${APP_RELEASE.version}.apk`,
+        apkSizeBytes: hasUpdate && typeof apkAsset?.size === 'number' ? apkAsset.size : null,
         releaseUrl: rel.html_url ?? `https://github.com/${repo}/releases`,
         publishedAt: rel.published_at ?? APP_RELEASE.releaseDate,
-        notes: parseReleaseNotes(rel.body || '', APP_RELEASE.changelog),
+        notes: hasUpdate ? parseReleaseNotes(rel.body || '', APP_RELEASE.changelog) : APP_RELEASE.changelog,
       };
     }
   } catch {
@@ -127,16 +133,18 @@ async function fetchGithubLatestReleaseDirect(repo: string): Promise<VersionChec
 
       return {
         ...basePayload,
-        remoteVersion: remoteVer,
-        remoteVersionCode: remoteCode,
+        remoteVersion: hasUpdate ? remoteVer : APP_RELEASE.version,
+        remoteVersionCode: hasUpdate ? remoteCode : APP_RELEASE.versionCode,
         hasUpdate,
-        apkUrl: fallbackApkUrl,
-        apkFileName: `Animix-v${remoteVer}.apk`,
+        apkUrl: hasUpdate
+          ? fallbackApkUrl
+          : `https://github.com/${repo}/releases/download/v${APP_RELEASE.version}/Animix-v${APP_RELEASE.version}.apk`,
+        apkFileName: hasUpdate ? `Animix-v${remoteVer}.apk` : `Animix-v${APP_RELEASE.version}.apk`,
         apkSizeBytes: null,
         releaseUrl: `https://github.com/${repo}/releases/latest`,
         publishedAt: staticJson.releaseDate ?? APP_RELEASE.releaseDate,
         notes:
-          Array.isArray(staticJson.notes) && staticJson.notes.length > 0
+          hasUpdate && Array.isArray(staticJson.notes) && staticJson.notes.length > 0
             ? staticJson.notes
             : APP_RELEASE.changelog,
       };

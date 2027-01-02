@@ -20,6 +20,7 @@ import {
 } from './server/oauthHelpers.ts';
 import {
   APP_RELEASE,
+  compareSemver,
   isRemoteReleaseNewer,
   parseExplicitVersionCode,
   parseReleaseNotes,
@@ -793,18 +794,32 @@ app.get('/api/app/version', async (req, res) => {
       const remoteCode = resolveRemoteVersionCode(remoteVer, explicitRemoteCode);
       const hasUpdate = isRemoteReleaseNewer(remoteVer, explicitRemoteCode);
 
+      const effectiveRemoteVer = hasUpdate ? remoteVer : APP_RELEASE.version;
+      const effectiveRemoteCode = hasUpdate ? remoteCode : APP_RELEASE.versionCode;
+      const effectiveApkUrl = hasUpdate
+        ? remote.apkUrl ?? null
+        : activeRepo
+          ? `https://github.com/${activeRepo}/releases/download/v${APP_RELEASE.version}/Animix-v${APP_RELEASE.version}.apk`
+          : null;
+      const effectiveApkFileName = hasUpdate
+        ? remote.apkFileName ?? null
+        : `Animix-v${APP_RELEASE.version}.apk`;
+
       const payload: VersionCheckResponse = {
         ...basePayload,
         source: 'manifest',
-        remoteVersion: remoteVer,
-        remoteVersionCode: remoteCode,
+        remoteVersion: effectiveRemoteVer,
+        remoteVersionCode: effectiveRemoteCode,
         hasUpdate,
-        apkUrl: remote.apkUrl ?? null,
-        apkFileName: remote.apkFileName ?? null,
-        apkSizeBytes: remote.apkSizeBytes ?? null,
+        apkUrl: effectiveApkUrl,
+        apkFileName: effectiveApkFileName,
+        apkSizeBytes: hasUpdate ? remote.apkSizeBytes ?? null : null,
         releaseUrl: remote.releaseUrl ?? null,
         publishedAt: remote.publishedAt ?? APP_RELEASE.releaseDate,
-        notes: Array.isArray(remote.notes) && remote.notes.length > 0 ? remote.notes : APP_RELEASE.changelog,
+        notes:
+          hasUpdate && Array.isArray(remote.notes) && remote.notes.length > 0
+            ? remote.notes
+            : APP_RELEASE.changelog,
       };
       VERSION_CACHE.set(cacheKey, { expiresAt: Date.now() + 5 * 60 * 1000, payload });
       res.json(payload);
@@ -849,18 +864,28 @@ app.get('/api/app/version', async (req, res) => {
       const hasUpdate = isRemoteReleaseNewer(remoteVer, explicitRemoteCode);
       const notes = parseReleaseNotes(rel.body || '', APP_RELEASE.changelog);
 
+      const effectiveRemoteVer = hasUpdate ? remoteVer : APP_RELEASE.version;
+      const effectiveRemoteCode = hasUpdate ? remoteCode : APP_RELEASE.versionCode;
+      const effectiveApkUrl = hasUpdate
+        ? apkAsset?.browser_download_url ?? null
+        : `https://github.com/${activeRepo}/releases/download/v${APP_RELEASE.version}/Animix-v${APP_RELEASE.version}.apk`;
+      const effectiveApkFileName = hasUpdate
+        ? apkAsset?.name ?? null
+        : `Animix-v${APP_RELEASE.version}.apk`;
+      const effectiveNotes = hasUpdate ? notes : APP_RELEASE.changelog;
+
       const payload: VersionCheckResponse = {
         ...basePayload,
         source: 'github',
-        remoteVersion: remoteVer,
-        remoteVersionCode: remoteCode,
+        remoteVersion: effectiveRemoteVer,
+        remoteVersionCode: effectiveRemoteCode,
         hasUpdate,
-        apkUrl: apkAsset?.browser_download_url ?? null,
-        apkFileName: apkAsset?.name ?? null,
-        apkSizeBytes: typeof apkAsset?.size === 'number' ? apkAsset.size : null,
+        apkUrl: effectiveApkUrl,
+        apkFileName: effectiveApkFileName,
+        apkSizeBytes: hasUpdate && typeof apkAsset?.size === 'number' ? apkAsset.size : null,
         releaseUrl: rel.html_url ?? `https://github.com/${activeRepo}/releases`,
         publishedAt: rel.published_at ?? APP_RELEASE.releaseDate,
-        notes,
+        notes: effectiveNotes,
       };
       VERSION_CACHE.set(cacheKey, { expiresAt: Date.now() + 5 * 60 * 1000, payload });
       res.json(payload);

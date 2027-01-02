@@ -102,21 +102,21 @@ test('evaluateAppUpdateNotification detects remote APK update and deduplicates',
   const notif = evaluateAppUpdateNotification({
     hasApkUpdate: true,
     webUpdateReady: false,
-    currentVersion: '1.0.7',
-    remoteVersion: '1.0.8',
+    currentVersion: '1.0.8',
+    remoteVersion: '1.0.9',
     notifiedKeys: new Set(),
     nowMs,
   });
   assert.ok(notif);
   assert.equal(notif.kind, 'app_update');
-  assert.equal(notif.key, 'update:apk:1.0.8');
+  assert.equal(notif.key, 'update:apk:1.0.9');
 
   const duplicate = evaluateAppUpdateNotification({
     hasApkUpdate: true,
     webUpdateReady: false,
-    currentVersion: '1.0.7',
-    remoteVersion: '1.0.8',
-    notifiedKeys: new Set(['update:apk:1.0.8']),
+    currentVersion: '1.0.8',
+    remoteVersion: '1.0.9',
+    notifiedKeys: new Set(['update:apk:1.0.9']),
     nowMs,
   });
   assert.equal(duplicate, null);

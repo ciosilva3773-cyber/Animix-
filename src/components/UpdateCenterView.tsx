@@ -11,7 +11,12 @@ import {
   Smartphone,
   Sparkles,
 } from 'lucide-react';
-import { APP_RELEASE, VersionCheckResponse, getBundledGithubRepo } from '../data/appVersion';
+import {
+  APP_RELEASE,
+  VersionCheckResponse,
+  compareSemver,
+  getBundledGithubRepo,
+} from '../data/appVersion';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import type { NativeUpdateStatus } from '../utils/nativeBridge';
 
@@ -50,13 +55,27 @@ export const UpdateCenterView: React.FC<UpdateCenterViewProps> = ({
   const [statusIsError, setStatusIsError] = useState(false);
   const [apkSharedFeedback, setApkSharedFeedback] = useState<'idle' | 'copied'>('idle');
 
+  const isNewerRemote = Boolean(
+    remoteInfo?.hasUpdate &&
+      remoteInfo.remoteVersion &&
+      compareSemver(remoteInfo.remoteVersion, APP_RELEASE.version) > 0,
+  );
+  const effectiveVersion =
+    isNewerRemote && remoteInfo?.remoteVersion ? remoteInfo.remoteVersion : APP_RELEASE.version;
+  const effectiveFileName =
+    isNewerRemote && remoteInfo?.apkFileName
+      ? remoteInfo.apkFileName
+      : `Animix-v${APP_RELEASE.version}.apk`;
+  const bundledRepo = getBundledGithubRepo();
+  const effectiveShareUrl =
+    isNewerRemote && remoteInfo?.apkUrl
+      ? remoteInfo.apkUrl
+      : `https://github.com/${bundledRepo}/releases/download/v${APP_RELEASE.version}/${effectiveFileName}`;
+
   const handleShareApk = async () => {
-    const shareUrl =
-      remoteInfo?.apkUrl ||
-      remoteInfo?.releaseUrl ||
-      `https://github.com/${getBundledGithubRepo()}/releases/latest`;
-    const fileName = remoteInfo?.apkFileName || `Animix-v${APP_RELEASE.version}.apk`;
-    const shareTitle = `${APP_RELEASE.appName} v${remoteInfo?.remoteVersion || APP_RELEASE.version}`;
+    const shareUrl = effectiveShareUrl;
+    const fileName = effectiveFileName;
+    const shareTitle = `${APP_RELEASE.appName} v${effectiveVersion}`;
     const shareText = `Baixe o aplicativo ${APP_RELEASE.appName} (${fileName}) para Android:`;
 
     if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
@@ -74,13 +93,37 @@ export const UpdateCenterView: React.FC<UpdateCenterViewProps> = ({
     }
 
     try {
-      await navigator.clipboard.writeText(shareUrl);
-      setApkSharedFeedback('copied');
-      window.setTimeout(() => setApkSharedFeedback('idle'), 2200);
+      if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(shareUrl);
+        setApkSharedFeedback('copied');
+        window.setTimeout(() => setApkSharedFeedback('idle'), 2200);
+        return;
+      }
     } catch {
-      setStatusIsError(true);
-      setStatusFeedback('Não foi possível compartilhar ou copiar o link do APK neste dispositivo.');
+      // continua para o fallback baseado em textarea
     }
+
+    try {
+      const el = document.createElement('textarea');
+      el.value = shareUrl;
+      el.setAttribute('readonly', '');
+      el.style.position = 'absolute';
+      el.style.left = '-9999px';
+      document.body.appendChild(el);
+      el.select();
+      const copied = document.execCommand('copy');
+      document.body.removeChild(el);
+      if (copied) {
+        setApkSharedFeedback('copied');
+        window.setTimeout(() => setApkSharedFeedback('idle'), 2200);
+        return;
+      }
+    } catch {
+      // fallback falhou
+    }
+
+    setStatusIsError(true);
+    setStatusFeedback('Não foi possível compartilhar ou copiar o link do APK neste dispositivo.');
   };
 
   const handleCheck = async (force = true) => {
@@ -305,10 +348,10 @@ export const UpdateCenterView: React.FC<UpdateCenterViewProps> = ({
             <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-white/5 border border-white/8">
               <div className="min-w-0">
                 <div className="text-[12.5px] font-semibold text-white truncate">
-                  {remoteInfo?.apkFileName || `Animix-v${APP_RELEASE.version}.apk`}
+                  {effectiveFileName}
                 </div>
                 <p className="text-[11px] text-[#A3A3A8]">
-                  Compartilhe o link oficial do aplicativo Android
+                  Compartilhe o link oficial do aplicativo Android (v{effectiveVersion})
                 </p>
               </div>
               <button
@@ -384,10 +427,10 @@ export const UpdateCenterView: React.FC<UpdateCenterViewProps> = ({
       {/* Notas da versão */}
       <section className="rounded-2xl bg-[#171717] border border-white/10 p-4 sm:p-5 space-y-2.5">
         <h3 className="text-[14px] font-semibold text-white">
-          Novidades da versão {remoteInfo?.hasUpdate ? remoteInfo.remoteVersion : APP_RELEASE.version}
+          Novidades da versão {effectiveVersion}
         </h3>
         <ul className="space-y-1.5">
-          {(remoteInfo?.notes ?? APP_RELEASE.changelog).map((item, idx) => (
+          {(isNewerRemote && remoteInfo?.notes ? remoteInfo.notes : APP_RELEASE.changelog).map((item, idx) => (
             <li key={`${idx}-${item}`} className="flex items-start gap-2 text-[12.5px] text-[#C8C8CE]">
               <CheckCircle2
                 className="w-3.5 h-3.5 shrink-0 mt-0.5"
