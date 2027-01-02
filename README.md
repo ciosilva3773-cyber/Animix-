@@ -1,4 +1,4 @@
-# Nuvio (Web)
+# ANIMIX ANDROID APP
 
 A free, open-source media library and streaming client rewritten from **NuvioMobile** (Kotlin Multiplatform / Android) into **React + TypeScript + Vite + Tailwind CSS**.
 
